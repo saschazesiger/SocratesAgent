@@ -14573,6 +14573,53 @@ async function awaitAnswerLine(page, test, timeout = 15000) {
   return null;
 }
 
+// chat-mcp-request: an agent asks for an MCP server its chat has switched
+// off (MCP.md, "Asking for a server that is off"): the question waits in
+// Questions with what the server is and what the agent wants it for, two
+// choices and no "You decide"; Switch it on reaches the agent once it has
+// been started again with the server, and the chat's MCP servers say it is
+// on.
+async function chatmcprequest() {
+  const s = await chatServer();
+  const { page } = s;
+  try {
+    const put = await s.context.request.put(s.url + '/api/settings', { data: { settings: { mcp: { servers: [
+      { name: 'db', type: 'stdio', command: '/bin/true', default: false, description: 'The orders database, read-only.' },
+    ] } } } });
+    ok(put.ok(), 'Admin has an MCP server that is off in every chat', String(put.status()));
+    const id = await startChat(page);
+    await say(page, '/mcp');
+    const offered = await awaitLog(page, 'may ask for: [db', 15000);
+    ok(offered, 'the agent is told the server that is off', oneLine(await logText(page)));
+    await say(page, '/requestmcp db to count last week\u2019s orders');
+    const askId = await awaitQuestion(s, id, page);
+    const asked = await awaitLog(page, 'asks the person to switch on', 15000);
+    await openQuestions(page);
+    const look = await askLook(page);
+    const delegate = await page.$('dialog.so-askdlg [data-action="delegate"]');
+    ok(asked && !!look && /switch on the MCP server/.test(look.question) && /db/.test(look.question)
+      && /count last week.s orders/.test(look.context) && /The orders database, read-only\./.test(look.context)
+      && look.options.map((o) => o.id).join(',') === 'on,off' && !delegate,
+    'the question says which server, what it is and what the agent wants it for, with Switch it on and Keep it off and no "You decide"',
+    oneLine(JSON.stringify(look && { question: look.question, context: look.context, options: look.options.map((o) => o.label) })));
+    await page.click('dialog.so-askdlg .so-q-option[data-option="on"]');
+    await page.click('dialog.so-askdlg [data-action="send"]');
+    await page.waitForSelector('dialog.so-askdlg', { state: 'detached', timeout: 10000 }).catch(() => {});
+    const reached = await awaitLog(page, 'Socrates switched the MCP server', 30000);
+    const line = await awaitAnswerLine(page, (l) => /Switch it on/.test(l.text), 10000);
+    ok(reached && !!line && (await awaitQuestions(page, 0, 5000)).ok,
+      'Switch it on reaches the agent as its next message, and the answer is a quiet line', oneLine(JSON.stringify(line)));
+    await say(page, '/mcp');
+    const has = await awaitLog(page, 'mcp on: [db]', 15000);
+    const list = await (await s.context.request.get(s.url + '/api/sessions/' + id + '/mcp')).json();
+    const db = (list.servers || []).find((v) => v.name === 'db') || {};
+    ok(has && db.on === true, 'the agent has the server now, and the chat\u2019s MCP servers have it on', oneLine(JSON.stringify(db)));
+    const ask = await askOf(s, id, askId);
+    ok(!!ask && ask.answered, 'the question is answered', JSON.stringify(ask && ask.answer));
+    ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
+  } finally { await s.stop(); }
+}
+
 // chat-ask: questions at a desk: none in the chat, the top bar's Questions
 // counting them and opening the dialog, every kind of question answered in
 // the exact shape of REBUILD §5.2, progress kept across a closed dialog, the
@@ -16533,6 +16580,7 @@ const ALL = [
   ['chat-auto-retry', 'a failed turn is tried again by itself, shown as Socrates’ card', chatautoretry],
   ['chat-auto-continue', 'a limit\u2019s card says the chat goes on by itself, and the ⋮ switches that off and on', chatautocontinue],
   ['chat-offline', 'what a chat is told offline (two tabs, a model, an answer), or whose answer was lost, or left across a reload: delivered once; an answer on its way is its line in the chat', chatoffline],
+  ['chat-mcp-request', 'an agent asks for an MCP server that is off: the question in Questions, and Switch it on gives the agent the server', chatmcprequest],
   ['chat-ask', 'questions: on the top bar\u2019s Questions, not in the chat, and the dialog, every kind, the answer a line, a plan, a counter-question, Home, two devices', chatask],
   ['chat-attach', 'files from the button, dropped and pasted, at paths the server chose', chatattach],
   ['chat-images', 'a tool\u2019s screenshot beside its call, an image the agent shows, drawn small and opened large', chatimages],

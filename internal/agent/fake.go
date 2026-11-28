@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
 )
 
 func init() {
@@ -569,6 +571,16 @@ func (f *fakeAdapter) turn(ctx context.Context, msg Outgoing, n int) {
 		return
 	case "/account":
 		t.say(f.accountLine())
+	case "/mcp":
+		// The MCP servers the agent was started with, and those it may ask
+		// for (chattools.Endpoint.MCP).
+		t.say(f.mcpLine())
+	case "/requestmcp":
+		// request_mcp_server {name, reason} through the chat's endpoint.
+		name, reason, _ := strings.Cut(strings.TrimSpace(args), " ")
+		raw, _ := json.Marshal(map[string]string{"name": name, "reason": reason})
+		res := f.spec.ChatTools.Call(ctx, chattools.RequestMCP, raw)
+		t.say("request_mcp_server: " + res.Text)
 	case "/image":
 		// An image part naming the file at the path given, as an agent's
 		// image a tool made or viewed.
@@ -610,6 +622,20 @@ func (f *fakeAdapter) turn(ctx context.Context, msg Outgoing, n int) {
 		}
 	}
 	t.end(OutcomeCompleted, "")
+}
+
+// mcpLine is what /mcp says: the MCP servers the agent has and those it may
+// ask for, by name.
+func (f *fakeAdapter) mcpLine() string {
+	have := []string{}
+	for _, m := range f.spec.MCPServers {
+		have = append(have, m.Name)
+	}
+	offered := []string{}
+	for _, o := range f.spec.ChatTools.MCP {
+		offered = append(offered, o.Name)
+	}
+	return fmt.Sprintf("mcp on: [%s]; may ask for: [%s]", strings.Join(have, ","), strings.Join(offered, ","))
 }
 
 // fakeAgentNote is the text of Socrates' notes around a message

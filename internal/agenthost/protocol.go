@@ -24,9 +24,9 @@ import (
 // tool (`socrates mcp-ask`); version 3 a send's Note and Sender, which the
 // server puts into the text for a host of an older build (FoldNote); version
 // 4 the withdraw op; version 5 the notice op; version 6 the ask op's via and
-// the questions and withdraw_ask ops.
+// the questions and withdraw_ask ops; version 7 the answer op's mcp.
 const (
-	Protocol    = 6
+	Protocol    = 7
 	MinProtocol = 1
 	// AskProtocol is the first version with OpAsk.
 	AskProtocol = 2
@@ -39,6 +39,8 @@ const (
 	// QuestionsProtocol is the first version with Command.Via on OpAsk and
 	// with OpQuestions and OpWithdrawAsk.
 	QuestionsProtocol = 6
+	// MCPProtocol is the first version with Command.MCP on OpAnswer.
+	MCPProtocol = 7
 )
 
 // NoEvents is the since of a connection that wants no events at all, beyond
@@ -153,10 +155,15 @@ type Command struct {
 	AskID       string             `json:"ask_id,omitempty"`
 	Answer      json.RawMessage    `json:"answer,omitempty"`
 	Device      string             `json:"device,omitempty"`
-	Model       string             `json:"model,omitempty"`
-	Effort      string             `json:"effort,omitempty"`
-	Name        string             `json:"name,omitempty"`
-	Args        string             `json:"args,omitempty"`
+	// MCP is the MCP server an answer switched on in the chat (protocol 7):
+	// a CLI started without it does not get the answer; the host parks once
+	// it is idle and the next one, which has the server, delivers it
+	// (AGENT-HOST.md §4.4).
+	MCP    string `json:"mcp,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Args   string `json:"args,omitempty"`
 	// Payload is an ask op's question: an ask_user payload. Via is
 	// agent.ViaMessage for a question the tool does not wait for (every
 	// ask_user call, protocol 6): its answer goes to the agent as a message.

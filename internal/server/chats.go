@@ -240,6 +240,10 @@ func (h *chatHub) park(id string) {
 	}
 	p.mu.Lock()
 	conn := p.conn
+	// A host the server is not connected to yet (one just started, whose
+	// socket the pump has not reached) hears it as soon as it is (serve):
+	// dropped, it would keep the old launch settings for its idle hour.
+	p.parkWanted = conn == nil
 	p.mu.Unlock()
 	if conn != nil {
 		_ = conn.Send(agenthost.Command{Op: agenthost.OpPark})
@@ -317,6 +321,9 @@ type chatPeer struct {
 	// notices are the lines the server has to say in the chat while no host
 	// is there to journal them (notice): they go to the next one.
 	notices []agenthost.Command
+	// parkWanted is a park asked for while no host was connected (park): the
+	// host connected next is told, unless it was launched after it.
+	parkWanted bool
 }
 
 func (p *chatPeer) summary() agent.Summary {
@@ -326,7 +333,8 @@ func (p *chatPeer) summary() agent.Summary {
 }
 
 // needsHost is whether the chat has work a host must be there for: a command
-// not yet acknowledged, or a turn the journal says is running.
+// not yet acknowledged, a turn the journal says is running, or an answer that
+// has not reached the agent.
 func (p *chatPeer) needsHost() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -334,7 +342,9 @@ func (p *chatPeer) needsHost() bool {
 }
 
 func (p *chatPeer) needsHostLocked() bool {
-	if p.brief.Summary.TurnRunning {
+	// An answer the last host held for the next CLI (an MCP server it
+	// switched on, mcprequest.go) is work too.
+	if p.brief.Summary.TurnRunning || p.brief.Summary.Unsent > 0 {
 		return true
 	}
 	pending, err := p.hub.srv.store.Outbox(p.id)
@@ -505,6 +515,12 @@ var errNoHost = errors.New("the chat has no agent host and nothing for one to do
 // the row says the chat resumed. The new host records the turn as
 // interrupted and resumes the conversation.
 func (p *chatPeer) launch(ctx context.Context) error {
+	// A host started now has the chat's settings as they are: a park asked
+	// for before is not its to hear. Forgotten before the row is read, so
+	// that one asked for after that still counts.
+	p.mu.Lock()
+	p.parkWanted = false
+	p.mu.Unlock()
 	row, err := p.hub.srv.store.GetSession(p.id)
 	if err != nil {
 		return err
@@ -542,6 +558,9 @@ func (p *chatPeer) launch(ctx context.Context) error {
 	// Without the tools the chat works all the same; a call says why.
 	if tools, err := p.hub.srv.chatToolsEndpoint(p.id); err == nil {
 		spec.ChatTools = tools
+		// The servers that are off, which the agent may ask for
+		// (mcprequest.go).
+		spec.ChatTools.MCP = p.hub.srv.mcpOffers(row, spec.MCPChoices)
 	} else {
 		log.Printf("chats: %s: no chat tools: %v", p.id, err)
 	}
@@ -627,6 +646,10 @@ func (p *chatPeer) serve(conn *agenthost.Conn) {
 		if json.Unmarshal(e.Command, &cmd) == nil {
 			_ = conn.Send(agenthost.FoldNote(cmd, conn.Hello.Proto))
 		}
+	}
+	if p.parkWanted {
+		p.parkWanted = false
+		_ = conn.Send(agenthost.Command{Op: agenthost.OpPark})
 	}
 	p.mu.Unlock()
 	for {
@@ -1370,7 +1393,7 @@ func (s *Server) handleChatWithdraw(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleChatAnswer(w http.ResponseWriter, r *http.Request) {
-	_, p, ok := s.chatOf(w, r)
+	row, p, ok := s.chatOf(w, r)
 	if !ok {
 		return
 	}
@@ -1411,7 +1434,21 @@ func (s *Server) handleChatAnswer(w http.ResponseWriter, r *http.Request) {
 	// Answering is having seen the chat, as typing the answer into a
 	// terminal is: the turn it lets go on ends unread again, and is news.
 	s.manager.MarkRead(p.id)
-	code, answer := p.command(r.Context(), agenthost.Command{Op: agenthost.OpAnswer, ClientID: body.ClientID,
-		AskID: askID, Answer: body.Answer, Device: strings.TrimSpace(body.Device)})
+	cmd := agenthost.Command{Op: agenthost.OpAnswer, ClientID: body.ClientID,
+		AskID: askID, Answer: body.Answer, Device: strings.TrimSpace(body.Device)}
+	// A yes to request_mcp_server switches its server on, and the host gives
+	// the answer to a CLI that has it (mcprequest.go).
+	if name := s.approvedMCP(p.id, ask, body.Answer); name != "" && !answered && s.switchOnMCP(row, name) {
+		cmd.MCP = name
+		p.mu.Lock()
+		old := p.conn != nil && p.conn.Hello.Proto < agenthost.MCPProtocol
+		p.mu.Unlock()
+		if old {
+			// A host of an older build would give the answer to the CLI
+			// it has: it parks first, and the next one has the server.
+			p.parkHost(r.Context())
+		}
+	}
+	code, answer := p.command(r.Context(), cmd)
 	writeJSON(w, code, answer)
 }

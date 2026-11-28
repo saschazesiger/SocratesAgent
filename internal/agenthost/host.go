@@ -876,6 +876,18 @@ func (h *host) answer(ctx context.Context, cmd Command) any {
 	if err != nil {
 		return fail(cmd, CodeFailed, "the answer could not be journaled: "+err.Error())
 	}
+	if cmd.MCP != "" && !h.spec.MCPChoices[cmd.MCP] {
+		// The answer switched on an MCP server this CLI was started
+		// without: it stays in the journal, unsent, and the host parks as
+		// soon as the agent is idle. The server starts the next host for
+		// it (the summary's Unsent), on a spec with the server, and that
+		// one delivers it as it starts.
+		log.Printf("the answer to %s switched on the MCP server %s: parking, so that the next agent has it", ask.ID, cmd.MCP)
+		h.mu.Lock()
+		h.parkWanted = true
+		h.mu.Unlock()
+		return Ack{T: FrameAck, ClientID: cmd.ClientID, Op: cmd.Op, Seq: events[0].Seq}
+	}
 	h.deliver(ctx, ask, cmd.Answer)
 	return Ack{T: FrameAck, ClientID: cmd.ClientID, Op: cmd.Op, Seq: events[0].Seq}
 }

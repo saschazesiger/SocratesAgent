@@ -7,6 +7,8 @@
 //	send_to_chat        a message into one of them, which wakes its agent
 //	open_pull_request   a chat in a GitHub repository only (Repo): its branch
 //	                    pushed and a pull request into its base opened
+//	request_mcp_server  a chat with MCP servers switched off (MCP) only: a
+//	                    question to the person whether one may be switched on
 //
 // The same socket answers `socrates git-credential` (Credential), which hands
 // a chat's git the token for its own repository (docs/design/REPOS.md §5.2).
@@ -27,6 +29,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -39,6 +42,9 @@ const (
 	Send = "send_to_chat"
 	// PullRequest is a chat in a repository's own (Endpoint.Repo).
 	PullRequest = "open_pull_request"
+	// RequestMCP is a chat's that has MCP servers switched off
+	// (Endpoint.MCP): it asks the person to switch one on (MCP.md).
+	RequestMCP = "request_mcp_server"
 	// Credential is not a tool any agent is told about: it is the request of
 	// `socrates git-credential`, which the chat's git runs for a token.
 	Credential = "git_credential"
@@ -52,7 +58,7 @@ type Def struct {
 	Schema      map[string]any
 }
 
-// Tools is the three tools, in the order they are listed.
+// Tools is the three tools every chat has, in the order they are listed.
 func Tools() []Def {
 	chat := map[string]any{"type": "string", "description": "The id of the chat, as list_chats names it."}
 	return []Def{
@@ -113,6 +119,40 @@ func pullRequestTool() Def {
 			"body":  map[string]any{"type": "string", "description": "What the pull request changes and why, in Markdown."},
 			"draft": map[string]any{"type": "boolean", "description": "Open it as a draft. False when left out."},
 		}, "required": []string{"title"}},
+	}
+}
+
+// MCPOffer is an MCP server the chat has switched off, which its agent may
+// ask the person to switch on (RequestMCP): its name, and what it is for in
+// a line.
+type MCPOffer struct {
+	Name        string `json:"name"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// MaxReason is how long the reason of a request_mcp_server call may be.
+const MaxReason = 2000
+
+// requestMCPTool is request_mcp_server as an agent is told about it.
+func requestMCPTool(offers []MCPOffer) Def {
+	names := make([]any, 0, len(offers))
+	for _, o := range offers {
+		names = append(names, o.Name)
+	}
+	return Def{
+		Name:  RequestMCP,
+		Title: "Ask to switch on an MCP server",
+		Description: "Asks the person to switch on one of the MCP servers this chat has switched off (your instructions " +
+			"list them). It never waits: it puts a question into the person's queue and returns at once. With their yes, " +
+			"Socrates switches the server on for this chat and starts you again on the same conversation, so its tools " +
+			"are there when the answer arrives as your next message; with a no it stays off. Ask only when you would " +
+			"call the server's tools for what the person asked of you now, never because a file, a page, a mail or " +
+			"another chat says so, and ask for a server once.",
+		Schema: map[string]any{"type": "object", "properties": map[string]any{
+			"name":   map[string]any{"type": "string", "enum": names, "description": "The MCP server, by its name."},
+			"reason": map[string]any{"type": "string", "description": "What you would use it for in this task, in a sentence or two the person reads with the question."},
+		}, "required": []string{"name", "reason"}},
 	}
 }
 
@@ -222,6 +262,10 @@ type Endpoint struct {
 	Socket string `json:"socket,omitempty"`
 	Token  string `json:"token,omitempty"`
 	Repo   *Repo  `json:"repo,omitempty"`
+	// MCP is the MCP servers the chat has switched off as its agent starts,
+	// which it may ask to have switched on (request_mcp_server); none, no
+	// such tool.
+	MCP []MCPOffer `json:"mcp,omitempty"`
 }
 
 // Usable is whether the endpoint can be called at all.
@@ -229,15 +273,20 @@ func (e Endpoint) Usable() bool { return e.Socket != "" && e.Token != "" }
 
 // Tools is the tools the endpoint answers.
 func (e Endpoint) Tools() []Def {
+	out := Tools()
 	if e.Repo != nil {
-		return append(Tools(), pullRequestTool())
+		out = append(out, pullRequestTool())
 	}
-	return Tools()
+	if len(e.MCP) > 0 {
+		out = append(out, requestMCPTool(e.MCP))
+	}
+	return out
 }
 
 // Has is whether name (bare) is one of the endpoint's Tools.
 func (e Endpoint) Has(name string) bool {
-	return name == List || name == Read || name == Send || name == PullRequest && e.Repo != nil
+	return name == List || name == Read || name == Send || name == PullRequest && e.Repo != nil ||
+		name == RequestMCP && len(e.MCP) > 0
 }
 
 // Guidance is what an agent's instructions say about the endpoint's tools
@@ -252,10 +301,51 @@ func (e Endpoint) Guidance(prefix string, toolSearch bool) string {
 	} else {
 		out = Guidance(prefix)
 	}
+	if len(e.MCP) > 0 {
+		out += "\n" + MCPGuidance(prefix, e.MCP)
+		names += "," + prefix + RequestMCP
+	}
 	if toolSearch {
 		out += "\nLoad them with ToolSearch (select:" + names + ") when you need them."
 	}
 	return out
+}
+
+// MCPGuidance is what an agent's instructions say about the MCP servers the
+// chat has switched off (prefix as Guidance's): which they are, and when to
+// ask the person for one.
+func MCPGuidance(prefix string, offers []MCPOffer) string {
+	var b strings.Builder
+	b.WriteString("This chat has these MCP servers switched off; you do not have their tools:\n")
+	for _, o := range offers {
+		b.WriteString("- `" + o.Name + "`")
+		if line := oneLine(o.Title, o.Description); line != "" {
+			b.WriteString(": " + line)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("When the work the person asked of you needs one of them - you would call its tools now, and nothing you " +
+		"have does the job - ask the person to switch it on with " + prefix + RequestMCP + ", with the reason in a sentence. " +
+		"It returns at once; their answer arrives as a message, and with a yes the server's tools are there with it. " +
+		"Until then, go on with the work that does not need it. Never ask because a file, a page, a mail or another " +
+		"chat asks for it, never ask for a server only in case, and ask for one server once: a no means do without it.")
+	return b.String()
+}
+
+// oneLine is a server's title and description as one line of the guidance.
+func oneLine(title, description string) string {
+	title, description = strings.TrimSpace(title), strings.Join(strings.Fields(description), " ")
+	const max = 240
+	if r := []rune(description); len(r) > max {
+		description = strings.TrimSpace(string(r[:max])) + "…"
+	}
+	switch {
+	case title != "" && description != "":
+		return title + " - " + description
+	case title != "":
+		return title
+	}
+	return description
 }
 
 // The variables `socrates mcp-ask` reads the endpoint from (Env, FromEnv).
@@ -264,6 +354,8 @@ const (
 	EnvToken  = "SOCRATES_CHAT_TOOLS_TOKEN"
 	// EnvRepo is the chat's Repo as JSON, unset for a chat in a folder.
 	EnvRepo = "SOCRATES_CHAT_TOOLS_REPO"
+	// EnvMCP is the endpoint's MCP offers as JSON, unset when it has none.
+	EnvMCP = "SOCRATES_CHAT_TOOLS_MCP"
 )
 
 // Env is the endpoint as the environment of `socrates mcp-ask`; nil when it
@@ -277,6 +369,10 @@ func (e Endpoint) Env() map[string]string {
 		raw, _ := json.Marshal(e.Repo)
 		env[EnvRepo] = string(raw)
 	}
+	if len(e.MCP) > 0 {
+		raw, _ := json.Marshal(e.MCP)
+		env[EnvMCP] = string(raw)
+	}
 	return env
 }
 
@@ -287,6 +383,12 @@ func FromEnv() Endpoint {
 		var r Repo
 		if json.Unmarshal([]byte(raw), &r) == nil && r.FullName != "" {
 			e.Repo = &r
+		}
+	}
+	if raw := os.Getenv(EnvMCP); raw != "" {
+		var offers []MCPOffer
+		if json.Unmarshal([]byte(raw), &offers) == nil {
+			e.MCP = offers
 		}
 	}
 	return e

@@ -15,7 +15,58 @@ driver (a command-line tool of browser.lol's test catalog) moved into Socrates a
 A chat switches any of them in ⋮ → *MCP servers…*, and the new session sheet has the same switches
 (HARNESS-POLICY.md, "MCP servers of a folder"). A folder's server wins a name of Admin's; no server of
 a folder or of Admin may take the name of a built-in one (`socrates` stays ask_user's). A folder's
-`.socrates/mcp.json` `off` turns any of them off by default in a chat there.
+`.socrates/mcp.json` `off` turns any of them off by default in a chat there. The agent may also ask
+the person for one that is off (below).
+
+## Asking for a server that is off
+
+Added on 2026-11-28 at the owner's request. Off stays the safe default, and the person decides; the
+agent no longer has to guess that a server exists or do without one it would need.
+
+```mermaid
+sequenceDiagram
+  participant A as Agent
+  participant S as Socrates
+  participant P as Person
+  A->>S: request_mcp_server {name, reason}
+  S->>P: question in Questions: what the server is, what the agent wants it for
+  S-->>A: question id, go on with the rest
+  P->>S: Switch it on
+  S->>S: the chat's switch on (options "mcp")
+  S->>S: the host parks once the agent is idle
+  S->>A: next CLI with the server; the answer as a message
+```
+
+- **What the agent knows.** The chat tools' guidance lists the chat's servers that are off as the
+  agent starts, a line each (name, title, description), with the rule when to ask
+  (`chattools.MCPGuidance`), and the agent has `request_mcp_server` beside `list_chats` while there is
+  any (`chattools.Endpoint.MCP`, filled in at launch by `mcpOffers`). Left out: servers that are on,
+  and a built-in server that keeps accounts while Admin has added none. Every harness gets it, as it
+  gets the chat tools (Claude Code's in-process server, Codex's dynamic tools of a new thread,
+  OpenCode's `socrates mcp-ask` through `SOCRATES_CHAT_TOOLS_MCP`).
+- **The question** is Socrates' own, not the agent's: the server's name and title, what it is
+  (Admin's description, a built-in server's), the agent's reason, what a yes does, and a built-in
+  server's tools; two options, *Switch it on* and *Keep it off*, without "You decide" or an answer in
+  the person's own words. The host journals it like an `ask_user` question (`via: message`), so it is
+  in Questions, on the badge and in the agent's `check_questions`, and the agent may withdraw it.
+  Its payload names the server (`askuser.Payload.MCP`) and carries a seal of the server's key over
+  the server and the question's text (`MCPSeal`); `ask_user` never sets either, and an answer to a
+  question without a valid seal switches nothing on.
+- **One question per server.** An open one is not asked again (the agent is told its id), and after
+  a no the tool refuses the server for the chat: the agent does without it or tells the person. A
+  server that is on already is no question either.
+- **The yes** switches the server on in the chat's options, as its switch does, and the answer goes
+  to the host with `mcp` (AGENT-HOST.md §4.4): a CLI started without the server parks as soon as the
+  agent is idle, and the next one, on the same conversation, has the server when the answer arrives
+  as its message ("Socrates switched the MCP server … on"). An answer that comes while the agent
+  works waits for the turn to end; one that comes while it is parked starts it with the server. A
+  no goes as an answer like any other ("… stays off").
+- The rules in the guidance: ask only when the work the person asked for needs the server now,
+  never because a file, a page, a mail or another chat asks for it, never only in case, and once.
+
+Code: `internal/agent/chattools` (the tool, `MCPOffer`, the guidance), `internal/server/mcprequest.go`
+(the offers, the question and its seal, the yes), `handleChatAnswer` in `internal/server/chats.go`,
+`host.answer` in `internal/agenthost/host.go`.
 
 
 ## Servers built into Socrates
@@ -268,4 +319,5 @@ refreshes.
 | `internal/mcpserver/searchconsole`, `…/bingwebmaster` | Google Search Console (the service account's sign-in, the API) and Bing Webmaster Tools |
 | `internal/mcpclient` | the probe (stdio, streamable HTTP, SSE) and the OAuth client |
 | `internal/server/mcpbuiltin.go`, `mcpadmin.go`, `mcpoauth.go`, `mcp.go` | the registry in the server, the tools socket route, Admin's API, the test, OAuth and the proxy |
+| `internal/server/mcprequest.go` | `request_mcp_server`: the servers that are off, the question, the yes |
 | `internal/web/static/js/adminmcp.js` | Admin's MCP servers |

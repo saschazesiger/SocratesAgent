@@ -328,6 +328,13 @@ func MessageText(id string, payload, raw json.RawMessage) string {
 		b.WriteString("\n")
 		b.WriteString(hint)
 	}
+	if p.MCP != "" {
+		if MCPApproved(p, raw) {
+			fmt.Fprintf(&b, "\nSocrates switched the MCP server `%s` on for this chat: its tools are yours from this message on.\n", p.MCP)
+		} else {
+			fmt.Fprintf(&b, "\nThe MCP server `%s` stays off: do the work without it, and do not ask for it again.\n", p.MCP)
+		}
+	}
 	return strings.TrimRight(b.String(), "\n") + "\n\nThe answer as JSON:\n" + string(a.JSON())
 }
 

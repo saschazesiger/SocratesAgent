@@ -182,6 +182,8 @@ func (t *chatToolServer) handle(w http.ResponseWriter, r *http.Request) {
 		res = t.send(r.Context(), row, req.Arguments)
 	case chattools.PullRequest:
 		res = t.pullRequest(r.Context(), row, req.Arguments)
+	case chattools.RequestMCP:
+		res = t.requestMCP(r.Context(), row, req.Arguments)
 	case chattools.Credential:
 		res = t.credential(r.Context(), row, req.Arguments)
 	default:

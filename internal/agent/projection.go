@@ -750,6 +750,11 @@ type Summary struct {
 	// turn quiet for long (Turn.QuietSince).
 	TurnStartedAt int64 `json:"turn_started_at,omitempty"`
 	QuietSince    int64 `json:"quiet_since,omitempty"`
+	// Unsent is how many answers have not reached the agent yet
+	// (UnsentAnswers): one a host holds for the next CLI, which has an MCP
+	// server the answer switched on (AGENT-HOST.md §4.4), and so needs a
+	// host again once that one has parked.
+	Unsent int `json:"unsent,omitempty"`
 }
 
 // Summary sums the projection up.
@@ -771,6 +776,7 @@ func (p *Projection) Summary() Summary {
 	if p.Turn != nil {
 		s.TurnStartedAt, s.QuietSince = p.Turn.StartedAt, p.Turn.QuietSince
 	}
+	s.Unsent = len(p.UnsentAnswers())
 	for _, m := range p.Messages {
 		if m.Role != RoleUser {
 			continue

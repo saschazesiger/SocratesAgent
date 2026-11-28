@@ -747,3 +747,25 @@ func TestTheServerOffersTheChatTools(t *testing.T) {
 		t.Fatalf("a chat tool without an endpoint: %s", raw)
 	}
 }
+
+// A request_mcp_server question's answer says whether its server was
+// switched on; only the option "on" is a yes.
+func TestAnMCPRequestsAnswerSaysWhatBecameOfTheServer(t *testing.T) {
+	p := &Payload{MCP: "db", Questions: []Question{{ID: "q1", Header: "MCP server", Question: "May the agent switch on db?",
+		Kind: KindSingle, Options: []Option{{ID: MCPOn, Label: "Switch it on"}, {ID: MCPOff, Label: "Keep it off"}}}}}
+	yes := json.RawMessage(`{"answers":{"q1":{"selected":["on"]}}}`)
+	no := json.RawMessage(`{"answers":{"q1":{"selected":["off"]}}}`)
+	skipped := json.RawMessage(`{"answers":{"q1":{"skipped":true}}}`)
+	if !MCPApproved(p, yes) || MCPApproved(p, no) || MCPApproved(p, skipped) || MCPApproved(&Payload{Questions: p.Questions}, yes) {
+		t.Fatal("MCPApproved")
+	}
+	if text := MessageText("ask_1", p.JSON(), yes); !strings.Contains(text, "Socrates switched the MCP server `db` on for this chat") {
+		t.Fatalf("the yes: %s", text)
+	}
+	if text := MessageText("ask_1", p.JSON(), skipped); !strings.Contains(text, "The MCP server `db` stays off") {
+		t.Fatalf("a skipped one: %s", text)
+	}
+	if text := MessageText("ask_1", (&Payload{Questions: p.Questions}).JSON(), yes); strings.Contains(text, "MCP server `db`") {
+		t.Fatalf("an ask_user question: %s", text)
+	}
+}

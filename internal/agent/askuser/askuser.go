@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -87,6 +88,28 @@ type Payload struct {
 	// Source is set when the questions came from one of the agent's own
 	// mechanisms rather than ask_user (the Source* constants).
 	Source string `json:"source,omitempty"`
+	// MCP is the MCP server a request_mcp_server question asks to switch
+	// on, and MCPSeal the server's seal over it and the question: Socrates'
+	// own question, whose yes (MCPOn) switches the server on in the chat
+	// (MCP.md). Parse never sets them: a question the agent writes is never
+	// one.
+	MCP     string `json:"mcp,omitempty"`
+	MCPSeal string `json:"mcp_seal,omitempty"`
+}
+
+// The options of a request_mcp_server question.
+const (
+	MCPOn  = "on"
+	MCPOff = "off"
+)
+
+// MCPApproved is whether raw, the answer to a request_mcp_server question,
+// says yes to switching its server on.
+func MCPApproved(p *Payload, raw json.RawMessage) bool {
+	if p == nil || p.MCP == "" || len(p.Questions) != 1 {
+		return false
+	}
+	return slices.Contains(ReadAnswer(p, raw).Answers[p.Questions[0].ID].Selected, MCPOn)
 }
 
 // Question is one question of a call.

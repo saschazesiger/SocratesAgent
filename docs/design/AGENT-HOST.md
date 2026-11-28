@@ -294,7 +294,9 @@ added the `notice` op; to a host of an older version the server sends none (the 
 chat goes on). A connection asks for no events with `since` = `NoEvents`
 (`1<<62`, beyond any journal), which is what a tool's connection does; it gets no deltas either.
 Version 6 added the `ask` op's `via` and the `questions` and `withdraw_ask` ops, which only
-`socrates mcp-ask` sends; it says so to a host of an older version instead of asking.
+`socrates mcp-ask` sends; it says so to a host of an older version instead of asking. Version 7
+added the `answer` op's `mcp` (§4.4); a host of an older version is parked before it gets such an
+answer, so the next one has the server.
 
 ### 4.2 Host → client
 
@@ -412,6 +414,15 @@ Unknown `ask_id` → `unknown_ask`. Already answered with another `client_id` �
   error) → the same message plus `notice{answer_as_message}`, because the call was lost. An open ask never
 expires; it survives parks, host deaths and reboots, and an answer to it after any of those arrives
 as a message.
+
+**An answer that switched on an MCP server** (`mcp`, protocol 7: a yes to `request_mcp_server`,
+MCP.md) reaches the agent only through a CLI that has the server. When the host's spec does not
+switch it on (`mcp_choices`), `ask.answered` is journaled and nothing else: the host parks as soon
+as the agent is idle (after the running turn, and after its background work). The answer is then an
+unsent one (`Projection.UnsentAnswers`, the summary's `unsent`), which is work for the server
+(`needsHost`): it starts the next host at once, with the server switched on in the chat's options,
+and that host delivers the answer as a message as it starts. A host whose spec has the server
+delivers it as any other.
 
 **Closing.** An `ask_user` question (`via: "message"`) stays open until it is answered or the agent
 withdraws it (`withdraw_question`: `ask.closed{withdrawn, text: reason}`); neither a message of the
@@ -1361,6 +1372,8 @@ message text:
 | `/limit` | `rate_limit`, `error`, `turn.ended{limited}` |
 | `/crash` | the CLI child is killed mid-turn |
 | `/orphan` | starts a `setsid sleep 600` outside the process group (pid in `agent/fake/orphan.pid`) |
+| `/mcp` | `mcp on: [<names>]; may ask for: [<names>]`, the MCP servers the agent was started with and those its chat tools offer (`chattools.Endpoint.MCP`) |
+| `/requestmcp <name> <reason>` | `request_mcp_server: <what the server said>`, a `request_mcp_server` call through the chat's endpoint |
 | `/note` | `note: <note>`, the `<socrates-note>` the message before this one came with (`agent.AgentText`: who sent it, which chats are active beside it), or `no note` |
 | anything else | `you said: <text> (turn N of <conversation>)` |
 

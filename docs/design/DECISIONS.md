@@ -528,3 +528,21 @@ send":
   send in the UI) would be a later change.
 - **Still no deleting**: nothing is trashed, expunged or moved; a draft whose text was sent stays in
   Drafts.
+
+## Revision 20 — the agent asks for an MCP server that is off, 2026-11-28
+
+The owner asked whether an agent should see the MCP servers that are off and ask to have one switched on
+when it would use it, and chose to build it ([MCP.md](MCP.md), "Asking for a server that is off"):
+
+- **Listed in the instructions, asked for with a tool.** The servers that are off are a line each in
+  the chat tools' guidance (no tool just to list them), and `request_mcp_server {name, reason}` sits
+  beside the chat tools, on the server's socket, so every harness has it. *Cost:* the list is the one
+  of the agent's start; one switched off later is not offered until the next start.
+- **Socrates writes the question, and only its yes switches.** The question is the server's, not the
+  agent's words, sealed with the server's key; an `ask_user` question cannot pass for one. The yes is
+  the chat's switch, nothing more: on for this chat, until switched off there.
+- **The answer waits for a CLI that has the server.** The host journals it and parks once the agent is
+  idle, and the next host, started at once with the server, delivers it, rather than delivering it to
+  a CLI that would not have the server until the following message. *Cost:* an answer given while the
+  agent works, or while background work runs, reaches it only after that.
+- **One question per server, and a no stands** for the chat: the tool refuses to ask again.

@@ -317,6 +317,10 @@ once switched on there.
   (`"mcp": {name: on}`), so a chat nobody switched follows Admin's default.
   Like Ultracode, a change parks the idle agent and counts from the next
   message.
+- **On request.** The agent is told the servers that are off and may ask the
+  person for one with `request_mcp_server`; the person's yes is the same
+  switch, and the agent has the server when the answer reaches it (MCP.md,
+  "Asking for a server that is off").
 - **From the start.** The new session sheet has the same switches under
   **MCP servers**, for the folder chosen there (`GET /api/mcp?workdir_mode=…&workdir=…`;
   a dynamic folder is looked at as the new folder it will be). A chat is made
@@ -360,6 +364,7 @@ Socrates' own MCP server (`internal/agent/chattools`).
 | `list_chats` | the other chats of the repository: id, title, agent, model, what it is doing (working, waiting for its person's answer, idle, idle with background tasks running), folder |
 | `read_chat` | the last messages of one (10 unless `count` says, at most 50; 4000 characters each) |
 | `send_to_chat` | a message into one, at most 20 000 characters |
+| `request_mcp_server` | a chat with MCP servers switched off only: asks the person to switch one on (MCP.md, "Asking for a server that is off") |
 
 - **The repository** of a chat is the nearest folder at or above its own
   with a `.git`, else its folder alone (`chatScope`). A dynamic folder is a
