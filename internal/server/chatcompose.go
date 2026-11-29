@@ -247,7 +247,8 @@ func (s *Server) checkAttachments(chatID string, list []agent.Attachment) (int, 
 // keys are found as encoding/json finds them, whatever their case
 // ("Attachments" is read as "attachments" by askuser.ReadAnswer), and written
 // back in the one spelling, so no file reaches the agent unchecked. An answer
-// that is not an object is passed on as it came.
+// without files, or one that is not an object, is passed on as it came, byte
+// for byte.
 func (s *Server) checkAnswerFiles(chatID string, raw json.RawMessage) (json.RawMessage, int, string) {
 	var doc map[string]json.RawMessage
 	if json.Unmarshal(raw, &doc) != nil || doc == nil {
@@ -272,12 +273,17 @@ func (s *Server) checkAnswerFiles(chatID string, raw json.RawMessage) (json.RawM
 		}
 		return found, n == 1, ""
 	}
+	changed := false
 	fix := func(obj map[string]json.RawMessage) (int, string) {
 		list, ok, msg := take(obj, "attachments")
 		if msg != "" {
 			return http.StatusBadRequest, msg
 		}
-		if !ok || string(list) == "null" {
+		if !ok {
+			return 0, ""
+		}
+		changed = true
+		if string(list) == "null" {
 			return 0, ""
 		}
 		var files []agent.Attachment
@@ -310,6 +316,9 @@ func (s *Server) checkAnswerFiles(chatID string, raw json.RawMessage) (json.RawM
 			answers[id], _ = json.Marshal(obj)
 		}
 		doc["answers"], _ = json.Marshal(answers)
+	}
+	if !changed {
+		return raw, 0, ""
 	}
 	out, err := json.Marshal(doc)
 	if err != nil {
