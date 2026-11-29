@@ -103,6 +103,7 @@ const SHELL = [
   '/static/js/chatoutbox.js',
   '/static/js/composer.js',
   '/static/js/askdialog.js',
+  '/static/js/attach.js',
   '/static/js/accounts.js',
   '/static/js/mcpview.js',
   '/static/js/accountpicker.js',

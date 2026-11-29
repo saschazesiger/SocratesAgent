@@ -1020,8 +1020,14 @@ export function answerLine({ key, ask, answer = null, state = '', pending = null
   }${infoButton(facts, failed ? 'Why your answer was not taken' : 'The question and the answer')}</div>`;
 }
 
+// fileNames is the names of the files an answer carries, or ''.
+function fileNames(list) {
+  return Array.isArray(list) ? list.map((f) => String((f && f.name) || '')).filter(Boolean).join(', ') : '';
+}
+
 // answerFacts is an answered ask as the rows behind its line's "i": each
-// question with what was answered to it, the note, and a question back.
+// question with what was answered to it and its files, the note, a question
+// back and the answer's own files.
 function answerFacts(ask) {
   const answer = ask.answer && typeof ask.answer === 'object' ? ask.answer : {};
   const answers = answer.answers || {};
@@ -1039,12 +1045,14 @@ function answerFacts(ask) {
       if (a.value !== undefined && a.value !== null && a.value !== '') labels.push(String(a.value));
       said = labels.join(', ');
       if (a.note) said += (said ? ' · ' : '') + 'Note: ' + a.note;
+      if (fileNames(a.attachments)) said += (said ? ' · ' : '') + 'Files: ' + fileNames(a.attachments);
     }
     return [String(q.question || q.header || q.id), said || 'No answer'];
   });
   if (typeof ask.answer === 'string' && ask.answer) facts.push(['Answer', ask.answer]);
   if (answer.general_note) facts.push(['Note', answer.general_note]);
   if (answer.follow_up) facts.push(['Asked back', answer.follow_up]);
+  if (fileNames(answer.attachments)) facts.push(['Files', fileNames(answer.attachments)]);
   return facts;
 }
 
@@ -1075,8 +1083,12 @@ function answerSummary(ask) {
       return option ? option.label : String(id);
     });
     if (a.other) labels.push(a.other);
+    const files = Array.isArray(a.attachments) ? a.attachments.length : 0;
+    if (files) labels.push(files === 1 ? '1 file' : files + ' files');
     return labels.length ? label(labels.join(', ')) : '';
   }).filter(Boolean);
+  const own = Array.isArray(answer.attachments) ? answer.attachments.length : 0;
+  if (own) words.push(own === 1 ? '1 file' : own + ' files');
   return words.join(' · ');
 }
 

@@ -20,6 +20,14 @@
 // skipped; instead of answering, the person can ask back (follow_up), which
 // the agent answers before it asks again.
 //
+// Like a message, an answer can carry files: every field of the person's
+// words has a paperclip beside its microphone, a file pasted into a field
+// or dropped on the dialog is attached too, and each is uploaded to the
+// chat at once (attach.js). A question's files go with its answer
+// (`answers.<id>.attachments`), those of "Anything else?" and of a question
+// back with the whole answer (`attachments`); a file alone answers a
+// question. Send waits until every file is uploaded.
+//
 // What is being answered is kept in this browser while it is written, so
 // the card in the chat can say how far it is and a dialog that was closed
 // opens where it was left; it stays until the question is answered, so an
@@ -33,8 +41,8 @@
 // withdrew (withdraw_question): one withdrawn while it is shown says so, as
 // one answered on another device does, and is not answered any more.
 
-import { api, restoreFocus, toast, errorMessage, isOffline } from './api.js';
-import { html, raw, icon, morph, showOverlay, hideOverlay, M, faces } from './ui.js';
+import { api, restoreFocus, toast, errorMessage, isOffline, ANY_FILE } from './api.js';
+import { DS, html, raw, icon, morph, showOverlay, hideOverlay, M, faces } from './ui.js';
 import { markdown, chatImages } from './md.js';
 import { lightbox } from './lightbox.js';
 import { agentMarkHtml } from './logos.js';
@@ -45,6 +53,7 @@ import { ChatStream } from './chatstream.js';
 import { record, recPhase, explainNoKey } from './dictate.js';
 import { touchScreen, typeHere } from './keyboard.js';
 import { speak, stopSpeaking, ttsKey, ttsMissing } from './voice.js';
+import { newFile, keptFile, uploadEntry, letGo, notReadyWords, filesHtml } from './attach.js';
 
 // A phone on its side (so-question.css "Phones and short screens"): the
 // chrome above a question then takes the room its first option needs, and
@@ -97,6 +106,51 @@ function writeDraft(askId, draft) {
 function forgetDraft(askId) {
   draftsRev += 1;
   try { localStorage.removeItem(draftKey(askId)); } catch { /* private */ }
+  for (const [key, list] of trays) {
+    if (key.startsWith(askId + '|')) { letGo(list); trays.delete(key); }
+  }
+}
+
+/* ------------------------------------------------------------ the files */
+
+// ALL is the scope of the files that go with the whole answer: those of
+// "Anything else?" and of a question back. Every other scope is a
+// question's id, which is never empty and so never this.
+const ALL = '';
+
+// The files being attached, by ask and scope ("<ask id>|<scope>"): kept
+// in this page while the dialog is closed and opened again, so that an
+// upload still running goes on. Only the uploaded ones are in the draft
+// (its answers' `files`, and its own for ALL): those are what is sent,
+// and what a later visit shows again.
+const trays = new Map();
+
+// shownDraft is the draft the dialog has in hand, which a finished upload
+// writes its file into rather than into the one stored under it.
+let shownDraft = null;
+
+function trayOf(chatId, draft, askId, scope) {
+  const key = askId + '|' + scope;
+  if (!trays.has(key)) {
+    const kept = scope === ALL ? draft.files : (draft.answers[scope] || {}).files;
+    trays.set(key, (Array.isArray(kept) ? kept : []).filter((one) => one && one.path).map((one) => keptFile(chatId, one)));
+  }
+  return trays.get(key);
+}
+
+// storeFiles writes the uploaded files of one scope into the ask's draft.
+// An ask settled meanwhile (forgetDraft let its files go) keeps no draft.
+function storeFiles(askId, scope) {
+  if (!trays.has(askId + '|' + scope)) return;
+  const list = (trays.get(askId + '|' + scope) || []).filter((entry) => entry.state === 'ready').map((entry) => entry.attachment);
+  const shown = shownDraft && shownDraft.askId === askId ? shownDraft : null;
+  const draft = shown ? shown.draft : readDraft(askId) || { step: 0, answers: {}, general: '', followUp: '', asking: false };
+  if (scope === ALL) draft.files = list;
+  else {
+    draft.answers[scope] = { ...emptyAnswer(), ...(draft.answers[scope] || {}), files: list };
+    if (list.length) draft.answers[scope].touched = true;
+  }
+  if (shown) shown.save(); else writeDraft(askId, draft);
 }
 
 /** forgetAskDraft lets the draft of an answered question go. */
@@ -119,8 +173,11 @@ function chatsWord(n) { return n + (n === 1 ? ' more chat' : ' more chats'); }
 // "2 of 5 answered" counts: a preselected default the person never saw is
 // not an answer they gave yet.
 function emptyAnswer() {
-  return { selected: [], other: '', note: '', delegated: false, noting: false, touched: false };
+  return { selected: [], other: '', note: '', delegated: false, noting: false, touched: false, files: [] };
 }
+
+// filesOfAnswer is the uploaded files of one answer, as they are sent.
+const filesOfAnswer = (a) => (a && Array.isArray(a.files) ? a.files : []);
 
 /** kindOf is a question's kind, read the way the schema means it. */
 export function kindOf(q) {
@@ -153,9 +210,9 @@ function wordsOf(q, a) {
   return { other: own, note };
 }
 
-/** answered says whether one question has an answer of any kind. */
+/** answered says whether one question has an answer of any kind: a file alone is one. */
 function answered(q, a) {
-  return !!a && (a.delegated || a.selected.length > 0 || !!wordsOf(q, a).other);
+  return !!a && (a.delegated || a.selected.length > 0 || !!wordsOf(q, a).other || filesOfAnswer(a).length > 0);
 }
 
 /**
@@ -175,7 +232,7 @@ export function askProgress(ask) {
 }
 
 function startDraft(ask) {
-  const draft = readDraft(ask.id) || { step: 0, answers: {}, general: '', followUp: '', asking: false };
+  const draft = readDraft(ask.id) || { step: 0, answers: {}, general: '', followUp: '', asking: false, files: [] };
   for (const q of askQuestions(ask)) {
     const kept = draft.answers[q.id];
     const a = { ...emptyAnswer(), ...(kept || {}) };
@@ -204,13 +261,16 @@ export function answerOf(ask, draft) {
       delegated: !!a.delegated,
       skipped: !answered(q, a),
     };
+    if (filesOfAnswer(a).length) out[q.id].attachments = filesOfAnswer(a);
   }
   const followUp = String(draft.followUp || '').trim();
-  return {
+  const answer = {
     answers: out,
     general_note: String(draft.general || '').trim() || null,
     follow_up: draft.asking && followUp ? followUp : null,
   };
+  if (filesOfAnswer(draft).length) answer.attachments = filesOfAnswer(draft);
+  return answer;
 }
 
 /**
@@ -419,7 +479,18 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
   const shell = document.createElement('div');
   shell.className = 'ds-dialog__box so-q-shell';
   shell.tabIndex = -1;
-  dialog.append(backdrop, shell);
+  // The paperclips' file dialog: one for the dialog, told whose files it
+  // chooses (data-scope) as a paperclip opens it. It is not in the shell,
+  // which every draw patches.
+  const picker = document.createElement('input');
+  picker.type = 'file';
+  picker.multiple = true;
+  if (ANY_FILE) picker.accept = ANY_FILE;
+  picker.hidden = true;
+  picker.tabIndex = -1;
+  picker.setAttribute('aria-hidden', 'true');
+  picker.className = 'so-q-picker';
+  dialog.append(backdrop, shell, picker);
 
   const st = {
     items: items.slice(), at: Math.max(0, Math.min(start, items.length - 1)), draft: null, phase: 'ask',
@@ -485,6 +556,7 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
     const one = item();
     if (!one) return;
     st.draft = startDraft(one.ask);
+    shownDraft = { askId: one.ask.id, draft: st.draft, save };
     st.problem = null;
     st.details.clear();
     // A section the agent wants read starts unfolded.
@@ -521,6 +593,51 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
   function save() {
     const one = item();
     if (one && st.phase === 'ask') writeDraft(one.ask.id, st.draft);
+  }
+
+  /* ---------------------------------------------------------- the files */
+
+  // tray is the files of one scope of the question shown: a question's id,
+  // or ALL for the whole answer.
+  function tray(scope) {
+    const one = item();
+    return trayOf(one.chatId, st.draft, one.ask.id, scope);
+  }
+
+  function upload(one, scope, entry) {
+    // The dialog that shows the ask when the upload ends draws it - this
+    // one, or the one opened after it was closed.
+    uploadEntry(one.chatId, entry, () => {
+      storeFiles(one.ask.id, scope);
+      if (current) current.filesChanged(one.ask.id);
+    });
+  }
+
+  function addFiles(scope, files) {
+    const one = item();
+    if (!one || st.phase !== 'ask' || typeof scope !== 'string') return;
+    const list = tray(scope);
+    for (const file of files) {
+      if (!file) continue;
+      const entry = newFile(file);
+      list.push(entry);
+      upload(one, scope, entry);
+    }
+    if (scope === ALL && !st.draft.asking) st.details.add('general');
+    draw();
+  }
+
+  // dropScope is whose files are dropped on the dialog: a question back's
+  // while one is written, else the question's on screen.
+  function dropScope() {
+    if (st.draft.asking) return ALL;
+    const q = questionsOf()[st.draft.step || 0];
+    return q ? q.id : ALL;
+  }
+
+  // waitingFiles is why the answer cannot go yet for its files, or ''.
+  function waitingFiles() {
+    return notReadyWords([...questionsOf().map((q) => q.id), ALL].flatMap((scope) => tray(scope)));
   }
 
   function moveOnSoon() {
@@ -579,6 +696,8 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
     FULL_SCREEN.removeEventListener('change', fitScreen);
     if (st.speaking) stopSpeaking();
     save();
+    shownDraft = null;
+    drops.destroy();
     current = null;
     if (closed) closed();
     hideOverlay(dialog, { remove: true }).then(() => restoreFocus(landing(opener)));
@@ -813,7 +932,7 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
       kind === 'text' ? fieldHtml(q.id, 'other', 'Your answer', a.other, 3, last ? 'send' : 'next') : ''
     }${kind === 'number' ? numberHtml(q, a, !!problem, last ? 'send' : 'next') : ''}${
       hasOptions(q) ? wordsHtml(q, a, last ? 'send' : 'next') : ''
-    }${kind === 'number' && (a.noting || a.note) ? fieldHtml(q.id, 'note', 'A note to the agent', a.note, 2, last ? 'send' : 'next') : ''}${
+    }${kind === 'number' && (a.noting || a.note) ? fieldHtml(q.id, 'note', 'A note to the agent', a.note, 2, last ? 'send' : 'next') : ''}${filesListHtml(q.id)}${
       problem ? html`<div class="ds-alert ds-tone-error so-ask-problem" role="alert">${raw(icon('alertCircle', 20))}<span class="ds-alert__text">${problem}</span></div>` : ''
     }<div class="so-ask-extras">${
       delegate ? html`<button class="ds-btn ds-btn--quiet so-ask-delegate" type="button" data-action="delegate" data-q="${q.id}" aria-pressed="${a.delegated ? 'true' : 'false'}">${raw(icon('sparkles', 16))}You decide</button>` : ''
@@ -849,13 +968,21 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
     }</div>`;
   }
 
-  // A field of one's own words, with its microphone. Enter in it presses
+  // filesListHtml is the files of one scope, as chips under its field.
+  function filesListHtml(scope) {
+    const list = tray(scope);
+    return list.length ? html`<ul class="so-uploads so-q-files" data-ds-key="${'files:' + scope}" aria-label="Attached files">${filesHtml(list, scope)}</ul>` : '';
+  }
+
+  // A field of one's own words, with its paperclip and its microphone: a
+  // file chosen, or pasted into the field, goes with the answer it belongs
+  // to (the question's, or ALL for the whole answer's). Enter in it presses
   // the dialog's main button (`key` names it for the keyboard: "next" on
   // Next, "send" on Send answers or Send question); Shift+Enter is a new
   // line.
-  function fieldHtml(qid, field, label, value, rows, key = 'send') {
+  function fieldHtml(qid, field, label, value, rows, key = 'send', scope = qid) {
     const fid = 'ask-' + qid + '-' + field;
-    return html`<div class="ds-field so-q-own" data-ds-key="${fid}"><label class="ds-field__label" for="${fid}">${label}</label><div class="ds-field__row ds-field__row--top"><textarea class="ds-input so-q-own-field" id="${fid}" rows="${rows}" enterkeyhint="${key}" data-q="${qid}" data-field="${field}">${value || ''}</textarea><button class="ds-btn ds-btn--quiet ds-btn--icon so-mic" type="button" data-action="dictate" data-target="${fid}" aria-label="${'Dictate ' + label.charAt(0).toLowerCase() + label.slice(1)}" data-tip="Dictate">${faces(raw(icon('mic', 20)), '')}</button></div></div>`;
+    return html`<div class="ds-field so-q-own" data-ds-key="${fid}"><label class="ds-field__label" for="${fid}">${label}</label><div class="ds-field__row ds-field__row--top"><textarea class="ds-input so-q-own-field" id="${fid}" rows="${rows}" enterkeyhint="${key}" data-q="${qid}" data-field="${field}" data-scope="${scope}">${value || ''}</textarea><button class="ds-btn ds-btn--quiet ds-btn--icon so-q-attach" type="button" data-action="attach" data-scope="${scope}" aria-label="Attach files" data-tip="Attach files">${raw(icon('paperclip', 20))}</button><button class="ds-btn ds-btn--quiet ds-btn--icon so-mic" type="button" data-action="dictate" data-target="${fid}" aria-label="${'Dictate ' + label.charAt(0).toLowerCase() + label.slice(1)}" data-tip="Dictate">${faces(raw(icon('mic', 20)), '')}</button></div></div>`;
   }
 
   // wordsHtml is a question of options' one field for the person's words.
@@ -874,13 +1001,13 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
   }
 
   function generalHtml() {
-    return st.draft.general || st.details.has('general')
-      ? fieldHtml('all', 'general', 'Anything else the agent should know', st.draft.general, 2)
+    return st.draft.general || st.details.has('general') || tray(ALL).length
+      ? html`${fieldHtml('all', 'general', 'Anything else the agent should know', st.draft.general, 2, 'send', ALL)}${filesListHtml(ALL)}`
       : html`<button class="ds-btn ds-btn--quiet so-ask-general" type="button" data-action="general">${raw(icon('compose', 16))}Anything else?</button>`;
   }
 
   function followUpHtml() {
-    return html`<div class="so-ask-followup">${fieldHtml('all', 'followUp', 'Your question to the agent', st.draft.followUp, 3)}<p class="so-q-detail">The agent answers it first, and then asks again.</p></div>`;
+    return html`<div class="so-ask-followup">${fieldHtml('all', 'followUp', 'Your question to the agent', st.draft.followUp, 3, 'send', ALL)}${filesListHtml(ALL)}<p class="so-q-detail">The agent answers it first, and then asks again.</p></div>`;
   }
 
   function doneHtml(ask) {
@@ -1095,8 +1222,31 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
           toast('Write the question first.');
           break;
         }
+        if (waitingFiles()) {
+          toast(waitingFiles());
+          break;
+        }
         sendAnswers();
         break;
+      case 'attach':
+        picker.dataset.scope = target.dataset.scope || ALL;
+        picker.click();
+        break;
+      case 'file-remove': {
+        const scope = target.dataset.scope || ALL;
+        const list = tray(scope);
+        const at = list.findIndex((entry) => entry.key === target.dataset.key);
+        if (at >= 0) letGo(list.splice(at, 1));
+        storeFiles(item().ask.id, scope);
+        draw();
+        break;
+      }
+      case 'file-retry': {
+        const scope = target.dataset.scope || ALL;
+        const entry = tray(scope).find((one) => one.key === target.dataset.key);
+        if (entry) { upload(item(), scope, entry); draw(); }
+        break;
+      }
       case 'next': next(); break;
       case 'read': toggleRead(target); break;
       case 'dictate': {
@@ -1162,6 +1312,23 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
     if (redraw) draw();
   });
 
+  picker.addEventListener('change', () => {
+    addFiles(picker.dataset.scope || ALL, [...picker.files]);
+    picker.value = '';
+  });
+  // A file pasted into a field of the person's words goes with that field's
+  // answer, as one pasted into the composer goes with the message.
+  shell.addEventListener('paste', (event) => {
+    const field = event.target.closest && event.target.closest('.so-q-own-field');
+    const pasted = [...(event.clipboardData ? event.clipboardData.files : [])];
+    if (!field || !pasted.length) return;
+    event.preventDefault();
+    addFiles(field.dataset.scope || ALL, pasted);
+  });
+  // Files dropped on the dialog go with the question on screen (DS's drop
+  // edge while they are over it).
+  const drops = DS.dom.dropzone(shell, { input: null, multiple: true, onFiles: (files) => addFiles(dropScope(), files) });
+
   // A click with a pointer behind it (detail > 0: a key's click has none)
   // on a button that is still arming is a stray tap, and goes nowhere.
   shell.addEventListener('click', (event) => {
@@ -1197,6 +1364,10 @@ export function openAskDialog({ items, start = 0, watch, openChat, closed, more 
     },
     extend,
     close,
+    filesChanged(askId) {
+      const one = item();
+      if (!st.closed && one && one.ask.id === askId && st.phase === 'ask') draw();
+    },
   };
   load();
   draw();

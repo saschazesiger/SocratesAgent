@@ -243,16 +243,40 @@ func (s *Server) checkAttachments(chatID string, list []agent.Attachment) (int, 
 // checkAnswerFiles holds the files an answer to a question carries - the
 // answer's own (`attachments`) and each question's (`answers.<id>.attachments`)
 // - to those the upload route handed out for this chat, as checkAttachments
-// does a message's, and writes them back as the files themselves say. An
-// answer without files, or one that is not an object, is passed on as it came.
+// does a message's, and writes them back as the files themselves say. The
+// keys are found as encoding/json finds them, whatever their case
+// ("Attachments" is read as "attachments" by askuser.ReadAnswer), and written
+// back in the one spelling, so no file reaches the agent unchecked. An answer
+// that is not an object is passed on as it came.
 func (s *Server) checkAnswerFiles(chatID string, raw json.RawMessage) (json.RawMessage, int, string) {
 	var doc map[string]json.RawMessage
 	if json.Unmarshal(raw, &doc) != nil || doc == nil {
 		return raw, 0, ""
 	}
-	changed := false
+	// take moves the one key that is name in any case to name.
+	take := func(obj map[string]json.RawMessage, name string) (json.RawMessage, bool, string) {
+		var found json.RawMessage
+		n := 0
+		for key, value := range obj {
+			if strings.EqualFold(key, name) {
+				found = value
+				n++
+				delete(obj, key)
+			}
+		}
+		if n > 1 {
+			return nil, false, "an answer names its " + name + " twice"
+		}
+		if n == 1 {
+			obj[name] = found
+		}
+		return found, n == 1, ""
+	}
 	fix := func(obj map[string]json.RawMessage) (int, string) {
-		list, ok := obj["attachments"]
+		list, ok, msg := take(obj, "attachments")
+		if msg != "" {
+			return http.StatusBadRequest, msg
+		}
 		if !ok || string(list) == "null" {
 			return 0, ""
 		}
@@ -264,33 +288,28 @@ func (s *Server) checkAnswerFiles(chatID string, raw json.RawMessage) (json.RawM
 			return status, msg
 		}
 		obj["attachments"], _ = json.Marshal(files)
-		changed = true
 		return 0, ""
 	}
 	if status, msg := fix(doc); status != 0 {
 		return nil, status, msg
 	}
+	list, ok, msg := take(doc, "answers")
+	if msg != "" {
+		return nil, http.StatusBadRequest, msg
+	}
 	var answers map[string]json.RawMessage
-	if json.Unmarshal(doc["answers"], &answers) == nil {
+	if ok && json.Unmarshal(list, &answers) == nil && answers != nil {
 		for id, one := range answers {
 			var obj map[string]json.RawMessage
 			if json.Unmarshal(one, &obj) != nil || obj == nil {
 				continue
 			}
-			was := changed
-			changed = false
 			if status, msg := fix(obj); status != 0 {
 				return nil, status, msg
 			}
-			if changed {
-				answers[id], _ = json.Marshal(obj)
-				doc["answers"], _ = json.Marshal(answers)
-			}
-			changed = changed || was
+			answers[id], _ = json.Marshal(obj)
 		}
-	}
-	if !changed {
-		return raw, 0, ""
+		doc["answers"], _ = json.Marshal(answers)
 	}
 	out, err := json.Marshal(doc)
 	if err != nil {

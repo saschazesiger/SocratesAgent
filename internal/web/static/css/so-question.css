@@ -26,6 +26,8 @@
  *                        multi-select: [data-multi]); chosen, DS draws it
  *                        as a selected card
  *   .so-q-own            the field of one's own answer (a DS field)
+ *   .so-q-attach         a field's paperclip, beside its microphone
+ *   .so-q-files          the files attached to an answer (attach.js chips)
  *   .so-q-status         the progress line (a DS alert, data-kind)
  *   .so-q-actions        Read aloud, Ask back and Back (icons), and Send;
  *                        .so-q-big is a button of the finger's size, an
@@ -294,6 +296,15 @@
 
 .so-q-own {
   margin-top: var(--ds-space-1);
+}
+
+/* The paperclip keeps its size beside the field, as the microphone does. */
+.so-q-attach {
+  flex: none;
+}
+
+.so-q-files {
+  margin-top: var(--ds-space-2);
 }
 
 /* ── Actions ─────────────────────────────────────────────────────────── */

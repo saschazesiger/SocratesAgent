@@ -341,13 +341,23 @@ ask_3fa9c1d2", the question and the answer in words, what was waiting for it, th
 
 ```jsonc
 { "answers": { "q1": { "selected": ["pg"], "other": null, "note": "keep it on 16",
-                       "delegated": false, "skipped": false } },
+                       "delegated": false, "skipped": false,
+                       "attachments": [ { "name": "error.png", "path": "<data>/chats/<id>/attachments/error.png",
+                                          "size": 48213, "mime": "image/png" } ] } },
   "general_note": "markdown or dictated text",
-  "follow_up": null      // or a counter-question from the person, which the model must answer
+  "follow_up": null,     // or a counter-question from the person, which the model must answer
+  "attachments": []      // files that go with the whole answer (the general note or the question back)
 }
 ```
 The person may skip the question, delegate it ("You decide"), add a note, or reply with a
-counter-question instead of an answer.
+counter-question instead of an answer, and attach files as to a message: the paperclip beside every
+field of their words, a file pasted into the field or dropped on the dialog (`attach.js`, shared with
+the composer). A file belongs to the question on screen (`answers.<id>.attachments`), or to the whole
+answer when it is given with "Anything else?" or a question back (`attachments`); a file alone
+answers a question. Each is uploaded to the chat at once, and only paths the upload route handed
+out are taken (`checkAnswerFiles`, as `checkAttachments` for a message); `attachments` is left out
+when empty. The message the answer becomes names each file by its path in its words, and carries
+the files as a message does (`agent.AnswerAttachments`), so an image reaches the model as an image.
 
 ### 5.3 Delivery
 

@@ -10324,6 +10324,144 @@ async function asktexts() {
   }
 }
 
+// ask-attach: an answer carries files, as a message does. The paperclip
+// beside a field's microphone, a file pasted into the field and one dropped
+// on the dialog are each uploaded to the chat at once and shown as chips
+// under the question they answer; a chip goes with Remove; the files stay
+// with the draft when the dialog is closed and opened again; Send waits for
+// them, and the agent gets each at a path the server chose - in the answer's
+// JSON, and with the message the answer becomes.
+async function askattach() {
+  const s = await homeChats();
+  try {
+    await awaitHome(s.page, (h) => h.shown, 10000);
+    const ask = {
+      title: 'The login bug',
+      questions: [
+        // A question may be called anything, "all" too: its files stay its own.
+        { id: 'all', header: 'Screenshot', question: 'Can you send a screenshot of the error?', kind: 'text' },
+        { id: 'db', header: 'Database', question: 'Which database does staging use?', kind: 'single',
+          options: [{ id: 'pg', label: 'Postgres' }, { id: 'lite', label: 'SQLite' }] },
+      ],
+    };
+    const { id, askId } = await askingChat(s, 'Login bug', ask);
+    await awaitHome(s.page, (h) => h.counts.questions === 1 && h.asking, 10000);
+    await s.page.click('.so-home__q-action');
+    await awaitAsk(s.page, (d) => !!d && d.question === 'Can you send a screenshot of the error?', 10000);
+    await askSettled(s.page);
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+    const chips = () => s.page.evaluate(() => [...document.querySelectorAll('dialog.so-askdlg .so-q-files .so-upload')].map((f) => ({
+      name: f.querySelector('.so-upload__name').textContent, state: f.dataset.state, preview: !!f.querySelector('img.so-upload__preview'),
+    })));
+    const awaitChips = (test, timeout = 15000) => s.page.waitForFunction((n) => {
+      const all = [...document.querySelectorAll('dialog.so-askdlg .so-q-files .so-upload')];
+      return all.length === n && all.every((f) => f.dataset.state === 'ready');
+    }, test, { timeout }).then(() => true, () => false);
+
+    // The paperclip beside the field.
+    const clip = await s.page.evaluate(() => {
+      const field = document.querySelector('dialog.so-askdlg #ask-all-other');
+      const row = field && field.parentElement;
+      return row ? [...row.querySelectorAll('button')].map((b) => b.dataset.action) : null;
+    });
+    ok(JSON.stringify(clip) === '["attach","dictate"]', 'the field of a question has a paperclip beside its microphone', JSON.stringify(clip));
+    const chooser = s.page.waitForEvent('filechooser');
+    await s.page.click('dialog.so-askdlg #ask-all-other ~ [data-action="attach"]');
+    await (await chooser).setFiles({ name: 'error.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    // A file pasted into the field.
+    await s.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['HTTP 401\n'], 'curl.log', { type: 'text/plain' }));
+      const field = document.querySelector('dialog.so-askdlg #ask-all-other');
+      field.focus();
+      field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    const two = await awaitChips(2);
+    const first = await chips();
+    ok(two && first.map((c) => c.name + (c.preview ? ' (preview)' : '')).join(',') === 'error.png (preview),curl.log',
+      'a file from the paperclip and one pasted into the field are uploaded and shown under the question, an image small', JSON.stringify(first));
+    await s.page.click('dialog.so-askdlg .so-q-files .so-upload:nth-child(2) [data-action="file-remove"]');
+    const removed = await awaitChips(1, 5000);
+    ok(removed, 'Remove takes a file off again', JSON.stringify(await chips()));
+
+    // Closed, and opened again after the page was loaded anew, the file is
+    // still with the answer: the draft keeps it.
+    await s.page.click('dialog.so-askdlg [data-action="close"]');
+    await askShut(s.page);
+    await s.page.reload({ waitUntil: 'domcontentloaded' });
+    await awaitHome(s.page, (h) => h.counts.questions === 1 && h.asking, 15000);
+    await s.page.click('.so-home__q-action');
+    await awaitAsk(s.page, (d) => !!d && d.question === 'Can you send a screenshot of the error?', 10000);
+    await awaitChips(1, 5000);
+    const kept = await chips();
+    const keptDrawn = await s.page.waitForFunction(() => {
+      const img = document.querySelector('dialog.so-askdlg .so-q-files img.so-upload__preview');
+      return img && img.complete && img.naturalWidth > 0 && img.getAttribute('src').includes('/attachments/');
+    }, null, { timeout: 5000 }).then(() => true, () => false);
+    ok(kept.length === 1 && kept[0].name === 'error.png' && keptDrawn,
+      'closed and opened again in a page loaded anew, the dialog still has the file, drawn from the chat’s copy', JSON.stringify({ kept, keptDrawn }));
+    await askSettled(s.page);
+    const ink = await s.page.evaluate(() => {
+      const name = document.querySelector('dialog.so-askdlg .so-upload__name');
+      const field = document.querySelector('dialog.so-askdlg .so-q-body');
+      return name && field ? getComputedStyle(name).color === getComputedStyle(field).color : null;
+    });
+    ok(ink === true, 'a file’s name is in the text’s colour, not a link’s', String(ink));
+    await shot(s.page, 'ask-attach');
+
+    // A file dropped on the dialog goes with the question on screen.
+    await s.page.click('dialog.so-askdlg [data-action="forward"]');
+    await awaitAsk(s.page, (d) => !!d && d.question === 'Which database does staging use?', 5000);
+    await s.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['DATABASE_URL=postgres://\n'], 'staging.env', { type: 'text/plain' }));
+      const target = document.querySelector('dialog.so-askdlg .so-q-scroll');
+      target.dispatchEvent(new DragEvent('dragenter', { dataTransfer: data, bubbles: true, cancelable: true }));
+      target.dispatchEvent(new DragEvent('dragover', { dataTransfer: data, bubbles: true, cancelable: true }));
+      target.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }));
+    });
+    await awaitChips(1);
+    const dropped = await chips();
+    ok(dropped.length === 1 && dropped[0].name === 'staging.env', 'a file dropped on the dialog goes with the question on screen', JSON.stringify(dropped));
+    await s.page.click('dialog.so-askdlg [data-action="choose"][data-option="pg"]');
+    // A file with "Anything else?" goes with the whole answer.
+    await s.page.click('dialog.so-askdlg [data-action="general"]');
+    await s.page.evaluate(() => {
+      const data = new DataTransfer();
+      data.items.add(new File(['all of it\n'], 'notes.md', { type: 'text/markdown' }));
+      const field = document.querySelector('dialog.so-askdlg #ask-all-general');
+      field.focus();
+      field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    await awaitChips(2);
+    await s.page.click('dialog.so-askdlg [data-action="send"]');
+    await askClosed(s.page);
+
+    const answer = await returned(s, id, 20000);
+    const dir = s.data + '/chats/' + id + '/attachments/';
+    const got = answer && answer.answers ? {
+      shot: (answer.answers.all.attachments || []).map((f) => f.name), shotSkipped: answer.answers.all.skipped,
+      db: (answer.answers.db.attachments || []).map((f) => f.name), dbPicked: answer.answers.db.selected,
+      whole: (answer.attachments || []).map((f) => f.name),
+      paths: [...(answer.answers.all.attachments || []), ...(answer.answers.db.attachments || []), ...(answer.attachments || [])].every((f) => f.path.startsWith(dir)),
+    } : answer;
+    ok(!!got && got.shot.join() === 'error.png' && got.shotSkipped === false && got.db.join() === 'staging.env'
+      && got.dbPicked.join() === 'pg' && got.whole.join() === 'notes.md' && got.paths,
+    'the agent gets each file with the answer it belongs to (one of “Anything else?” with the whole answer), at a path in the chat’s own folder; a file alone answers a question', JSON.stringify(got));
+    const history = await historyOf(s, id);
+    const carried = (history.messages || []).find((m) => m.role === 'user' && m.answer_to === askId);
+    const files = (carried && carried.attachments || []).map((f) => f.name);
+    ok(files.join() === 'error.png,staging.env,notes.md', 'the message the answer becomes carries the files, so an image reaches the model as one', JSON.stringify(files));
+    const forged = await s.context.request.post(s.url + '/api/chats/' + id + '/asks/' + askId + '/answer', {
+      data: { client_id: 'forged-answer', answer: { answers: {}, attachments: [{ name: 'passwd', path: '/etc/passwd' }] } },
+    });
+    ok(forged.status() === 400, 'an answer naming a file anywhere else is refused', String(forged.status()));
+    ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
+  } finally {
+    await s.stop();
+  }
+}
+
 // ask-links: a link in a question to a page of the chat's pages folder, by
 // its absolute path, or to a Markdown file of its working directory opens in
 // a new tab as the Docs viewer draws it (session.js chatDocTab): the dialog
@@ -14872,7 +15010,7 @@ async function chatattach() {
     const chooser = page.waitForEvent('filechooser');
     await page.click('#chat .so-composer__attach');
     await (await chooser).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('a few notes\n') });
-    await page.waitForSelector('#chat .so-composer__file[data-state="ready"]', { timeout: 15000 });
+    await page.waitForSelector('#chat .so-upload[data-state="ready"]', { timeout: 15000 });
 
     // A file held over the chat and let go.
     await page.evaluate(() => {
@@ -14892,9 +15030,9 @@ async function chatattach() {
       field.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
     });
     const ready = await page.waitForFunction(() => {
-      const files = [...document.querySelectorAll('#chat .so-composer__file')];
+      const files = [...document.querySelectorAll('#chat .so-upload')];
       return files.length === 3 && files.every((f) => f.dataset.state === 'ready')
-        ? files.map((f) => f.querySelector('.so-composer__file-name').textContent + (f.querySelector('img.so-composer__preview') ? ' (preview)' : '')) : null;
+        ? files.map((f) => f.querySelector('.so-upload__name').textContent + (f.querySelector('img.so-upload__preview') ? ' (preview)' : '')) : null;
     }, null, { timeout: 20000 }).then((h) => h.jsonValue(), () => null);
     ok(!!ready && ready.join(',') === 'notes.txt,table.csv,pasted.png (preview)',
       'a file from the button, one dropped on the chat and a pasted image (previewed) are uploaded before sending', JSON.stringify(ready));
@@ -14911,7 +15049,7 @@ async function chatattach() {
     ok(files.some((f) => f.mime === 'image/png') && files.some((f) => /text\/csv|text\/plain/.test(f.mime)),
       'with their types', JSON.stringify(files.map((f) => f.mime)));
     const shown = await page.$$eval('#chat .so-msg[data-role="user"] .so-msg__files .so-attachment', (n) => n.map((one) => one.innerText.trim()));
-    const cleared = await page.$$eval('#chat .so-composer__file', (n) => n.length);
+    const cleared = await page.$$eval('#chat .so-upload', (n) => n.length);
     const thumb = await page.waitForFunction(() => {
       const img = document.querySelector('#chat .so-msg[data-role="user"] .so-msg__files .so-thumb img');
       return img && img.complete && img.naturalWidth > 0 ? img.alt : null;
@@ -16603,6 +16741,7 @@ const ALL = [
   ['home-live', 'the numbers on Home move by themselves, with no terminal attached', homelive],
   ['many-chats', 'sixty chats at work on a slow CPU: Home and an open chat still answer at once', manychats],
   ['outcome', 'a turn\'s end is judged: the hourglass while it is read, then the verdict everywhere', outcome],
+  ['ask-attach', 'an answer carries files from the paperclip, pasted and dropped, kept with the draft and sent with the answer', askattach],
   ['ask-links', 'a link in a question to a page or a Markdown file of the chat opens in a new tab, and one to nothing says so', asklinks],
   ['ask-texts', 'the steps, warnings, sections and images an agent writes around its questions, in the dialog', asktexts],
   ['home-question', 'a chat\u2019s question answered with a tap, and the choice at the agent', homequestion],

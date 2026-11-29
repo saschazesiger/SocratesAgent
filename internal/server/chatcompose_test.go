@@ -5,6 +5,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -134,6 +135,19 @@ func TestChatAnswerFilesAreTheServersOwn(t *testing.T) {
 		if code, body := c.post(t, "/api/chats/"+id+"/asks/"+ask+"/answer", map[string]any{"client_id": "bad-" + bad,
 			"answer": answer(bad)}); code != http.StatusBadRequest {
 			t.Fatalf("an answer with a file at %s was taken: %d %v", bad, code, body)
+		}
+	}
+	// Keys in another case are read by the agent's side all the same, so
+	// they are checked all the same.
+	evil := []map[string]any{{"path": "/etc/passwd", "mime": "image/png"}}
+	for i, sly := range []map[string]any{
+		{"Attachments": evil},
+		{"Answers": map[string]any{"q1": map[string]any{"ATTACHMENTS": evil}}},
+		{"attachments": []any{}, "Attachments": evil},
+	} {
+		if code, body := c.post(t, "/api/chats/"+id+"/asks/"+ask+"/answer", map[string]any{"client_id": fmt.Sprint("sly-", i),
+			"answer": sly}); code != http.StatusBadRequest {
+			t.Fatalf("an answer with a file under %v was taken: %d %v", sly, code, body)
 		}
 	}
 	if code, body := c.post(t, "/api/chats/"+id+"/asks/"+ask+"/answer", map[string]any{"client_id": "a1",

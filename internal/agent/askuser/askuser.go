@@ -181,7 +181,8 @@ const Description = "Put one question to the person. It never waits: it returns 
 	"After the call, go on with all the work that does not depend on the answer; when only work that waits for answers is left, " +
 	"end your turn with a short summary of what is done and what waits for which question. " +
 	"The person may skip the question, leave it to you (delegated: decide yourself and say what you chose), " +
-	"add a note, or ask a question back (follow_up: answer it first). " +
+	"add a note, attach files (a screenshot, a log: kind text, and they arrive with their paths), " +
+	"or ask a question back (follow_up: answer it first). " +
 	"Only the main agent asks: a subagent puts its question into its result for the main agent instead."
 
 // Tool names of the two tools beside ask_user (REBUILD.md §5.1).

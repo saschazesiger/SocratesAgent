@@ -16,6 +16,7 @@
 
 import { api, el, toast, errorMessage, clientKey, onWake, alertDialog, openDialog, ANY_FILE } from './api.js';
 import { CSRF_HEADER } from './net.js';
+import { newFile, uploadEntry, letGo, filesReady, notReadyWords, filesHtml } from './attach.js';
 import { DS, html, raw, icon, morph, faces, showOverlay, hideOverlay } from './ui.js';
 import { combobox } from './combobox.js';
 import * as harnesses from './harnesses.js';
@@ -278,7 +279,7 @@ export function mountComposer(host, ctx) {
   morph(host, html`<div class="so-composer" data-ds-key="${'composer:' + id}">
     <div class="so-composer__conflict" hidden></div>
     <ul class="so-composer__palette" role="listbox" aria-label="Commands" hidden></ul>
-    <ul class="so-composer__files" hidden></ul>
+    <ul class="so-uploads so-composer__files" hidden></ul>
     <div class="so-composer__field">
       <label class="ds-sr" for="${'composer-' + id}">Message</label>
       <textarea class="ds-input so-composer__input" id="${'composer-' + id}" rows="1" spellcheck="true"
@@ -424,34 +425,20 @@ export function mountComposer(host, ctx) {
 
   /* ---------------------------------------------------------- the files */
 
-  async function upload(entry) {
-    entry.state = 'uploading';
+  // An upload starts at once (the entry is "uploading" from here on) and
+  // the chips are drawn again when it is known how it went.
+  function upload(entry) {
+    uploadEntry(id, entry, () => {
+      if (files.includes(entry)) drawFiles();
+      paint();
+    });
     drawFiles();
-    const form = new FormData();
-    form.append('file', entry.file, entry.file.name || 'pasted.png');
-    try {
-      const res = await fetch('/api/chats/' + encodeURIComponent(id) + '/attachments', {
-        method: 'POST', body: form, credentials: 'same-origin', headers: CSRF_HEADER, signal: AbortSignal.timeout(120000),
-      });
-      if (res.status === 401) { location.href = '/login'; return; }
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'The file could not be uploaded.');
-      entry.attachment = (data.files || [])[0];
-      entry.state = 'ready';
-    } catch (err) {
-      entry.state = 'failed';
-      entry.error = err && err.name === 'TimeoutError' ? 'The upload took too long.' : errorMessage(err);
-    }
-    if (files.includes(entry)) drawFiles();
-    paint();
   }
 
   function addFiles(list) {
     for (const file of list) {
       if (!file) continue;
-      const entry = { key: clientKey(), file, state: 'uploading', attachment: null, error: '', preview: '' };
-      // An image shows itself small while the message is written.
-      if (String(file.type || '').startsWith('image/') && file.type !== 'image/svg+xml') entry.preview = URL.createObjectURL(file);
+      const entry = newFile(file);
       files.push(entry);
       upload(entry);
     }
@@ -459,22 +446,9 @@ export function mountComposer(host, ctx) {
     paint();
   }
 
-  // dropFiles lets go of the previews of files the composer no longer has.
-  function dropFiles(list) {
-    for (const entry of list) if (entry.preview) URL.revokeObjectURL(entry.preview);
-  }
-
-  const FILE_WORDS = { uploading: 'Uploading', failed: 'Not uploaded' };
-
   function drawFiles() {
     fileList.hidden = !files.length;
-    morph(fileList, html`${files.map((entry) => html`<li class="so-attachment so-composer__file" data-ds-key="${entry.key}" data-state="${entry.state}">${
-      entry.state === 'uploading' ? html`<span class="ds-spinner" aria-hidden="true"></span>`
-        : entry.state !== 'failed' && entry.preview ? html`<img class="so-composer__preview" src="${entry.preview}" alt="">`
-          : raw(icon(entry.state === 'failed' ? 'alertCircle' : (entry.file.type || '').startsWith('image/') ? 'image' : 'file', 16))
-    }<span class="so-break so-composer__file-name">${entry.file.name || 'Pasted image'}</span>${
-      FILE_WORDS[entry.state] ? html`<span class="ds-meta">${FILE_WORDS[entry.state]}</span>` : ''
-    }${entry.state === 'failed' ? html`<button class="ds-btn ds-btn--quiet ds-btn--icon ds-sm" type="button" data-action="file-retry" data-key="${entry.key}" aria-label="${'Upload ' + (entry.file.name || 'the file') + ' again'}" data-tip="${'Upload again' + (entry.error ? ' (' + entry.error + ')' : '')}">${raw(icon('sync', 18))}</button>` : ''}<button class="ds-btn ds-btn--quiet ds-btn--icon ds-sm" type="button" data-action="file-remove" data-key="${entry.key}" aria-label="${'Remove ' + (entry.file.name || 'the file')}" data-tip="Remove">${raw(icon('close', 16))}</button></li>`)}`);
+    morph(fileList, filesHtml(files));
     ctx.changed();
   }
 
@@ -711,17 +685,14 @@ export function mountComposer(host, ctx) {
 
   /* --------------------------------------------------------- send, stop */
 
-  function ready() {
-    return files.every((entry) => entry.state === 'ready');
-  }
+  const ready = () => filesReady(files);
 
   function send() {
     const text = input.value.trim();
     const attached = files.filter((entry) => entry.state === 'ready').map((entry) => entry.attachment);
     if (!text && !attached.length) return;
     if (!ready()) {
-      toast(files.some((entry) => entry.state === 'failed')
-        ? 'A file was not uploaded. Try it again or remove it.' : 'Wait for the files to finish uploading.');
+      toast(notReadyWords(files));
       return;
     }
     // A slash command the agent has goes to it as a command; anything else
@@ -732,7 +703,7 @@ export function mountComposer(host, ctx) {
     if (known) queueCommand(id, m[1], (m[2] || '').trim(), text);
     else queueMessage(id, text, attached);
     input.value = '';
-    dropFiles(files.splice(0));
+    letGo(files.splice(0));
     drawFiles();
     palette.hidden = true;
     grow();
@@ -773,7 +744,7 @@ export function mountComposer(host, ctx) {
         break;
       case 'file-remove': {
         const at = files.findIndex((entry) => entry.key === target.dataset.key);
-        if (at >= 0) dropFiles(files.splice(at, 1));
+        if (at >= 0) letGo(files.splice(at, 1));
         drawFiles();
         paint();
         input.focus();

@@ -131,7 +131,7 @@ gets an entry, selections name only the question's options, a confirm is `select
 with `value: true|false`, a number its `value`; a bare JSON string is taken as the general note).
 An `ask_user` call returns at once (`askuser.QueuedText`: the id, and what to do meanwhile), and
 the answer reaches the model as a message; a converted question that waits gets that JSON as its
-result, followed by a line for a follow-up, delegated or skipped questions (`askuser.ToolResult`),
+result, followed by a line for a follow-up, delegated or skipped questions or attached files (`askuser.ToolResult`),
 or its answer in its mechanism's own shape. An elicitation form has no place for the person's own words: when the
 answer has a note, a general note, a question back, a choice in their own words or a delegation
 (`askuser.SaysMore`), the form gets the values it takes and `Answer` reports `ErrAskDeferred`, so
@@ -402,8 +402,11 @@ Unknown `ask_id` → `unknown_ask`. Already answered with another `client_id` �
 `answered_elsewhere:true, by_device`. Otherwise `ask.answered` is journaled and synced, then:
 
 - an ask with `via: "message"` is not passed to `Adapter.Answer`: the answer goes as a user message
-  (`message{user, pending, answer_to, text: agent.AnswerText(…)}`, `ask.delivered{via:message}`,
-  then `Adapter.Send`) **without** a notice — this is the designed path;
+  (`message{user, pending, answer_to, text: agent.AnswerText(…), attachments:
+  agent.AnswerAttachments(…)}`, `ask.delivered{via:message}`, then `Adapter.Send`) **without** a
+  notice — this is the designed path. The files the person attached to the answer go with the
+  message as a message's own do (an image inline, any other file by its path), and its text names
+  each by its path too;
 - an ask a local tool's connection waits on (`ask` op) gets the answer as an `answer` frame on that
   connection, and `ask.delivered{via:tool}` once it was written — but only while that connection
   is open **and** the ask's turn still runs: a turn that ended (an interrupt) withdrew the call
@@ -1183,7 +1186,7 @@ key (the existing `Outbox` in `net.js`).
 | `POST /api/chats/{id}/interrupt` | `client_id` | as messages; 200 `{idle: true}` when nothing runs and no host is up |
 | `POST /api/chats/{id}/tasks/{task}/stop` | `client_id` | `stop_task` (§4.3), as messages; 200 `{idle: true}` when no host is up (its tasks went with it) |
 | `POST /api/chats/{id}/messages/{message}/withdraw` | `client_id` | `withdraw` (§4.3), as messages, with `withdrawn` in the 200: false is a message the agent has taken up already. A message no longer `pending` or `queued` is answered from the journal without a host; 404 for a message that is not the person's in this chat; 409 `{code: unsupported}` for a host of a protocol before 4, and 409 `{code: not_running}` when no host is connected (the host that starts hands every undelivered message to the agent before it reads a command, so a withdraw sent to it would come too late). The page offers no Withdraw for an answer sent as a message (its question counts as answered) nor for a message Codex was steered with |
-| `POST /api/chats/{id}/asks/{ask}/answer` | `client_id`, `answer` (any JSON), `device` | 200 / 202 as messages; **409 `{answered_elsewhere: true, by_device}`** when another device answered; 404 for an unknown ask |
+| `POST /api/chats/{id}/asks/{ask}/answer` | `client_id`, `answer` (any JSON), `device` | the files an answer names (`attachments`, its own and each question's) must be paths the attachments route handed out for this chat, else 400, and are written back as the files say (`checkAnswerFiles`); 200 / 202 as messages; **409 `{answered_elsewhere: true, by_device}`** when another device answered; 404 for an unknown ask |
 | `POST /api/chats/{id}/model` | `client_id`, `model`, `effort` | as messages (a `set_model` command) |
 | `POST /api/chats/{id}/command` | `client_id`, `name`, `args` | as messages; 409 `{code: "unsupported"}` for a command the agent does not have |
 | `POST /api/chats/{id}/account` | `client_id`, `account`, `when`? (`now`\|`after_turn`), `continue`? | as messages (a `switch_account` command, §4.3); 409 for an account of another agent or one not signed in, 404 for none |
@@ -1289,7 +1292,10 @@ own words (a text question's answer, a number question's number as typed, or the
 question of options while none is chosen), `note` (a number question's note; to a question of
 options, the words written beside a choice or "You decide": the dialog's one field is either, `askdialog.js` `wordsOf`),
 `delegated` ("You decide") and `skipped` (neither answered nor delegated); `general_note` and
-`follow_up` (a counter-question instead of answers) are `null` when empty. A plan
+`follow_up` (a counter-question instead of answers) are `null` when empty. Files the person attached
+are `attachments` (`{name, path, size, mime}` as the upload route answered them) on a question's
+answer or on the whole answer, left out when there are none; the dialog keeps the uploaded ones in its
+draft (`files`) and sends only once every upload is done. A plan
 (`payload.kind: "plan"`) is answered from its card, `{decision: "approve"}` or `{decision:
 "keep_planning", note}`, never from the question dialog. The account picker (WP7,
 `accountpicker.js`) is drawn by the chat view at the start of the line over the chat

@@ -2035,7 +2035,9 @@
   display: none;
 }
 
-.so-composer__files {
+/* The files a message or an answer carries while it is written (attach.js):
+   chips that wrap. */
+.so-uploads {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ds-space-2);
@@ -2044,13 +2046,13 @@
   list-style: none;
 }
 
-.so-composer__file[data-state="failed"] {
+.so-upload[data-state="failed"] {
   border-color: var(--ds-error);
 }
 
 /* A long name wraps; the chip's own buttons keep their width. */
 /* An image's preview in place of its glyph, as tall as the row's text. */
-.so-composer__preview {
+.so-upload__preview {
   flex: none;
   width: var(--ds-space-6);
   height: var(--ds-space-6);
@@ -2058,12 +2060,12 @@
   object-fit: cover;
 }
 
-.so-composer__file-name {
+.so-upload__name {
   min-width: 0;
 }
 
-.so-composer__file > .ds-btn,
-.so-composer__file > .ds-meta {
+.so-upload > .ds-btn,
+.so-upload > .ds-meta {
   flex: none;
 }
 
