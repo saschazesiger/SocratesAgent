@@ -309,3 +309,18 @@ func AnswerText(ask *Ask, answer json.RawMessage) string {
 	}
 	return askuser.MessageText(id, payload, answer)
 }
+
+// AnswerAttachments are the files the person attached to an answer
+// (askuser.Files): they go with the message the answer becomes, as a
+// message's own files do, so that an image reaches the model as an image.
+func AnswerAttachments(ask *Ask, answer json.RawMessage) []Attachment {
+	var payload json.RawMessage
+	if ask != nil {
+		payload = ask.Payload
+	}
+	var out []Attachment
+	for _, f := range askuser.Files(askuser.Decode(payload), answer) {
+		out = append(out, Attachment{Name: f.Name, Path: f.Path, Mime: f.Mime, Size: f.Size})
+	}
+	return out
+}

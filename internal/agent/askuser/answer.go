@@ -9,12 +9,24 @@ import (
 )
 
 // Answer is what the model gets back (REBUILD.md §5.2): one entry per
-// question, a note for all of them, and a question the person asks back
-// instead of answering.
+// question, a note for all of them, a question the person asks back
+// instead of answering, and the files the person attached to the whole
+// answer (to its note or its question back).
 type Answer struct {
 	Answers     map[string]QuestionAnswer `json:"answers"`
 	GeneralNote *string                   `json:"general_note"`
 	FollowUp    *string                   `json:"follow_up"`
+	Attachments []File                    `json:"attachments,omitempty"`
+}
+
+// File is a file the person attached to an answer: uploaded to the chat
+// first, as a message's files are (the server holds the path to the chat's
+// attachments directory), and read by the agent at its path.
+type File struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Size int64  `json:"size,omitempty"`
+	Mime string `json:"mime,omitempty"`
 }
 
 // QuestionAnswer is the answer to one question. Selected is option ids
@@ -27,21 +39,25 @@ type QuestionAnswer struct {
 	Delegated bool            `json:"delegated"`
 	Skipped   bool            `json:"skipped"`
 	Value     json.RawMessage `json:"value,omitempty"`
+	// Attachments are the files given with this answer: a screenshot asked
+	// for, a document beside the words. A file alone is an answer.
+	Attachments []File `json:"attachments,omitempty"`
 }
 
 // answered says whether a question got an answer of any kind.
 func (a QuestionAnswer) answered() bool {
-	return a.Delegated || len(a.Selected) > 0 || a.Other != nil || len(a.Value) > 0
+	return a.Delegated || len(a.Selected) > 0 || a.Other != nil || len(a.Value) > 0 || len(a.Attachments) > 0
 }
 
 // rawAnswer is an answer as a browser may send it: loosely typed.
 type rawAnswer struct {
-	Selected  any `json:"selected"`
-	Other     any `json:"other"`
-	Note      any `json:"note"`
-	Delegated any `json:"delegated"`
-	Skipped   any `json:"skipped"`
-	Value     any `json:"value"`
+	Selected    any             `json:"selected"`
+	Other       any             `json:"other"`
+	Note        any             `json:"note"`
+	Delegated   any             `json:"delegated"`
+	Skipped     any             `json:"skipped"`
+	Value       any             `json:"value"`
+	Attachments json.RawMessage `json:"attachments"`
 }
 
 // ReadAnswer is the person's answer to p in the normalised shape: every
@@ -57,12 +73,14 @@ func ReadAnswer(p *Payload, raw json.RawMessage) Answer {
 		Answers     map[string]json.RawMessage `json:"answers"`
 		GeneralNote any                        `json:"general_note"`
 		FollowUp    any                        `json:"follow_up"`
+		Attachments json.RawMessage            `json:"attachments"`
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
 		out.GeneralNote = optional(s)
 	} else if json.Unmarshal(raw, &doc) == nil {
 		out.GeneralNote, out.FollowUp = optionalAny(doc.GeneralNote), optionalAny(doc.FollowUp)
+		out.Attachments = filesOf(doc.Attachments)
 	}
 	if p == nil {
 		return out
@@ -99,7 +117,8 @@ func bareAnswer(q *Question, raw json.RawMessage) rawAnswer {
 }
 
 func readQuestion(q *Question, ra rawAnswer) QuestionAnswer {
-	a := QuestionAnswer{Selected: []string{}, Note: optionalAny(ra.Note), Delegated: truthy(ra.Delegated)}
+	a := QuestionAnswer{Selected: []string{}, Note: optionalAny(ra.Note), Delegated: truthy(ra.Delegated),
+		Attachments: filesOf(ra.Attachments)}
 	if a.Delegated {
 		a.Skipped = false
 		return a
@@ -143,6 +162,53 @@ func readQuestion(q *Question, ra rawAnswer) QuestionAnswer {
 	}
 	a.Skipped = !a.answered()
 	return a
+}
+
+// filesOf reads a list of attached files, leaving out any without a path.
+func filesOf(raw json.RawMessage) []File {
+	var list []File
+	if len(raw) == 0 || json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	out := list[:0]
+	for _, f := range list {
+		f.Path = strings.TrimSpace(f.Path)
+		if f.Path == "" {
+			continue
+		}
+		if f.Name = strings.TrimSpace(f.Name); f.Name == "" {
+			f.Name = f.Path[strings.LastIndexAny(f.Path, `/\`)+1:]
+		}
+		out = append(out, f)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// Files is every file attached to an answer, the questions' in their
+// order first, then the answer's own: what goes to the agent with the
+// message the answer becomes.
+func Files(p *Payload, raw json.RawMessage) []File {
+	a := ReadAnswer(p, raw)
+	var out []File
+	if p != nil {
+		for _, q := range p.Questions {
+			out = append(out, a.Answers[q.ID].Attachments...)
+		}
+	}
+	return append(out, a.Attachments...)
+}
+
+// filesLine is attached files in words: each by its path, where the agent
+// reads it.
+func filesLine(list []File) string {
+	paths := make([]string, len(list))
+	for i, f := range list {
+		paths[i] = f.Path
+	}
+	return strings.Join(paths, ", ")
 }
 
 // confirmOf reads a yes or no from value or selected.
@@ -254,10 +320,11 @@ func ToolResult(p *Payload, raw json.RawMessage) string {
 // answer that are not answers.
 func hints(a Answer) []string {
 	var out []string
-	delegated, skipped := false, false
+	delegated, skipped, files := false, false, len(a.Attachments) > 0
 	for _, qa := range a.Answers {
 		delegated = delegated || qa.Delegated
 		skipped = skipped || qa.Skipped
+		files = files || len(qa.Attachments) > 0
 	}
 	if a.FollowUp != nil {
 		out = append(out, "The person asked a question back (follow_up): answer it first, then ask again with "+Name+" what is still open.")
@@ -267,6 +334,9 @@ func hints(a Answer) []string {
 	}
 	if skipped && a.FollowUp == nil {
 		out = append(out, "The questions marked skipped were not answered: go on without them, or ask again only if you cannot.")
+	}
+	if files {
+		out = append(out, "The person attached files (attachments): read them at their paths; they are part of the answer.")
 	}
 	return out
 }
@@ -324,6 +394,9 @@ func MessageText(id string, payload, raw json.RawMessage) string {
 	if a.FollowUp != nil {
 		fmt.Fprintf(&b, "\nThe person asks back: %s\n", *a.FollowUp)
 	}
+	if len(a.Attachments) > 0 {
+		fmt.Fprintf(&b, "\nFiles the person attached: %s\n", filesLine(a.Attachments))
+	}
 	for _, hint := range hints(a) {
 		b.WriteString("\n")
 		b.WriteString(hint)
@@ -371,6 +444,9 @@ func readable(q *Question, a QuestionAnswer) string {
 	}
 	if a.Note != nil {
 		parts = append(parts, "Note: "+*a.Note)
+	}
+	if len(a.Attachments) > 0 {
+		parts = append(parts, "Attached files: "+filesLine(a.Attachments))
 	}
 	return strings.Join(parts, " ")
 }

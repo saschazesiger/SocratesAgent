@@ -201,6 +201,9 @@ func QuestionsText(list []Asked) string {
 				if a.FollowUp != nil {
 					fmt.Fprintf(&b, "\n  The person asks back: %s", *a.FollowUp)
 				}
+				if len(a.Attachments) > 0 {
+					fmt.Fprintf(&b, "\n  Files the person attached: %s", filesLine(a.Attachments))
+				}
 			}
 		case StateWithdrawn:
 			if q.Reason != "" {

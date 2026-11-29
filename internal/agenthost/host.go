@@ -999,7 +999,7 @@ func (h *host) deliverAsMessage(ctx context.Context, ask *agent.Ask, answer json
 	// the agent withdraws those the answer settles (askuser.OpenNote).
 	msg := agent.Event{Type: agent.TypeMessage, MessageID: newID("m_"), Role: agent.RoleUser,
 		State: agent.MessagePending, Text: agent.AnswerText(ask, answer), AnswerTo: ask.ID,
-		NoteAfter: askuser.OpenNote(h.questions(), ask.ID, "this answer")}
+		Attachments: agent.AnswerAttachments(ask, answer), NoteAfter: askuser.OpenNote(h.questions(), ask.ID, "this answer")}
 	events := []agent.Event{msg, {Type: agent.TypeAskDelivered, AskID: ask.ID, Via: agent.ViaMessage}}
 	if lost {
 		events = append(events, agent.Event{Type: agent.TypeNotice, Code: agent.NoticeAnswerAsMessage, AskID: ask.ID,
@@ -1012,7 +1012,8 @@ func (h *host) deliverAsMessage(ctx context.Context, ask *agent.Ask, answer json
 	if h.adapter == nil {
 		return
 	}
-	out := agent.Outgoing{MessageID: msg.MessageID, Text: agent.AgentText("", msg.Text, msg.NoteAfter), AnswerTo: ask.ID, AfterTurn: h.afterTurn(msg.MessageID)}
+	out := agent.Outgoing{MessageID: msg.MessageID, Text: agent.AgentText("", msg.Text, msg.NoteAfter), Attachments: msg.Attachments,
+		AnswerTo: ask.ID, AfterTurn: h.afterTurn(msg.MessageID)}
 	if err := h.adapter.Send(ctx, out); err != nil {
 		h.record(agent.Event{Type: agent.TypeError, Code: "send_failed", MessageID: msg.MessageID, Text: err.Error()})
 	}

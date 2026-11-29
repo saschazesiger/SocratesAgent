@@ -13,6 +13,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"mime"
@@ -237,6 +238,65 @@ func (s *Server) checkAttachments(chatID string, list []agent.Attachment) (int, 
 		list[i] = agent.Attachment{Name: filepath.Base(path), Path: path, Size: info.Size(), Mime: mimeOf(path, a.Mime)}
 	}
 	return 0, ""
+}
+
+// checkAnswerFiles holds the files an answer to a question carries - the
+// answer's own (`attachments`) and each question's (`answers.<id>.attachments`)
+// - to those the upload route handed out for this chat, as checkAttachments
+// does a message's, and writes them back as the files themselves say. An
+// answer without files, or one that is not an object, is passed on as it came.
+func (s *Server) checkAnswerFiles(chatID string, raw json.RawMessage) (json.RawMessage, int, string) {
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(raw, &doc) != nil || doc == nil {
+		return raw, 0, ""
+	}
+	changed := false
+	fix := func(obj map[string]json.RawMessage) (int, string) {
+		list, ok := obj["attachments"]
+		if !ok || string(list) == "null" {
+			return 0, ""
+		}
+		var files []agent.Attachment
+		if json.Unmarshal(list, &files) != nil {
+			return http.StatusBadRequest, "the attachments of an answer must be a list of files"
+		}
+		if status, msg := s.checkAttachments(chatID, files); status != 0 {
+			return status, msg
+		}
+		obj["attachments"], _ = json.Marshal(files)
+		changed = true
+		return 0, ""
+	}
+	if status, msg := fix(doc); status != 0 {
+		return nil, status, msg
+	}
+	var answers map[string]json.RawMessage
+	if json.Unmarshal(doc["answers"], &answers) == nil {
+		for id, one := range answers {
+			var obj map[string]json.RawMessage
+			if json.Unmarshal(one, &obj) != nil || obj == nil {
+				continue
+			}
+			was := changed
+			changed = false
+			if status, msg := fix(obj); status != 0 {
+				return nil, status, msg
+			}
+			if changed {
+				answers[id], _ = json.Marshal(obj)
+				doc["answers"], _ = json.Marshal(answers)
+			}
+			changed = changed || was
+		}
+	}
+	if !changed {
+		return raw, 0, ""
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return nil, http.StatusBadRequest, err.Error()
+	}
+	return out, 0, ""
 }
 
 // chatAgent says whether a new session of this harness is a chat rather than

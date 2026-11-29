@@ -106,6 +106,59 @@ func TestChatAttachmentsAreTheServersOwn(t *testing.T) {
 	}
 }
 
+// An answer to a question carries only files this chat's upload route handed
+// out, as a message does; they go to the agent with the message the answer
+// becomes, and the journal keeps them as the files say.
+func TestChatAnswerFilesAreTheServersOwn(t *testing.T) {
+	c := newChatEnv(t, time.Hour)
+	id := c.create(t)
+	c.send(t, id, "m1", "/ask")
+	ask := c.waitAsk(t, id)
+	if code, body := c.post(t, "/api/chats/"+id+"/interrupt", map[string]any{"client_id": "i1"}); code != http.StatusOK {
+		t.Fatalf("interrupt: %d %v", code, body)
+	}
+	c.waitJournal(t, id, 10*time.Second, "the interrupt", turnsEnded(1))
+	code, body := c.upload(t, id, map[string]string{"shot.png": "png!"})
+	if code != http.StatusOK {
+		t.Fatalf("upload: %d %v", code, body)
+	}
+	path := body["files"].([]any)[0].(map[string]any)["path"].(string)
+	answer := func(where string) map[string]any {
+		if where == "question" {
+			return map[string]any{"answers": map[string]any{"q1": map[string]any{"other": "here",
+				"attachments": []map[string]any{{"name": "evil", "path": path, "size": 999}}}}}
+		}
+		return map[string]any{"general_note": "x", "attachments": []map[string]any{{"name": "x", "path": where}}}
+	}
+	for _, bad := range []string{"/etc/passwd", filepath.Join(c.srv.chatAttachments(id), "missing.png")} {
+		if code, body := c.post(t, "/api/chats/"+id+"/asks/"+ask+"/answer", map[string]any{"client_id": "bad-" + bad,
+			"answer": answer(bad)}); code != http.StatusBadRequest {
+			t.Fatalf("an answer with a file at %s was taken: %d %v", bad, code, body)
+		}
+	}
+	if code, body := c.post(t, "/api/chats/"+id+"/asks/"+ask+"/answer", map[string]any{"client_id": "a1",
+		"answer": answer("question")}); code != http.StatusOK {
+		t.Fatalf("answer: %d %v", code, body)
+	}
+	events := c.waitJournal(t, id, 10*time.Second, "the turn the answer starts", turnsEnded(2))
+	if got := lastText(events); !strings.Contains(got, "with 1 attachment(s): shot.png") {
+		t.Fatalf("the agent got %q", got)
+	}
+	p := agent.Fold(events)
+	var sent *agent.Message
+	for _, m := range p.Messages {
+		if m.AnswerTo == ask {
+			sent = m
+		}
+	}
+	if sent == nil || len(sent.Attachments) != 1 || sent.Attachments[0].Size != 4 || sent.Attachments[0].Name != "shot.png" {
+		t.Fatalf("the answer's message journaled %+v", sent)
+	}
+	if !strings.Contains(sent.Text, "Attached files: "+path) {
+		t.Fatalf("the answer's text does not name the file: %q", sent.Text)
+	}
+}
+
 // The model and the slash commands go through the outbox like a message: once
 // by their client_id, and an unknown command says so.
 func TestChatModelAndCommands(t *testing.T) {

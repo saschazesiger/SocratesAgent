@@ -335,6 +335,41 @@ func TestMessageTextReadsAsTheAnswer(t *testing.T) {
 	}
 }
 
+// Files the person attached go with the answer: a question's own, read as
+// its answer when nothing else was given, and the whole answer's; the text
+// names each by its path, and Files lists them all for the message.
+func TestAnswerCarriesAttachedFiles(t *testing.T) {
+	p := mustParse(t, fullCall)
+	raw := json.RawMessage(`{"answers":{"db":{"selected":[],"attachments":[{"name":"shot.png","path":"/d/attachments/shot.png","mime":"image/png","size":4}]},
+	  "replicas":{"attachments":[{"path":""}]}},"general_note":"see the log","attachments":[{"path":"/d/attachments/run.log"}]}`)
+	a := ReadAnswer(&p, raw)
+	if db := a.Answers["db"]; db.Skipped || len(db.Attachments) != 1 || db.Attachments[0].Name != "shot.png" {
+		t.Fatalf("db %+v", db)
+	}
+	if r := a.Answers["replicas"]; !r.Skipped || r.Attachments != nil {
+		t.Fatalf("a file without a path is no file: %+v", r)
+	}
+	if len(a.Attachments) != 1 || a.Attachments[0].Name != "run.log" {
+		t.Fatalf("the answer's own %+v", a.Attachments)
+	}
+	if files := Files(&p, raw); len(files) != 2 || files[0].Path != "/d/attachments/shot.png" || files[1].Path != "/d/attachments/run.log" {
+		t.Fatalf("files %+v", files)
+	}
+	text := MessageText("", p.JSON(), raw)
+	for _, want := range []string{"Attached files: /d/attachments/shot.png", "Files the person attached: /d/attachments/run.log",
+		"read them at their paths", `"attachments":[{"name":"run.log","path":"/d/attachments/run.log"}]`} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the message does not say %q:\n%s", want, text)
+		}
+	}
+	if result := ToolResult(&p, raw); !strings.Contains(result, `"path":"/d/attachments/shot.png"`) || !strings.Contains(result, "read them at their paths") {
+		t.Fatalf("tool result %s", result)
+	}
+	if none := MessageText("", p.JSON(), json.RawMessage(`{"answers":{"db":{"selected":["pg"]}}}`)); strings.Contains(none, "attach") {
+		t.Fatalf("an answer without files speaks of them:\n%s", none)
+	}
+}
+
 // Codex's request_user_input becomes a payload and its answer the shape codex
 // takes: the chosen labels, the person's words, a delegation, notes.
 func TestRequestUserInputRoundTrip(t *testing.T) {

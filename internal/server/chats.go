@@ -1410,6 +1410,14 @@ func (s *Server) handleChatAnswer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "an answer needs a client_id and an answer")
 		return
 	}
+	// The files an answer carries are held to those uploaded to this chat,
+	// as a message's are.
+	fixed, status, msg := s.checkAnswerFiles(p.id, body.Answer)
+	if status != 0 {
+		writeError(w, status, msg)
+		return
+	}
+	body.Answer = fixed
 	askID := r.PathValue("ask")
 	var ask *agent.Ask
 	var answered bool

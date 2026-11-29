@@ -44,6 +44,9 @@ func labels(q *Question, a QuestionAnswer) []string {
 	if a.Note != nil {
 		out = append(out, "Note: "+*a.Note)
 	}
+	if len(a.Attachments) > 0 {
+		out = append(out, "Attached files: "+filesLine(a.Attachments))
+	}
 	return out
 }
 
@@ -55,6 +58,9 @@ func extras(a Answer) []string {
 	}
 	if a.FollowUp != nil {
 		out = append(out, "The person asks back: "+*a.FollowUp)
+	}
+	if len(a.Attachments) > 0 {
+		out = append(out, "Files the person attached: "+filesLine(a.Attachments))
 	}
 	return out
 }
@@ -390,13 +396,13 @@ func SaysMore(payload, raw json.RawMessage) bool {
 		return false
 	}
 	a := ReadAnswer(p, raw)
-	if a.GeneralNote != nil || a.FollowUp != nil {
+	if a.GeneralNote != nil || a.FollowUp != nil || len(a.Attachments) > 0 {
 		return true
 	}
 	for i := range p.Questions {
 		q := &p.Questions[i]
 		qa := a.Answers[q.ID]
-		if qa.Note != nil || qa.Delegated || qa.Other != nil && q.Kind != KindText {
+		if qa.Note != nil || qa.Delegated || qa.Other != nil && q.Kind != KindText || len(qa.Attachments) > 0 {
 			return true
 		}
 	}
