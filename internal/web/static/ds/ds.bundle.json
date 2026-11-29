@@ -1,6 +1,6 @@
 {
   "name": "z-dash",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "entry": "bundle",
   "minify": true,
   "js": "classic",
@@ -13,7 +13,7 @@
     "js": {
       "file": "ds.bundle.js",
       "bytes": 859155,
-      "gzip": 207692
+      "gzip": 207693
     },
     "properties": {
       "file": "properties.css",
