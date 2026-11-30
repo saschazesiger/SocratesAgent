@@ -100,8 +100,9 @@ DELETE /api/tasks/{id}             204
   `/calltool NAME JSON` on a line of its message.
 - `internal/agenthost/live_tasks_test.go` (`SOCRATES_LIVE_TASKS=1`): a real agent asked in German to watch
   for a release makes a task with instructions that stand on their own; a run that finds nothing new posts
-  nothing; a run that finds the news posts it and ends the task. Claude Code on haiku passed all three,
-  three times each, on 2026-11-30.
+  nothing; a run that finds the news posts it and ends the task. Claude Code on haiku passed each three
+  times on 2026-11-30 (`quiet` once its check was moved to the page's title: example.com has no heading any
+  more, and the run that posted that was right).
 
 ## Known limits
 

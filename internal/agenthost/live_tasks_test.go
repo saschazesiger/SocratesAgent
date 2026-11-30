@@ -149,8 +149,8 @@ var liveTaskCases = []liveTaskCase{
 		name: "quiet",
 		run:  &chattools.Run{Task: "task_0a1b2c3d4e", Title: "Example page watch", N: 1, Every: "every 6 hours"},
 		prompt: func(work string) string {
-			return runBrief(work, "Example page watch", "Fetch https://example.com and check whether its heading still says "+
-				"\"Example Domain\". Tell the person only when it says something else; then the task is done.")
+			return runBrief(work, "Example page watch", "Fetch https://example.com and check whether its <title> still says "+
+				"\"Example Domain\". Tell the person only when the title says something else; then the task is done.")
 		},
 		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
 			var out []string
