@@ -154,3 +154,53 @@ func TestARepositoryChatHasItsOwnGuidance(t *testing.T) {
 		t.Fatalf("from the environment: %+v", got)
 	}
 }
+
+// A chat that may make recurring tasks has their four tools after the
+// others, their guidance and their names in the ToolSearch line; a run of a
+// task has only its own two tools and its own guidance. Both go through the
+// environment `socrates mcp-ask` is given.
+func TestTaskToolsForAChatAndForARun(t *testing.T) {
+	names := func(e Endpoint) string {
+		var out []string
+		for _, d := range e.Tools() {
+			out = append(out, d.Name)
+		}
+		return strings.Join(out, ",")
+	}
+	chat := Endpoint{Socket: "/s", Token: "c.x", Tasks: true}
+	if got := names(chat); got != "list_chats,read_chat,send_to_chat,create_recurring_task,list_recurring_tasks,change_recurring_task,stop_recurring_task" {
+		t.Fatalf("a chat's tools: %s", got)
+	}
+	if !chat.Has(CreateTask) || !chat.Has(StopTask) || chat.Has(PostUpdate) || chat.Has(FinishTask) {
+		t.Fatal("a chat answers the wrong task tools")
+	}
+	if g := chat.Guidance("p_", true); !strings.Contains(g, "p_create_recurring_task: it runs in the background") ||
+		!strings.Contains(g, ",p_create_recurring_task,p_list_recurring_tasks,p_change_recurring_task,p_stop_recurring_task)") {
+		t.Fatalf("a chat's guidance: %s", g)
+	}
+	if (Endpoint{Socket: "/s", Token: "c.x"}).Has(CreateTask) {
+		t.Fatal("a chat without tasks has their tools")
+	}
+	run := Endpoint{Socket: "/s", Token: "r.x", Tasks: true, Run: &Run{Task: "t1", Title: "Watch", N: 3, Every: "every 6 hours"}}
+	if got := names(run); got != "post_task_update,finish_recurring_task" {
+		t.Fatalf("a run's tools: %s", got)
+	}
+	if run.Has(Send) || run.Has(CreateTask) || !run.Has(PostUpdate) || !run.Has(FinishTask) {
+		t.Fatal("a run answers the wrong tools")
+	}
+	if g := run.Guidance("p_", true); !strings.Contains(g, "run 3 of the recurring task “Watch” (id t1), which runs every 6 hours") ||
+		!strings.Contains(g, "select:p_post_task_update,p_finish_recurring_task") || strings.Contains(g, "p_send_to_chat") {
+		t.Fatalf("a run's guidance: %s", g)
+	}
+	for k, v := range run.Env() {
+		t.Setenv(k, v)
+	}
+	if got := FromEnv(); !got.Tasks || got.Run == nil || *got.Run != *run.Run {
+		t.Fatalf("a run from the environment: %+v", got)
+	}
+	t.Setenv(EnvRun, "")
+	t.Setenv(EnvTasks, "")
+	if got := FromEnv(); got.Tasks || got.Run != nil {
+		t.Fatalf("no tasks from the environment: %+v", got)
+	}
+}

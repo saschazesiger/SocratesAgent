@@ -81,6 +81,10 @@ func (s *Server) deleteSession(ctx context.Context, id string) error {
 	// After the delete rather than before it, so that a turn the detector
 	// commits in between cannot start a verdict on a session that is going.
 	s.digests.forget(id)
+	// The recurring tasks a chat made go with it (tasks.go).
+	if row != nil && row.IsChat() && s.tasks != nil {
+		s.tasksOfDeletedChat(ctx, id)
+	}
 	s.events.poke()
 	return nil
 }

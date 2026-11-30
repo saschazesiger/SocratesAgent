@@ -218,6 +218,13 @@ const (
 	// another chat (chattools send_to_chat). It is the server's, through
 	// the send it comes with.
 	NoticeChatMessage = "chat_message"
+	// NoticeTaskUpdate: the message after it is an update a run of one of
+	// the chat's recurring tasks posted (post_task_update, the server's
+	// tasks.go), or the word that the task ended.
+	NoticeTaskUpdate = "task_update"
+	// NoticeTaskRun: the message after it is the instructions of a run of a
+	// recurring task, which Socrates sent by itself to start the run.
+	NoticeTaskRun = "task_run"
 	// NoticeSwitchMessage: the message after it is Socrates', sent by an
 	// account switch (agenthost): go on with the turn it stopped, or start
 	// again the background work the restart stopped.

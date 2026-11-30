@@ -71,6 +71,11 @@ func EnableFake() {
 //	/note            the note Socrates put before the message received before
 //	                 this one (AgentText: who sent it, which chats are active
 //	                 beside it), or "no note"
+//	/calltool NAME JSON  calls the chat tool NAME with the arguments JSON
+//	                 through the chat's endpoint and says what it answered;
+//	                 every line of the message that starts with it is a call,
+//	                 wherever it stands (a recurring task's run gets its
+//	                 instructions inside a longer message)
 //	anything else    "you said: …" with the turn number of the conversation
 //
 // A message's note is the agent's alone: the script reads the person's text
@@ -432,6 +437,14 @@ func (f *fakeAdapter) turn(ctx context.Context, msg Outgoing, n int) {
 		Event{Type: TypeTurnStarted, TurnID: t.id, MessageID: msg.MessageID},
 		Event{Type: TypeMessage, MessageID: t.msgID, Role: RoleAssistant, State: MessageStreaming, TurnID: t.id, Model: f.model},
 	)
+	if calls := fakeToolCalls(text); len(calls) > 0 {
+		for _, c := range calls {
+			res := f.spec.ChatTools.Call(ctx, c[0], json.RawMessage(c[1]))
+			t.say(c[0] + ": " + res.Text + "\n")
+		}
+		t.end(OutcomeCompleted, "")
+		return
+	}
 	word, args, _ := strings.Cut(strings.TrimSpace(text), " ")
 	fields := strings.Fields(args)
 	switch word {
@@ -844,4 +857,22 @@ func fakeID() string {
 	var b [6]byte
 	_, _ = rand.Read(b[:])
 	return hex.EncodeToString(b[:])
+}
+
+// fakeToolCalls is the /calltool lines of a message: each a tool's name and
+// its arguments.
+func fakeToolCalls(text string) [][2]string {
+	var out [][2]string
+	for _, line := range strings.Split(text, "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "/calltool ")
+		if !ok {
+			continue
+		}
+		name, args, _ := strings.Cut(strings.TrimSpace(rest), " ")
+		if strings.TrimSpace(args) == "" {
+			args = "{}"
+		}
+		out = append(out, [2]string{name, strings.TrimSpace(args)})
+	}
+	return out
 }

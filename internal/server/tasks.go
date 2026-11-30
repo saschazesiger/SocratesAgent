@@ -1,0 +1,1439 @@
+package server
+
+// Recurring tasks (docs/design/TASKS.md): a chat's agent hands Socrates a job
+// that a fresh agent does again and again, at an interval, until a run finds
+// it done or somebody stops it. A task is a document in the store
+// (store.Task); a run is an ordinary chat of its own - the same host, agent,
+// accounts, automatic retry and switch at a limit as any other - that the
+// lists leave out (its options' "task"), filed in the background so that it
+// interrupts nobody. What a run has to tell goes to the chat that made the
+// task as a message (post_task_update), which wakes its agent; a run that
+// finds the job done ends the task (finish_recurring_task).
+//
+// The task clock is a loop like the chats' clock (schedule.go): every pass
+// reads the tasks again, starts the runs that are due and looks after the
+// runs going on, so everything it acts on survives a restart - the task's
+// document says which run goes on, the run's journal how it stands. A run is
+// claimed in the same write that moves the next one on (one run at a time,
+// never two), a time that fell due while the server was down runs once at
+// the first pass, and a run that does not end in time is stopped.
+//
+//	GET    /api/tasks                → {"tasks": [taskView…]}  ?chat= only that chat's
+//	GET    /api/tasks/{id}           → {"task": taskView}       with the instructions and every run
+//	POST   /api/tasks/{id}/run       → {"task"}  the next run now
+//	POST   /api/tasks/{id}/pause     → {"task"}
+//	POST   /api/tasks/{id}/resume    → {"task"}  its next run now
+//	POST   /api/tasks/{id}/stop      → {"task"}  for good; a run going on is stopped
+//	DELETE /api/tasks/{id}           → 204       the task, its runs' chats and its folder
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
+	"github.com/saschazesiger/SocratesAgent/internal/agenthost"
+	"github.com/saschazesiger/SocratesAgent/internal/harnesses"
+	"github.com/saschazesiger/SocratesAgent/internal/store"
+	"github.com/saschazesiger/SocratesAgent/internal/termux"
+)
+
+// The task clock's rules.
+const (
+	// taskTick is the longest the clock sleeps between two passes.
+	taskTick = 10 * time.Second
+	// taskRunLimit is how long a run may take, retries after errors and a
+	// switch at a limit included, before it is stopped.
+	taskRunLimit = 3 * time.Hour
+	// taskStartLimit is how long a run's instructions may wait to reach its
+	// agent: a host that does not come up in that time will not.
+	taskStartLimit = 15 * time.Minute
+	// taskLimitGrace is how long a run that a usage limit stopped is given
+	// to go on on another account (the automatic switch) before it counts
+	// as ended.
+	taskLimitGrace = 2 * time.Minute
+	// taskMaxFailures is how many runs in a row may fail before the task
+	// pauses and its chat is told.
+	taskMaxFailures = 5
+	// taskKeepRuns is how many of a task's last runs keep their chat, to be
+	// read; older ones are deleted.
+	taskKeepRuns = 5
+	// taskPostsPerRun is how many updates one run may post.
+	taskPostsPerRun = 5
+	// tasksPerChat and tasksInAll bound the tasks that may run.
+	tasksPerChat = 10
+	tasksInAll   = 50
+	// taskTitleRunes bounds a task's title.
+	taskTitleRunes = 80
+	// taskSummaryRunes is how much of a run's last words its history keeps.
+	taskSummaryRunes = 600
+)
+
+// taskClock runs the recurring tasks.
+type taskClock struct {
+	srv  *Server
+	now  func() time.Time
+	wake chan struct{}
+	// runLimit, startLimit and limitGrace are the rules above, fields so
+	// that a test can run them fast.
+	runLimit   time.Duration
+	startLimit time.Duration
+	limitGrace time.Duration
+	// mu keeps two passes (the loop's and one a test runs) from acting on
+	// the same run at once.
+	mu sync.Mutex
+}
+
+func newTaskClock(s *Server) *taskClock {
+	return &taskClock{srv: s, now: time.Now, wake: make(chan struct{}, 1),
+		runLimit: taskRunLimit, startLimit: taskStartLimit, limitGrace: taskLimitGrace}
+}
+
+// poke makes the clock look again now.
+func (tc *taskClock) poke() {
+	if tc == nil {
+		return
+	}
+	select {
+	case tc.wake <- struct{}{}:
+	default:
+	}
+}
+
+// start runs the clock until ctx ends. The first pass runs at once.
+func (tc *taskClock) start(ctx context.Context) {
+	go func() {
+		for {
+			tc.pass(ctx)
+			wait := taskTick
+			if next := tc.nextDue(); next > 0 {
+				wait = min(wait, max(time.UnixMilli(next).Sub(tc.now()), scheduleMinWait))
+			}
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			case <-tc.wake:
+				timer.Stop()
+			}
+		}
+	}()
+}
+
+// nextDue is the earliest time a run is due, or zero.
+func (tc *taskClock) nextDue() int64 {
+	tasks, err := tc.srv.store.ListTasks()
+	if err != nil {
+		return 0
+	}
+	var next int64
+	for _, t := range tasks {
+		if t.State == store.TaskActive && t.Run == nil && t.NextRunAt > 0 && (next == 0 || t.NextRunAt < next) {
+			next = t.NextRunAt
+		}
+	}
+	return next
+}
+
+// pass looks after the runs going on and starts the runs that are due.
+func (tc *taskClock) pass(ctx context.Context) {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	tasks, err := tc.srv.store.ListTasks()
+	if err != nil {
+		log.Printf("tasks: could not read them: %v", err)
+		return
+	}
+	for i := range tasks {
+		if ctx.Err() != nil {
+			return
+		}
+		t := &tasks[i]
+		if t.Run != nil {
+			tc.watchRun(ctx, t)
+			continue
+		}
+		if t.State == store.TaskActive && t.NextRunAt > 0 && t.NextRunAt <= tc.now().UnixMilli() {
+			tc.startRun(ctx, t)
+		}
+	}
+	tc.sweepOrphans(ctx, tasks)
+}
+
+// sweepOrphans deletes the chats of runs whose task is gone: a run started
+// in the moment its task was deleted.
+func (tc *taskClock) sweepOrphans(ctx context.Context, tasks []store.Task) {
+	known := make(map[string]bool, len(tasks))
+	for _, t := range tasks {
+		known[t.ID] = true
+	}
+	rows, err := tc.srv.store.ListSessions()
+	if err != nil {
+		return
+	}
+	for i := range rows {
+		if o := taskOfRow(&rows[i]); o != nil && !known[o.Task] {
+			if _, err := tc.srv.store.GetTask(o.Task); !errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			log.Printf("tasks: run chat %s: its task %s is gone; deleting it", rows[i].ID, o.Task)
+			if err := tc.srv.deleteSession(ctx, rows[i].ID); err == nil {
+				tc.srv.hub.endSession(rows[i].ID, "This run of a recurring task was deleted.")
+			}
+		}
+	}
+}
+
+/* --------------------------------------------------------------- a run */
+
+// runOptions is what a run's chat says about the run it is.
+type runOptions struct {
+	Task string `json:"id"`
+	N    int    `json:"run"`
+}
+
+// taskOfRow is the run a chat is, nil for a chat that is none.
+func taskOfRow(row *store.Session) *runOptions {
+	if row == nil || len(row.Options) == 0 {
+		return nil
+	}
+	var o struct {
+		Task *runOptions `json:"task"`
+	}
+	if json.Unmarshal(row.Options, &o) != nil || o.Task == nil || o.Task.Task == "" {
+		return nil
+	}
+	return o.Task
+}
+
+// errNotDue is a claim of a run that is not due any more.
+var errNotDue = errors.New("not due")
+
+// startRun claims the task's next run and starts it: a chat of its own, its
+// first message the run's instructions.
+func (tc *taskClock) startRun(ctx context.Context, due *store.Task) {
+	srv := tc.srv
+	now := tc.now()
+	id := termux.NewID()
+	t, err := srv.store.UpdateTask(due.ID, func(t *store.Task) error {
+		if t.State != store.TaskActive || t.Run != nil || t.NextRunAt <= 0 || t.NextRunAt > now.UnixMilli() {
+			return errNotDue
+		}
+		t.Runs++
+		t.Run = &store.TaskRun{N: t.Runs, Chat: id, StartedAt: now.UnixMilli()}
+		t.NextRunAt = now.Add(time.Duration(t.EveryS) * time.Second).UnixMilli()
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, errNotDue) && !errors.Is(err, store.ErrTaskGone) {
+			log.Printf("tasks: %s: could not claim its run: %v", due.ID, err)
+		}
+		return
+	}
+	srv.events.poke()
+	if err := srv.makeRunChat(ctx, &t, id); err != nil {
+		log.Printf("tasks: %s: run %d did not start: %v", t.ID, t.Run.N, err)
+		if row, gerr := srv.store.GetSession(id); gerr == nil {
+			_ = srv.deleteSession(ctx, row.ID)
+		}
+		tc.endRun(ctx, t.ID, id, store.RunNotStarted, "", err.Error(), true)
+		return
+	}
+	log.Printf("tasks: %s: run %d started in chat %s", t.ID, t.Run.N, id)
+}
+
+// makeRunChat makes a run's chat and sends it the run's instructions.
+func (s *Server) makeRunChat(ctx context.Context, t *store.Task, id string) error {
+	settings := s.Settings()
+	if refused := checkChatHarness(t.Harness, settings); refused != nil {
+		return errors.New(refused.msg)
+	}
+	if err := os.MkdirAll(t.Workdir, 0o755); err != nil {
+		return fmt.Errorf("its folder: %w", err)
+	}
+	opts := withChatAccount(nil, "", true)
+	opts = withAutoContinue(opts, true)
+	if len(t.MCP) > 0 && string(t.MCP) != "null" {
+		opts = withOption(opts, "mcp", t.MCP)
+	}
+	opts = withOption(opts, "task", runOptions{Task: t.ID, N: t.Run.N})
+	row := &store.Session{
+		ID: id, ClientID: "task-" + t.ID + "-run-" + strconv.Itoa(t.Run.N),
+		Title:       fmt.Sprintf("%s · run %d", t.Title, t.Run.N),
+		TitleSource: store.TitleUser, Harness: t.Harness, Model: t.Model, Effort: t.Effort,
+		Workdir: t.Workdir, WorkdirMode: store.WorkdirCustom,
+		Kind: store.KindChat, State: store.StateRunning, Options: opts,
+	}
+	if err := s.store.CreateSession(row); err != nil {
+		return err
+	}
+	if row.ID != id {
+		return errors.New("its chat was made twice")
+	}
+	// A run interrupts nobody: no push, no question in the person's way,
+	// and the other chats do not see it (chattools.go awake).
+	if err := s.store.SetSessionStatus(id, store.StatusBackground); err != nil {
+		return err
+	}
+	if _, err := agenthost.MakePages(s.dataDir, id); err != nil {
+		log.Printf("tasks: run chat %s: could not make its pages folder: %v", id, err)
+	}
+	p, err := s.chats.peer(id)
+	if err != nil {
+		return err
+	}
+	p.report()
+	one, cancel := context.WithTimeout(ctx, createTimeout)
+	defer cancel()
+	code, answer := p.command(one, agenthost.Command{Op: agenthost.OpSend, ClientID: row.ClientID,
+		Text: s.runPrompt(t), Notice: agent.NoticeTaskRun,
+		Reason: fmt.Sprintf("Run %d of the recurring task “%s”, started by Socrates.", t.Run.N, t.Title)})
+	if code >= 300 && code != http.StatusAccepted {
+		return fmt.Errorf("its instructions could not be sent: %v", answer["error"])
+	}
+	s.events.poke()
+	return nil
+}
+
+// watchRun looks at a run going on: ended, it is put down in the task's
+// history; past its time, it is stopped.
+func (tc *taskClock) watchRun(ctx context.Context, t *store.Task) {
+	srv := tc.srv
+	run := t.Run
+	row, err := srv.store.GetSession(run.Chat)
+	if errors.Is(err, store.ErrNotFound) {
+		tc.endRun(ctx, t.ID, run.Chat, store.RunStopped, "", "Its chat was deleted.", false)
+		return
+	}
+	if err != nil {
+		return
+	}
+	age := tc.now().Sub(time.UnixMilli(run.StartedAt))
+	if !t.Live() && !(t.State == store.TaskDone && t.EndRun == run.N) {
+		// The task was stopped: this run goes. One that finished the task
+		// ends its turn by itself.
+		tc.stopRun(ctx, row.ID)
+		tc.endRun(ctx, t.ID, row.ID, store.RunStopped, srv.runSummary(row.ID), "", false)
+		return
+	}
+	p, err := srv.chats.peer(row.ID)
+	if err != nil {
+		return
+	}
+	sum := p.summary()
+	if age > tc.runLimit {
+		tc.stopRun(ctx, row.ID)
+		tc.endRun(ctx, t.ID, row.ID, store.RunTimedOut, srv.runSummary(row.ID),
+			fmt.Sprintf("It was still going after %s and was stopped.", tc.runLimit), true)
+		return
+	}
+	if !sum.Asked {
+		if age > tc.startLimit {
+			reason := "Its agent did not take up the instructions."
+			if why := p.hostFailure(); why != "" {
+				reason += " " + why
+			}
+			tc.stopRun(ctx, row.ID)
+			tc.endRun(ctx, t.ID, row.ID, store.RunNotStarted, "", reason, true)
+		}
+		return
+	}
+	if sum.TurnRunning || sum.Queued > 0 || sum.LastOutcome == "" {
+		return
+	}
+	if pending, err := srv.store.Outbox(row.ID); err != nil || len(pending) > 0 {
+		// A message, a switch or a continue is on its way to the agent.
+		return
+	}
+	brief, _ := srv.chats.briefOfChat(row.ID)
+	switch sum.LastOutcome {
+	case agent.OutcomeCompleted:
+		tc.endRun(ctx, t.ID, row.ID, store.RunCompleted, srv.runSummary(row.ID), "", false)
+	case agent.OutcomeInterrupted:
+		tc.endRun(ctx, t.ID, row.ID, store.RunStopped, srv.runSummary(row.ID), "Its turn was stopped.", false)
+	case agent.OutcomeFailed:
+		if srv.willRetry(row.ID) {
+			return
+		}
+		tc.endRun(ctx, t.ID, row.ID, store.RunFailed, srv.runSummary(row.ID), srv.runFailure(row.ID), true)
+	case agent.OutcomeLimited:
+		// The automatic switch carries the turn on on another account; a
+		// run with none left ends, and the next one tries again.
+		if ended := sum.LastAt; ended > 0 && tc.now().Sub(time.UnixMilli(ended)) < tc.limitGrace {
+			return
+		}
+		why := "A usage limit stopped it, and no other account had room."
+		if brief.Limit != nil && brief.Limit.RenewsAt > 0 {
+			why += " The limit renews " + time.UnixMilli(brief.Limit.RenewsAt).Format("2006-01-02 15:04") + "."
+		}
+		tc.endRun(ctx, t.ID, row.ID, store.RunFailed, srv.runSummary(row.ID), why, false)
+	}
+}
+
+// hostFailure is why the chat's host could not be brought up, "" when
+// nothing says.
+func (p *chatPeer) hostFailure() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.hostErr
+}
+
+// stopRun stops a run's agent: its turn is interrupted and its host goes.
+func (tc *taskClock) stopRun(ctx context.Context, chatID string) {
+	p, err := tc.srv.chats.peer(chatID)
+	if err != nil {
+		return
+	}
+	p.mu.Lock()
+	running := p.brief.Summary.TurnRunning
+	p.mu.Unlock()
+	if running {
+		one, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, _ = p.command(one, agenthost.Command{Op: agenthost.OpInterrupt, ClientID: "task-stop-" + chatID})
+		cancel()
+	}
+	tc.srv.chats.park(chatID)
+}
+
+// endRun puts the run in chatID down in its task's history with how it
+// ended. failed counts it against the task: after taskMaxFailures in a row
+// the task pauses, and its chat is told. The run's chat is filed done (so
+// that nothing continues it), its agent is put to rest, and the chats of
+// runs older than the last taskKeepRuns go.
+func (tc *taskClock) endRun(ctx context.Context, taskID, chatID, outcome, summary, failure string, failed bool) {
+	srv := tc.srv
+	at := tc.now().UnixMilli()
+	paused := false
+	t, err := srv.store.UpdateTask(taskID, func(t *store.Task) error {
+		if t.Run == nil || t.Run.Chat != chatID {
+			return errNotDue
+		}
+		if outcome == store.RunCompleted && t.State == store.TaskDone && t.EndRun == t.Run.N {
+			outcome = store.RunFinished
+		}
+		t.Finish(outcome, cutRunes(strings.TrimSpace(summary), taskSummaryRunes), failure, at)
+		switch {
+		case failed:
+			t.Failures++
+		case outcome == store.RunCompleted || outcome == store.RunFinished:
+			t.Failures = 0
+		}
+		if t.State == store.TaskActive && t.Failures >= taskMaxFailures {
+			t.State, t.NextRunAt, t.EndedAt = store.TaskPaused, 0, at
+			t.EndReason = fmt.Sprintf("Paused after %d failed runs in a row. The last: %s", t.Failures, failure)
+			paused = true
+		}
+		return nil
+	})
+	if err != nil {
+		if !errors.Is(err, errNotDue) && !errors.Is(err, store.ErrTaskGone) {
+			log.Printf("tasks: %s: could not put its run down: %v", taskID, err)
+		}
+		return
+	}
+	log.Printf("tasks: %s: run in chat %s ended: %s %s", taskID, chatID, outcome, failure)
+	if row, err := srv.store.GetSession(chatID); err == nil && row.Status != store.StatusDone {
+		if err := srv.store.SetSessionStatus(chatID, store.StatusDone); err != nil {
+			log.Printf("tasks: run chat %s: could not file it done: %v", chatID, err)
+		}
+	}
+	srv.chats.park(chatID)
+	srv.pruneRuns(ctx, &t)
+	srv.events.poke()
+	if paused {
+		srv.tellTaskChat(ctx, &t, fmt.Sprintf("taskpaused-%s-%d", t.ID, t.Runs),
+			fmt.Sprintf("The recurring task “%s” failed %d times in a row and is paused. The last run: %s",
+				t.Title, t.Failures, failure),
+			"Socrates paused your recurring task “"+t.Title+"” (id "+t.ID+"): its last runs failed. Tell your person "+
+				"briefly why, if you can tell, and what would fix it. "+chattools.ChangeTask+` with {"paused": false} `+
+				"resumes it, with new instructions if they need them.")
+	}
+}
+
+// runSummary is the end of what a run's agent said in its last turn.
+func (s *Server) runSummary(chatID string) string {
+	p, err := s.chats.peer(chatID)
+	if err != nil {
+		return ""
+	}
+	var out string
+	_ = p.view(func(proj *agent.Projection) {
+		if proj.LastTurn != nil {
+			out = turnAnswer(proj, proj.LastTurn.ID)
+		}
+	})
+	if r := []rune(out); len(r) > taskSummaryRunes {
+		out = "…" + string(r[len(r)-taskSummaryRunes:])
+	}
+	return out
+}
+
+// runFailure is why a run's last turn failed, in the turn's own words.
+func (s *Server) runFailure(chatID string) string {
+	p, err := s.chats.peer(chatID)
+	if err != nil {
+		return "Its turn failed."
+	}
+	why := ""
+	_ = p.view(func(proj *agent.Projection) {
+		if proj.LastTurn != nil {
+			why = strings.TrimSpace(proj.LastTurn.Error)
+		}
+	})
+	if why == "" {
+		return "Its turn failed."
+	}
+	return "Its turn failed: " + cutRunes(why, 300)
+}
+
+// pruneRuns deletes the chats of a task's runs older than its last
+// taskKeepRuns, and every one of them when the task is gone (t nil, taskID
+// the task's id then).
+func (s *Server) pruneRuns(ctx context.Context, t *store.Task) {
+	s.deleteRunChats(ctx, t.ID, func(n int) bool {
+		return t.Run == nil || n != t.Run.N
+	}, taskKeepRuns)
+}
+
+// deleteRunChats deletes the chats of a task's runs that drop says may go,
+// keeping the newest keep of them.
+func (s *Server) deleteRunChats(ctx context.Context, taskID string, drop func(n int) bool, keep int) {
+	rows, err := s.store.ListSessions()
+	if err != nil {
+		return
+	}
+	type runChat struct {
+		id string
+		n  int
+	}
+	var runs []runChat
+	for i := range rows {
+		if o := taskOfRow(&rows[i]); o != nil && o.Task == taskID && drop(o.N) {
+			runs = append(runs, runChat{rows[i].ID, o.N})
+		}
+	}
+	sort.Slice(runs, func(i, j int) bool { return runs[i].n > runs[j].n })
+	for i, r := range runs {
+		if i < keep {
+			continue
+		}
+		if err := s.deleteSession(ctx, r.id); err != nil {
+			log.Printf("tasks: %s: could not delete the chat of run %d: %v", taskID, r.n, err)
+			continue
+		}
+		s.hub.endSession(r.id, "This run of a recurring task was deleted.")
+	}
+}
+
+/* ------------------------------------------------------ the run's prompt */
+
+// runPrompt is the first message of a run: what the task is, its
+// instructions, what earlier runs did, and how a run goes about it.
+func (s *Server) runPrompt(t *store.Task) string {
+	var b strings.Builder
+	parent := "a chat that is gone"
+	if row, err := s.store.GetSession(t.Chat); err == nil {
+		parent = "the chat “" + row.Title + "”"
+	}
+	fmt.Fprintf(&b, "Run %d of the recurring task “%s” (id %s).\n\n", t.Run.N, t.Title, t.ID)
+	fmt.Fprintf(&b, "Socrates runs this task %s. It was made on %s by the agent of %s, and this run started at %s. "+
+		"Nobody watches this chat: the person hears only what you post with %s, in that chat.\n\n",
+		everyWords(t.EveryS), time.UnixMilli(t.CreatedAt).Format("2006-01-02"), parent,
+		time.UnixMilli(t.Run.StartedAt).Format("2006-01-02 15:04 MST"), chattools.PostUpdate)
+	b.WriteString("## The task's instructions\n\n")
+	b.WriteString(strings.TrimSpace(t.Instructions))
+	b.WriteString("\n\n## What the runs before did\n\n")
+	if len(t.History) == 0 {
+		b.WriteString("Nothing yet: this is the first run.\n")
+	} else {
+		if len(t.Posts) > 0 {
+			b.WriteString("The updates posted so far, oldest first. The person knows them: never post them again.\n\n")
+			for _, post := range t.Posts {
+				fmt.Fprintf(&b, "- %s, run %d: %s\n", time.UnixMilli(post.At).Format("2006-01-02 15:04"), post.Run,
+					flat(cutRunes(post.Text, 1500)))
+			}
+			b.WriteString("\n")
+		} else {
+			b.WriteString("No run has posted an update yet.\n\n")
+		}
+		b.WriteString("The last runs, oldest first:\n\n")
+		from := max(0, len(t.History)-5)
+		for _, r := range t.History[from:] {
+			fmt.Fprintf(&b, "- Run %d, %s: %s", r.N, time.UnixMilli(r.StartedAt).Format("2006-01-02 15:04"), runOutcomeWords(r.Outcome))
+			if r.Posted > 0 {
+				fmt.Fprintf(&b, ", posted %d update(s)", r.Posted)
+			}
+			if r.Error != "" {
+				b.WriteString(". " + flat(r.Error))
+			}
+			if r.Summary != "" {
+				b.WriteString(". It said at the end: " + flat(r.Summary))
+			}
+			b.WriteString("\n")
+		}
+	}
+	fmt.Fprintf(&b, "\n## How to do it\n\n"+
+		"- This folder (%s) stays from run to run, and nothing else does. Read NOTES.md in it first if it is there. "+
+		"Before you end, write into it, briefly, what the next run needs to know: what you checked, what you found, "+
+		"versions and dates.\n"+
+		"- Post with %s only what the instructions ask to be told and what is new since the updates above. When "+
+		"nothing is, post nothing.\n"+
+		"- When the job is done for good - what the task watches for has happened, or the instructions say it ends - "+
+		"call %s with the reason (and the last update, if you have not posted it). No run follows.\n"+
+		"- Otherwise end your turn with one line on what you checked and found. The next run starts %s.\n"+
+		"- Nobody answers here: do not ask the person anything and do not wait for anyone.\n",
+		t.Workdir, chattools.PostUpdate, chattools.FinishTask, nextRunWords(t.EveryS))
+	return b.String()
+}
+
+// flat is text on one line.
+func flat(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+func runOutcomeWords(outcome string) string {
+	switch outcome {
+	case store.RunCompleted:
+		return "completed"
+	case store.RunFinished:
+		return "finished the task"
+	case store.RunFailed:
+		return "failed"
+	case store.RunTimedOut:
+		return "timed out"
+	case store.RunNotStarted:
+		return "did not start"
+	case store.RunStopped:
+		return "was stopped"
+	}
+	return outcome
+}
+
+/* -------------------------------------------------------- the intervals */
+
+var everyPart = regexp.MustCompile(`(?i)(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?|w)`)
+
+// parseEvery reads an interval as an agent writes it: "30m", "6h", "1d",
+// "1h30m", "2 days", or a bare number of minutes.
+func parseEvery(text string) (time.Duration, error) {
+	text = strings.TrimSpace(strings.ToLower(text))
+	if text == "" {
+		return 0, errors.New("say how often, such as \"6h\"")
+	}
+	if n, err := strconv.ParseFloat(text, 64); err == nil {
+		return time.Duration(n * float64(time.Minute)), nil
+	}
+	rest := everyPart.ReplaceAllString(text, "")
+	if strings.Trim(rest, " ,and") != "" {
+		return 0, fmt.Errorf("%q is not an interval: write a number and a unit, such as \"30m\", \"6h\" or \"1d\"", text)
+	}
+	var total time.Duration
+	for _, m := range everyPart.FindAllStringSubmatch(text, -1) {
+		n, _ := strconv.ParseFloat(m[1], 64)
+		unit := time.Minute
+		switch m[2][0] {
+		case 'h':
+			unit = time.Hour
+		case 'd':
+			unit = 24 * time.Hour
+		case 'w':
+			unit = 7 * 24 * time.Hour
+		}
+		total += time.Duration(n * float64(unit))
+	}
+	return total, nil
+}
+
+// checkEvery is an interval a task may have.
+func checkEvery(text string) (time.Duration, error) {
+	d, err := parseEvery(text)
+	if err != nil {
+		return 0, err
+	}
+	if d < chattools.MinEveryMinutes*time.Minute {
+		return 0, fmt.Errorf("a task runs at most every %d minutes", chattools.MinEveryMinutes)
+	}
+	if d > chattools.MaxEveryMinutes*time.Minute {
+		return 0, errors.New("a task runs at least every 30 days")
+	}
+	return d.Round(time.Minute), nil
+}
+
+// everyWords is an interval in words: "every 6 hours", "every day".
+func everyWords(seconds int64) string {
+	return "every " + spanWords(seconds, true)
+}
+
+// nextRunWords is when the next run starts, after one that starts now.
+func nextRunWords(seconds int64) string {
+	return "in " + spanWords(seconds, false)
+}
+
+func spanWords(seconds int64, every bool) string {
+	d := time.Duration(seconds) * time.Second
+	var parts []string
+	unit := func(n int64, one string) {
+		if n == 1 {
+			parts = append(parts, "1 "+one)
+		} else if n > 1 {
+			parts = append(parts, fmt.Sprintf("%d %ss", n, one))
+		}
+	}
+	days := int64(d / (24 * time.Hour))
+	hours := int64(d % (24 * time.Hour) / time.Hour)
+	minutes := int64(d % time.Hour / time.Minute)
+	if every && days == 1 && hours == 0 && minutes == 0 {
+		return "day"
+	}
+	if every && days == 0 && hours == 1 && minutes == 0 {
+		return "hour"
+	}
+	unit(days, "day")
+	unit(hours, "hour")
+	unit(minutes, "minute")
+	if len(parts) == 0 {
+		return "minute"
+	}
+	return strings.Join(parts, " ")
+}
+
+/* ---------------------------------------------------------- the tools */
+
+// newTaskID is a task's id: short enough for an agent to pass around.
+func newTaskID() string {
+	var b [5]byte
+	_, _ = rand.Read(b[:])
+	return "task_" + hex.EncodeToString(b[:])
+}
+
+// taskArgs is the arguments of the task tools.
+type taskArgs struct {
+	Task         string `json:"task"`
+	Title        string `json:"title"`
+	Instructions string `json:"instructions"`
+	Every        string `json:"every"`
+	FirstRunIn   string `json:"first_run_in"`
+	Model        string `json:"model"`
+	Paused       *bool  `json:"paused"`
+	Reason       string `json:"reason"`
+	Text         string `json:"text"`
+	Update       string `json:"update"`
+}
+
+// taskTool answers a call of one of the task tools; ok is false for a tool
+// that is not one of them.
+func (t *chatToolServer) taskTool(ctx context.Context, row *store.Session, tool string, raw json.RawMessage) (chattools.Response, bool) {
+	var a taskArgs
+	_ = json.Unmarshal(raw, &a)
+	s := t.srv
+	run := taskOfRow(row)
+	fail := func(text string) (chattools.Response, bool) { return chattools.Response{Text: text, Error: true}, true }
+	switch tool {
+	case chattools.PostUpdate, chattools.FinishTask:
+		if run == nil {
+			return fail("This chat is no run of a recurring task.")
+		}
+		if tool == chattools.PostUpdate {
+			return s.postUpdate(ctx, row, run, a.Text), true
+		}
+		return s.finishTask(ctx, row, run, a.Reason, a.Update), true
+	case chattools.CreateTask, chattools.ListTasks, chattools.ChangeTask, chattools.StopTask:
+		if run != nil {
+			return fail("A run of a recurring task makes and changes no tasks.")
+		}
+	default:
+		return chattools.Response{}, false
+	}
+	switch tool {
+	case chattools.CreateTask:
+		return s.createTask(row, a), true
+	case chattools.ListTasks:
+		return s.listTasks(row), true
+	case chattools.ChangeTask:
+		return s.changeTask(row, a), true
+	}
+	return s.stopTaskTool(ctx, row, a), true
+}
+
+// createTask is create_recurring_task.
+func (s *Server) createTask(row *store.Session, a taskArgs) chattools.Response {
+	fail := func(text string) chattools.Response { return chattools.Response{Text: text, Error: true} }
+	title := flat(a.Title)
+	instructions := strings.TrimSpace(a.Instructions)
+	switch {
+	case title == "":
+		return fail("Give the task a title.")
+	case instructions == "":
+		return fail("Give the task its instructions: what every run does.")
+	case len([]rune(instructions)) > chattools.MaxInstructions:
+		return fail(fmt.Sprintf("The instructions are longer than %d characters.", chattools.MaxInstructions))
+	}
+	title = cutRunes(title, taskTitleRunes)
+	every, err := checkEvery(a.Every)
+	if err != nil {
+		return fail("every: " + err.Error() + ".")
+	}
+	var wait time.Duration
+	if strings.TrimSpace(a.FirstRunIn) != "" {
+		if wait, err = parseEvery(a.FirstRunIn); err != nil {
+			return fail("first_run_in: " + err.Error() + ".")
+		}
+	}
+	tasks, err := s.store.ListTasks()
+	if err != nil {
+		return fail(err.Error())
+	}
+	mine, all := 0, 0
+	for _, t := range tasks {
+		if t.Live() {
+			all++
+			if t.Chat == row.ID {
+				mine++
+			}
+		}
+	}
+	if mine >= tasksPerChat {
+		return fail(fmt.Sprintf("This chat has %d recurring tasks already, the most it may: stop one first (%s).", mine, chattools.StopTask))
+	}
+	if all >= tasksInAll {
+		return fail(fmt.Sprintf("Socrates runs %d recurring tasks already, the most it may. Tell the person.", all))
+	}
+	settings := s.Settings()
+	if refused := checkChatHarness(row.Harness, settings); refused != nil {
+		return fail(refused.msg)
+	}
+	model, effort := row.Model, row.Effort
+	if p, err := s.chats.peer(row.ID); err == nil {
+		if sum := p.summary(); sum.Model != "" {
+			model, effort = sum.Model, sum.Effort
+		}
+	}
+	if m := strings.TrimSpace(a.Model); m != "" && m != model {
+		model, effort = m, ""
+	}
+	id := newTaskID()
+	workdir, err := harnesses.ResolveWorkdir(settings, harnesses.WorkdirDynamic, "", "task", id[len("task_"):])
+	if err != nil {
+		return fail("Its folder could not be made: " + err.Error())
+	}
+	now := s.tasks.now()
+	task := &store.Task{
+		ID: id, Chat: row.ID, Title: title, Instructions: instructions, EveryS: int64(every / time.Second),
+		Harness: row.Harness, Model: model, Effort: effort, MCP: chatOption(row.Options, "mcp"), Workdir: workdir,
+		State: store.TaskActive, NextRunAt: now.Add(wait).UnixMilli(),
+	}
+	if err := s.store.CreateTask(task); err != nil {
+		return fail(err.Error())
+	}
+	s.tasks.poke()
+	s.events.poke()
+	when := "The first run starts now"
+	if wait > 0 {
+		when = "The first run starts " + nextRunWords(int64(wait/time.Second))
+	}
+	log.Printf("tasks: %s made by chat %s: %q %s", id, row.ID, title, everyWords(task.EveryS))
+	return chattools.Response{Text: fmt.Sprintf("Made the recurring task “%s” (id %s): it runs %s on %s. %s; "+
+		"the person sees it in this chat. Updates arrive here as messages - do not wait for them: tell the person "+
+		"it is set up, and end your turn.", title, id, everyWords(task.EveryS), modelOr(model), when)}
+}
+
+func modelOr(model string) string {
+	if model == "" {
+		return "the agent's default model"
+	}
+	return model
+}
+
+// chatOption is one option of a chat's, raw; nil when it has none.
+func chatOption(raw json.RawMessage, key string) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return nil
+	}
+	return fields[key]
+}
+
+// listTasks is list_recurring_tasks.
+func (s *Server) listTasks(row *store.Session) chattools.Response {
+	tasks, err := s.store.ListTasks()
+	if err != nil {
+		return chattools.Response{Text: err.Error(), Error: true}
+	}
+	var b strings.Builder
+	n := 0
+	for _, t := range tasks {
+		if t.Chat != row.ID {
+			continue
+		}
+		n++
+		fmt.Fprintf(&b, "\n- id %s: “%s”, %s, runs %s on %s, %d run(s), %d update(s) posted", t.ID, t.Title,
+			taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model), t.Runs, t.Posted)
+		if t.EndReason != "" {
+			b.WriteString(". " + flat(t.EndReason))
+		}
+		if len(t.History) > 0 {
+			last := t.History[len(t.History)-1]
+			fmt.Fprintf(&b, ". Last run (%d, %s): %s", last.N, time.UnixMilli(last.StartedAt).Format("2006-01-02 15:04"), runOutcomeWords(last.Outcome))
+			if last.Error != "" {
+				b.WriteString(", " + flat(last.Error))
+			}
+			if last.Summary != "" {
+				b.WriteString(", said: " + flat(cutRunes(last.Summary, 300)))
+			}
+		}
+		if len(t.Posts) > 0 {
+			post := t.Posts[len(t.Posts)-1]
+			fmt.Fprintf(&b, ". Last update (%s): %s", time.UnixMilli(post.At).Format("2006-01-02 15:04"), flat(cutRunes(post.Text, 300)))
+		}
+		b.WriteString("\n  Instructions: " + flat(cutRunes(t.Instructions, 500)))
+	}
+	if n == 0 {
+		return chattools.Response{Text: "This chat has no recurring tasks."}
+	}
+	return chattools.Response{Text: fmt.Sprintf("This chat has %d recurring task(s):", n) + b.String()}
+}
+
+// taskStateWords is how a task stands, for its chat's agent.
+func taskStateWords(t *store.Task, now time.Time) string {
+	switch {
+	case t.Run != nil && t.Live():
+		return fmt.Sprintf("active, run %d going on now", t.Run.N)
+	case t.State == store.TaskActive && t.NextRunAt > 0:
+		left := time.UnixMilli(t.NextRunAt).Sub(now)
+		if left <= 0 {
+			return "active, its next run starting now"
+		}
+		return "active, its next run " + nextRunWords(int64(left/time.Second))
+	case t.State == store.TaskPaused:
+		return "paused"
+	case t.State == store.TaskDone:
+		return "done"
+	case t.State == store.TaskStopped:
+		return "stopped"
+	}
+	return t.State
+}
+
+// ownTask is a task of the chat row, or the words of the refusal.
+func (s *Server) ownTask(row *store.Session, id string) (store.Task, string) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return store.Task{}, "Name the task: its id, as list_recurring_tasks gives it."
+	}
+	t, err := s.store.GetTask(id)
+	if err != nil || t.Chat != row.ID {
+		return store.Task{}, fmt.Sprintf("This chat has no recurring task %q; list_recurring_tasks names those it has.", id)
+	}
+	return t, ""
+}
+
+// changeTask is change_recurring_task.
+func (s *Server) changeTask(row *store.Session, a taskArgs) chattools.Response {
+	fail := func(text string) chattools.Response { return chattools.Response{Text: text, Error: true} }
+	current, refused := s.ownTask(row, a.Task)
+	if refused != "" {
+		return fail(refused)
+	}
+	if !current.Live() {
+		return fail("The task is " + current.State + ": it does not run any more. Make a new one instead.")
+	}
+	var every time.Duration
+	if strings.TrimSpace(a.Every) != "" {
+		var err error
+		if every, err = checkEvery(a.Every); err != nil {
+			return fail("every: " + err.Error() + ".")
+		}
+	}
+	instructions := strings.TrimSpace(a.Instructions)
+	if len([]rune(instructions)) > chattools.MaxInstructions {
+		return fail(fmt.Sprintf("The instructions are longer than %d characters.", chattools.MaxInstructions))
+	}
+	t, err := s.store.UpdateTask(current.ID, func(t *store.Task) error {
+		if title := flat(a.Title); title != "" {
+			t.Title = cutRunes(title, taskTitleRunes)
+		}
+		if instructions != "" {
+			t.Instructions = instructions
+		}
+		if m := strings.TrimSpace(a.Model); m != "" && m != t.Model {
+			t.Model, t.Effort = m, ""
+		}
+		if every > 0 {
+			t.EveryS = int64(every / time.Second)
+			if t.State == store.TaskActive {
+				t.NextRunAt = s.tasks.nextAfterChange(t)
+			}
+		}
+		if a.Paused != nil {
+			s.tasks.setPaused(t, *a.Paused, "Paused by the agent of its chat.")
+		}
+		return nil
+	})
+	if err != nil {
+		return fail(err.Error())
+	}
+	s.tasks.poke()
+	s.events.poke()
+	return chattools.Response{Text: fmt.Sprintf("Changed the recurring task “%s” (id %s): it is %s and runs %s on %s.",
+		t.Title, t.ID, taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model))}
+}
+
+// nextAfterChange is when a task runs next once its interval changed: an
+// interval after its last run started, now at the earliest.
+func (tc *taskClock) nextAfterChange(t *store.Task) int64 {
+	now := tc.now().UnixMilli()
+	last := int64(0)
+	switch {
+	case t.Run != nil:
+		last = t.Run.StartedAt
+	case len(t.History) > 0:
+		last = t.History[len(t.History)-1].StartedAt
+	}
+	if last == 0 {
+		return max(now, t.NextRunAt)
+	}
+	return max(now, last+t.EveryS*1000)
+}
+
+// setPaused pauses or resumes a live task; a resumed task runs at once.
+func (tc *taskClock) setPaused(t *store.Task, paused bool, reason string) {
+	now := tc.now().UnixMilli()
+	switch {
+	case paused && t.State == store.TaskActive:
+		t.State, t.NextRunAt, t.EndedAt, t.EndReason = store.TaskPaused, 0, now, reason
+	case !paused && t.State == store.TaskPaused:
+		t.State, t.NextRunAt, t.EndedAt, t.EndReason, t.Failures = store.TaskActive, now, 0, "", 0
+	}
+}
+
+// stopTaskTool is stop_recurring_task.
+func (s *Server) stopTaskTool(ctx context.Context, row *store.Session, a taskArgs) chattools.Response {
+	current, refused := s.ownTask(row, a.Task)
+	if refused != "" {
+		return chattools.Response{Text: refused, Error: true}
+	}
+	reason := flat(a.Reason)
+	if reason == "" {
+		reason = "Stopped by the agent of its chat."
+	}
+	t, err := s.stopTask(ctx, current.ID, reason)
+	if err != nil {
+		return chattools.Response{Text: err.Error(), Error: true}
+	}
+	return chattools.Response{Text: fmt.Sprintf("Stopped the recurring task “%s” (id %s): no run follows.", t.Title, t.ID)}
+}
+
+// stopTask ends a task for good; a run going on is stopped at the clock's
+// next pass, which is poked at once.
+func (s *Server) stopTask(ctx context.Context, id, reason string) (store.Task, error) {
+	t, err := s.store.UpdateTask(id, func(t *store.Task) error {
+		if !t.Live() {
+			return nil
+		}
+		t.State, t.NextRunAt, t.EndedAt, t.EndReason = store.TaskStopped, 0, s.tasks.now().UnixMilli(), reason
+		return nil
+	})
+	if err != nil {
+		return t, err
+	}
+	s.tasks.poke()
+	s.events.poke()
+	return t, nil
+}
+
+// currentRun is the task a run's chat belongs to, when that chat is the run
+// going on, or the words of the refusal.
+func (s *Server) currentRun(row *store.Session, run *runOptions) (store.Task, string) {
+	t, err := s.store.GetTask(run.Task)
+	if err != nil {
+		return t, "The recurring task of this run is gone: nothing can be posted. End your turn."
+	}
+	if t.Run == nil || t.Run.Chat != row.ID {
+		return t, "This run has ended: nothing it posts reaches anyone any more. End your turn."
+	}
+	return t, ""
+}
+
+// postUpdate is post_task_update: the text goes to the task's chat as a
+// message, from the task.
+func (s *Server) postUpdate(ctx context.Context, row *store.Session, run *runOptions, text string) chattools.Response {
+	fail := func(text string) chattools.Response { return chattools.Response{Text: text, Error: true} }
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return fail(`The update is empty: post_task_update takes {"text": "the update, in Markdown"}.`)
+	}
+	if len([]rune(text)) > chattools.MaxUpdate {
+		return fail(fmt.Sprintf("The update is longer than %d characters: say it shorter.", chattools.MaxUpdate))
+	}
+	t, refused := s.currentRun(row, run)
+	if refused != "" {
+		return fail(refused)
+	}
+	if t.Run.Posted >= taskPostsPerRun {
+		return fail(fmt.Sprintf("This run has posted %d updates, the most one run may. End your turn.", t.Run.Posted))
+	}
+	if code, msg := s.deliverUpdate(ctx, &t, text, t.Run.Posted+1, ""); code >= 300 && code != http.StatusAccepted {
+		return fail("The update could not be posted: " + msg)
+	}
+	if _, err := s.store.UpdateTask(t.ID, func(t *store.Task) error {
+		if t.Run != nil && t.Run.Chat == row.ID {
+			t.AddPost(text, s.tasks.now().UnixMilli())
+		}
+		return nil
+	}); err != nil {
+		log.Printf("tasks: %s: could not keep the update: %v", t.ID, err)
+	}
+	s.events.poke()
+	return chattools.Response{Text: "Posted. The agent of the chat that made the task has it and tells the person."}
+}
+
+// finishTask is finish_recurring_task: the task is done, no run follows; the
+// task's chat hears why, with the last update when there is one.
+func (s *Server) finishTask(ctx context.Context, row *store.Session, run *runOptions, reason, update string) chattools.Response {
+	fail := func(text string) chattools.Response { return chattools.Response{Text: text, Error: true} }
+	reason, update = flat(reason), strings.TrimSpace(update)
+	if reason == "" {
+		return fail(`Say why the task is done: finish_recurring_task takes {"reason": "...", "update": "..."}.`)
+	}
+	if len([]rune(update)) > chattools.MaxUpdate {
+		return fail(fmt.Sprintf("The update is longer than %d characters: say it shorter.", chattools.MaxUpdate))
+	}
+	t, refused := s.currentRun(row, run)
+	if refused != "" {
+		return fail(refused)
+	}
+	if !t.Live() {
+		return fail("The task is " + t.State + " already. End your turn.")
+	}
+	now := s.tasks.now().UnixMilli()
+	t, err := s.store.UpdateTask(t.ID, func(t *store.Task) error {
+		if t.Run == nil || t.Run.Chat != row.ID {
+			return errNotDue
+		}
+		t.State, t.NextRunAt, t.EndedAt, t.EndReason, t.EndRun = store.TaskDone, 0, now, reason, t.Run.N
+		if update != "" {
+			t.AddPost(update, now)
+		}
+		return nil
+	})
+	if err != nil {
+		return fail("The task could not be finished: " + err.Error())
+	}
+	text := update
+	if text == "" {
+		text = "The task is done: " + reason
+	}
+	if code, msg := s.deliverUpdate(ctx, &t, text, t.Run.Posted+1, reason); code >= 300 && code != http.StatusAccepted {
+		log.Printf("tasks: %s: the word that it is done did not reach its chat: %s", t.ID, msg)
+	}
+	s.events.poke()
+	return chattools.Response{Text: "The task is finished: no run follows. Its chat has been told. End your turn."}
+}
+
+// deliverUpdate sends an update of the run going on into the task's chat,
+// as a message from the task; finished is the reason the task ended with
+// it, "" while it goes on. It answers as sendMessage does.
+func (s *Server) deliverUpdate(ctx context.Context, t *store.Task, text string, k int, finished string) (int, string) {
+	note := fmt.Sprintf("This message is not from your person: it is an update that run %d of your recurring task “%s” "+
+		"(id %s, runs %s) posted. Tell your person what they need to know of it, briefly and in your own words, and do "+
+		"what they asked you to do once this happened.", t.Run.N, t.Title, t.ID, everyWords(t.EveryS))
+	if finished != "" {
+		note += " The run ended the task with it (" + finished + "): no run follows."
+	} else {
+		note += " The task goes on: stop it (" + chattools.StopTask + ") once your person no longer needs it, and " +
+			"change it (" + chattools.ChangeTask + ") when its updates are not what they want."
+	}
+	note += "\nThe update, in the run's words:"
+	reason := fmt.Sprintf("An update from the recurring task “%s”.", t.Title)
+	if finished != "" {
+		reason = fmt.Sprintf("The recurring task “%s” is done.", t.Title)
+	}
+	return s.tellChat(ctx, t.Chat, &chatMessageBody{
+		ClientID: fmt.Sprintf("task-%s-run-%d-post-%d", t.ID, t.Run.N, k), Text: text,
+		Notice: agent.NoticeTaskUpdate, Reason: reason, Note: note,
+		Sender: &agent.Sender{Chat: t.Run.Chat, Title: t.Title, Harness: t.Harness, Task: t.ID, Run: t.Run.N},
+	})
+}
+
+// tellTaskChat sends the task's chat a message of Socrates' own about the
+// task (it paused), keyed so that it goes once.
+func (s *Server) tellTaskChat(ctx context.Context, t *store.Task, key, text, note string) {
+	if code, msg := s.tellChat(ctx, t.Chat, &chatMessageBody{
+		ClientID: key, Text: text, Notice: agent.NoticeTaskUpdate,
+		Reason: fmt.Sprintf("The recurring task “%s” paused.", t.Title), Note: note + "\nWhat Socrates says:",
+		Sender: &agent.Sender{Title: t.Title, Harness: t.Harness, Task: t.ID},
+	}); code >= 300 && code != http.StatusAccepted {
+		log.Printf("tasks: %s: its chat could not be told: %s", t.ID, msg)
+	}
+}
+
+// tellChat sends a message to a chat that its person has not seen: unlike
+// sendMessage it leaves the chat unread, and it picks a chat filed done up
+// again in the same way.
+func (s *Server) tellChat(ctx context.Context, chatID string, m *chatMessageBody) (int, string) {
+	row, err := s.store.GetSession(chatID)
+	if err != nil || !row.IsChat() {
+		return http.StatusNotFound, "the chat that made the task is gone"
+	}
+	p, err := s.chats.peer(chatID)
+	if err != nil {
+		return http.StatusInternalServerError, err.Error()
+	}
+	if row.Status == store.StatusDone {
+		if err := s.store.SetSessionStatus(chatID, store.StatusInProgress); err != nil {
+			log.Printf("chat %s: could not pick it up again: %v", chatID, err)
+		}
+	}
+	one, cancel := context.WithTimeout(ctx, createTimeout)
+	defer cancel()
+	code, answer := p.command(one, agenthost.Command{Op: agenthost.OpSend, ClientID: m.ClientID, Text: m.Text,
+		Notice: m.Notice, Reason: m.Reason, Note: m.Note, Sender: m.Sender})
+	s.events.poke()
+	msg, _ := answer["error"].(string)
+	return code, msg
+}
+
+/* ------------------------------------------------- chats that are deleted */
+
+// tasksOfDeletedChat ends what a deleted chat leaves: the tasks it made are
+// deleted with their runs.
+func (s *Server) tasksOfDeletedChat(ctx context.Context, chatID string) {
+	tasks, err := s.store.ListTasks()
+	if err != nil {
+		return
+	}
+	for _, t := range tasks {
+		if t.Chat == chatID {
+			s.removeTask(ctx, t.ID)
+		}
+	}
+}
+
+// removeTask deletes a task, the chats of its runs and its folder.
+func (s *Server) removeTask(ctx context.Context, id string) {
+	t, err := s.store.GetTask(id)
+	if err != nil {
+		return
+	}
+	if err := s.store.DeleteTask(id); err != nil {
+		log.Printf("tasks: %s: could not delete it: %v", id, err)
+		return
+	}
+	s.deleteRunChats(ctx, id, func(int) bool { return true }, 0)
+	if dir := t.Workdir; dir != "" && s.ownTaskFolder(dir) {
+		if err := os.RemoveAll(dir); err != nil {
+			log.Printf("tasks: %s: could not remove its folder: %v", id, err)
+		}
+	}
+	s.events.poke()
+	log.Printf("tasks: %s deleted", id)
+}
+
+// ownTaskFolder is whether dir is a folder Socrates made for a task: in the
+// workspace, named as ResolveWorkdir names it.
+func (s *Server) ownTaskFolder(dir string) bool {
+	root := filepath.Clean(s.Settings().Workspace.Root)
+	clean := filepath.Clean(dir)
+	return root != "" && filepath.Dir(clean) == root && strings.HasPrefix(filepath.Base(clean), "task-")
+}
+
+/* ------------------------------------------------------------ the views */
+
+// taskView is a task as the page sees it.
+type taskView struct {
+	ID        string `json:"id"`
+	Chat      string `json:"chat"`
+	Title     string `json:"title"`
+	EveryS    int64  `json:"every_s"`
+	Every     string `json:"every"`
+	Model     string `json:"model,omitempty"`
+	State     string `json:"state"`
+	CreatedAt int64  `json:"created_at"`
+	NextRunAt int64  `json:"next_run_at,omitempty"`
+	Runs      int    `json:"runs"`
+	Posted    int    `json:"posted"`
+	Failures  int    `json:"failures,omitempty"`
+	EndedAt   int64  `json:"ended_at,omitempty"`
+	EndReason string `json:"end_reason,omitempty"`
+	// Run is the run going on, Last the last that ended.
+	Run  *runView `json:"run,omitempty"`
+	Last *runView `json:"last,omitempty"`
+	// Instructions, History and Posts come with one task (GET
+	// /api/tasks/{id}), not with the lists.
+	Instructions string          `json:"instructions,omitempty"`
+	Workdir      string          `json:"workdir,omitempty"`
+	History      []runView       `json:"history,omitempty"`
+	Posts        []store.TaskPost `json:"posts,omitempty"`
+}
+
+// runView is a run as the page sees it: Open says its chat is still there.
+type runView struct {
+	store.TaskRun
+	Open bool `json:"open,omitempty"`
+}
+
+func (s *Server) viewTask(t *store.Task, full bool, chats map[string]bool) taskView {
+	v := taskView{ID: t.ID, Chat: t.Chat, Title: t.Title, EveryS: t.EveryS, Every: everyWords(t.EveryS), Model: t.Model,
+		State: t.State, CreatedAt: t.CreatedAt, NextRunAt: t.NextRunAt, Runs: t.Runs, Posted: t.Posted,
+		Failures: t.Failures, EndedAt: t.EndedAt, EndReason: t.EndReason}
+	run := func(r store.TaskRun) *runView { return &runView{TaskRun: r, Open: chats[r.Chat]} }
+	if t.Run != nil {
+		v.Run = run(*t.Run)
+	}
+	if n := len(t.History); n > 0 {
+		v.Last = run(t.History[n-1])
+	}
+	if full {
+		v.Instructions, v.Workdir, v.Posts = t.Instructions, t.Workdir, t.Posts
+		for i := len(t.History) - 1; i >= 0; i-- {
+			v.History = append(v.History, *run(t.History[i]))
+		}
+	}
+	return v
+}
+
+// chatIDs is the ids of every chat there is.
+func (s *Server) chatIDs() map[string]bool {
+	rows, err := s.store.ListSessions()
+	out := map[string]bool{}
+	if err != nil {
+		return out
+	}
+	for i := range rows {
+		out[rows[i].ID] = true
+	}
+	return out
+}
+
+// tasksByChat is every task in its list view, by the chat that made it: what
+// the session list carries (sessionView.Tasks).
+func (s *Server) tasksByChat(rows []store.Session) map[string][]taskView {
+	tasks, err := s.store.ListTasks()
+	if err != nil || len(tasks) == 0 {
+		return nil
+	}
+	chats := make(map[string]bool, len(rows))
+	for i := range rows {
+		chats[rows[i].ID] = true
+	}
+	out := map[string][]taskView{}
+	for i := range tasks {
+		out[tasks[i].Chat] = append(out[tasks[i].Chat], s.viewTask(&tasks[i], false, chats))
+	}
+	return out
+}
+
+/* ------------------------------------------------------------ the routes */
+
+func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
+	tasks, err := s.store.ListTasks()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	chat := r.URL.Query().Get("chat")
+	chats := s.chatIDs()
+	out := []taskView{}
+	for i := range tasks {
+		if chat == "" || tasks[i].Chat == chat {
+			out = append(out, s.viewTask(&tasks[i], false, chats))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": out})
+}
+
+func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
+	t, err := s.store.GetTask(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "there is no such task")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"task": s.viewTask(&t, true, s.chatIDs())})
+}
+
+// handleTaskAction is the task's buttons: run, pause, resume, stop.
+func (s *Server) handleTaskAction(w http.ResponseWriter, r *http.Request) {
+	id, action := r.PathValue("id"), r.PathValue("action")
+	var refusal string
+	var t store.Task
+	var err error
+	switch action {
+	case "stop":
+		t, err = s.stopTask(r.Context(), id, "Stopped by the person.")
+	case "run", "pause", "resume":
+		t, err = s.store.UpdateTask(id, func(t *store.Task) error {
+			switch {
+			case !t.Live():
+				refusal = "the task is " + t.State + ": it does not run any more"
+			case action == "pause":
+				s.tasks.setPaused(t, true, "Paused by the person.")
+			case action == "resume":
+				s.tasks.setPaused(t, false, "")
+			case t.Run != nil:
+				refusal = "a run of the task is going on"
+			default:
+				s.tasks.setPaused(t, false, "")
+				t.NextRunAt = s.tasks.now().UnixMilli()
+			}
+			if refusal != "" {
+				return errNotDue
+			}
+			return nil
+		})
+	default:
+		writeError(w, http.StatusNotFound, "there is no such action")
+		return
+	}
+	switch {
+	case refusal != "":
+		writeError(w, http.StatusConflict, refusal)
+		return
+	case errors.Is(err, store.ErrTaskGone):
+		writeError(w, http.StatusNotFound, "there is no such task")
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.tasks.poke()
+	s.events.poke()
+	writeJSON(w, http.StatusOK, map[string]any{"task": s.viewTask(&t, true, s.chatIDs())})
+}
+
+func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if _, err := s.store.GetTask(id); err != nil {
+		writeError(w, http.StatusNotFound, "there is no such task")
+		return
+	}
+	// A run going on is stopped before its chat goes.
+	if t, err := s.stopTask(r.Context(), id, "Deleted by the person."); err == nil && t.Run != nil {
+		s.tasks.stopRun(r.Context(), t.Run.Chat)
+	}
+	s.removeTask(r.Context(), id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// runTools is what a run's chat is told about the run it is, for its tools
+// (chattools.Endpoint.Run).
+func (s *Server) runTools(run *runOptions) *chattools.Run {
+	r := &chattools.Run{Task: run.Task, N: run.N, Title: "a recurring task", Every: "at an interval"}
+	if t, err := s.store.GetTask(run.Task); err == nil {
+		r.Title, r.Every = t.Title, everyWords(t.EveryS)
+	}
+	return r
+}

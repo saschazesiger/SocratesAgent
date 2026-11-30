@@ -111,6 +111,9 @@ type sessionView struct {
 	// Markdown its agent writes there the Docs view lists and shows beside
 	// the chat (GET /api/docs?folder=…). Chats only.
 	PagesDir string `json:"pages_dir,omitempty"`
+	// Recurring is the recurring tasks the chat made (tasks.go), in their
+	// list view; none, nothing.
+	Recurring []taskView `json:"recurring,omitempty"`
 }
 
 func (s *Server) view(row *store.Session) sessionView {
@@ -120,7 +123,13 @@ func (s *Server) view(row *store.Session) sessionView {
 			metas = map[string]store.DraftMeta{row.ID: meta}
 		}
 	}
-	return s.viewWith(row, metas)
+	v := s.viewWith(row, metas)
+	if row.IsChat() {
+		if rows, err := s.store.ListSessions(); err == nil {
+			v.Recurring = s.tasksByChat(rows)[row.ID]
+		}
+	}
+	return v
 }
 
 // viewWith is view with the drafts already read, which is how the list reads
@@ -163,9 +172,12 @@ func (s *Server) views(rows []store.Session) []sessionView {
 		// The list without previews is still the list.
 		log.Printf("sessions: could not read the drafts: %v", err)
 	}
+	tasks := s.tasksByChat(rows)
 	out := make([]sessionView, 0, len(rows))
 	for i := range rows {
-		out = append(out, s.viewWith(&rows[i], drafts))
+		v := s.viewWith(&rows[i], drafts)
+		v.Recurring = tasks[rows[i].ID]
+		out = append(out, v)
 	}
 	return out
 }

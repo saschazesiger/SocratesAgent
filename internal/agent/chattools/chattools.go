@@ -10,6 +10,9 @@
 //	request_mcp_server  a chat with MCP servers switched off (MCP) only: a
 //	                    question to the person whether one may be switched on
 //
+// and the recurring tasks' (tasks.go): a chat's agent makes and manages them
+// (Tasks), a run of one posts its updates and ends it (Run).
+//
 // The same socket answers `socrates git-credential` (Credential), which hands
 // a chat's git the token for its own repository (docs/design/REPOS.md §5.2).
 //
@@ -266,6 +269,13 @@ type Endpoint struct {
 	// which it may ask to have switched on (request_mcp_server); none, no
 	// such tool.
 	MCP []MCPOffer `json:"mcp,omitempty"`
+	// Tasks says the chat may make recurring tasks (create_recurring_task
+	// and the rest, tasks.go).
+	Tasks bool `json:"tasks,omitempty"`
+	// Run is the run of a recurring task the chat is, nil for any other
+	// chat. A run has only its own two tools (post_task_update,
+	// finish_recurring_task): it reaches no other chat and makes no task.
+	Run *Run `json:"run,omitempty"`
 }
 
 // Usable is whether the endpoint can be called at all.
@@ -273,6 +283,9 @@ func (e Endpoint) Usable() bool { return e.Socket != "" && e.Token != "" }
 
 // Tools is the tools the endpoint answers.
 func (e Endpoint) Tools() []Def {
+	if e.Run != nil {
+		return runTools()
+	}
 	out := Tools()
 	if e.Repo != nil {
 		out = append(out, pullRequestTool())
@@ -280,19 +293,33 @@ func (e Endpoint) Tools() []Def {
 	if len(e.MCP) > 0 {
 		out = append(out, requestMCPTool(e.MCP))
 	}
+	if e.Tasks {
+		out = append(out, taskTools()...)
+	}
 	return out
 }
 
 // Has is whether name (bare) is one of the endpoint's Tools.
 func (e Endpoint) Has(name string) bool {
+	if e.Run != nil {
+		return name == PostUpdate || name == FinishTask
+	}
 	return name == List || name == Read || name == Send || name == PullRequest && e.Repo != nil ||
-		name == RequestMCP && len(e.MCP) > 0
+		name == RequestMCP && len(e.MCP) > 0 ||
+		e.Tasks && (name == CreateTask || name == ListTasks || name == ChangeTask || name == StopTask)
 }
 
 // Guidance is what an agent's instructions say about the endpoint's tools
 // (prefix as Guidance's), with the ToolSearch line an agent that defers MCP
 // tools needs when toolSearch is set.
 func (e Endpoint) Guidance(prefix string, toolSearch bool) string {
+	if e.Run != nil {
+		out := RunGuidance(prefix, *e.Run)
+		if toolSearch {
+			out += "\nLoad them with ToolSearch (select:" + prefix + PostUpdate + "," + prefix + FinishTask + ") when you need them."
+		}
+		return out
+	}
 	var out string
 	names := prefix + List + "," + prefix + Read + "," + prefix + Send
 	if e.Repo != nil {
@@ -304,6 +331,10 @@ func (e Endpoint) Guidance(prefix string, toolSearch bool) string {
 	if len(e.MCP) > 0 {
 		out += "\n" + MCPGuidance(prefix, e.MCP)
 		names += "," + prefix + RequestMCP
+	}
+	if e.Tasks {
+		out += "\n" + TaskGuidance(prefix)
+		names += "," + prefix + CreateTask + "," + prefix + ListTasks + "," + prefix + ChangeTask + "," + prefix + StopTask
 	}
 	if toolSearch {
 		out += "\nLoad them with ToolSearch (select:" + names + ") when you need them."
@@ -356,6 +387,10 @@ const (
 	EnvRepo = "SOCRATES_CHAT_TOOLS_REPO"
 	// EnvMCP is the endpoint's MCP offers as JSON, unset when it has none.
 	EnvMCP = "SOCRATES_CHAT_TOOLS_MCP"
+	// EnvTasks is "1" for an endpoint with the task tools, and EnvRun the
+	// run of a recurring task as JSON.
+	EnvTasks = "SOCRATES_CHAT_TOOLS_TASKS"
+	EnvRun   = "SOCRATES_CHAT_TOOLS_RUN"
 )
 
 // Env is the endpoint as the environment of `socrates mcp-ask`; nil when it
@@ -373,6 +408,13 @@ func (e Endpoint) Env() map[string]string {
 		raw, _ := json.Marshal(e.MCP)
 		env[EnvMCP] = string(raw)
 	}
+	if e.Tasks {
+		env[EnvTasks] = "1"
+	}
+	if e.Run != nil {
+		raw, _ := json.Marshal(e.Run)
+		env[EnvRun] = string(raw)
+	}
 	return env
 }
 
@@ -389,6 +431,13 @@ func FromEnv() Endpoint {
 		var offers []MCPOffer
 		if json.Unmarshal([]byte(raw), &offers) == nil {
 			e.MCP = offers
+		}
+	}
+	e.Tasks = os.Getenv(EnvTasks) == "1"
+	if raw := os.Getenv(EnvRun); raw != "" {
+		var r Run
+		if json.Unmarshal([]byte(raw), &r) == nil && r.Task != "" {
+			e.Run = &r
 		}
 	}
 	return e

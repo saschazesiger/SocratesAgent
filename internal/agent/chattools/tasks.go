@@ -1,0 +1,160 @@
+package chattools
+
+import "fmt"
+
+// Recurring tasks (docs/design/TASKS.md): a chat's agent hands Socrates a job
+// that a fresh agent does again and again, at an interval, in a chat of its
+// own that nobody watches - a run. What a run has to tell goes back to the
+// chat that made the task as a message, and a run that finds the job done
+// ends the task.
+//
+//	create_recurring_task   a chat's (Endpoint.Tasks): a new task
+//	list_recurring_tasks    the chat's tasks, how they stand and what their
+//	                        last runs did
+//	change_recurring_task   its instructions, interval, model; pause, resume
+//	stop_recurring_task     ends a task for good
+//	post_task_update        a run's (Endpoint.Run): a message to the chat
+//	                        that made the task
+//	finish_recurring_task   a run's: the job is done, no run follows
+const (
+	CreateTask = "create_recurring_task"
+	ListTasks  = "list_recurring_tasks"
+	ChangeTask = "change_recurring_task"
+	StopTask   = "stop_recurring_task"
+	PostUpdate = "post_task_update"
+	FinishTask = "finish_recurring_task"
+)
+
+// The bounds of a task, which the server holds a call to.
+const (
+	// MinEvery and MaxEvery bound the interval, in minutes.
+	MinEveryMinutes = 5
+	MaxEveryMinutes = 30 * 24 * 60
+	// MaxInstructions is how long a task's instructions may be.
+	MaxInstructions = 20000
+	// MaxUpdate is how long an update may be.
+	MaxUpdate = 8000
+)
+
+// Run is the run of a recurring task a chat is (Endpoint.Run), as its agent
+// is told about it.
+type Run struct {
+	Task  string `json:"task"`
+	Title string `json:"title"`
+	N     int    `json:"n"`
+	// Every is the interval in words ("every 6 hours").
+	Every string `json:"every"`
+}
+
+// taskTools is the tools of a chat that may make recurring tasks.
+func taskTools() []Def {
+	task := map[string]any{"type": "string", "description": "The task's id, as create_recurring_task or list_recurring_tasks gives it."}
+	every := map[string]any{"type": "string", "description": fmt.Sprintf("How often it runs: a number and a unit, "+
+		"such as \"30m\", \"6h\", \"1d\" or \"1h30m\" (minutes m, hours h, days d), at least %dm and at most 30d.", MinEveryMinutes)}
+	model := map[string]any{"type": "string", "description": "The model every run's agent uses, of this chat's agent; " +
+		"this chat's model when left out. A smaller, cheaper model does for a simple check."}
+	return []Def{
+		{
+			Name:  CreateTask,
+			Title: "Create a recurring task",
+			Description: "Hands Socrates a job to do again and again in the background, at an interval, for as long as " +
+				"it takes: \"check every few hours whether X is out\", \"watch this page for changes\", \"look every morning " +
+				"whether the nightly build passed\". Socrates starts a fresh agent for every run, in a chat of its own that " +
+				"nobody watches, with your instructions, the updates earlier runs posted and a folder that persists from " +
+				"run to run. A run that has news for the person posts it into this chat as a message to you; a run that " +
+				"finds the job done ends the task. It keeps running across restarts until it is done or stopped, so use " +
+				"it, not a loop, a sleep or a schedule of your own, for anything that should be checked later or " +
+				"repeatedly. The first run starts at once unless first_run_in says otherwise.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{
+				"title": map[string]any{"type": "string", "description": "A short name for the task, as the person sees it in the chat."},
+				"instructions": map[string]any{"type": "string", "description": "What every run does, complete and on its own: a " +
+					"run knows nothing of this chat. Say what to check and where (URLs, names, versions), what counts as " +
+					"news worth posting and what the update should say, and when the job is done (then the run ends the task)."},
+				"every":        every,
+				"first_run_in": map[string]any{"type": "string", "description": "How long to wait before the first run, as every; at once when left out."},
+				"model":        model,
+			}, "required": []string{"title", "instructions", "every"}},
+		},
+		{
+			Name:  ListTasks,
+			Title: "List this chat's recurring tasks",
+			Description: "Lists the recurring tasks this chat made: their id, state, interval, when the next run is due, " +
+				"and what their last runs did and posted.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{}},
+		},
+		{
+			Name:  ChangeTask,
+			Title: "Change a recurring task",
+			Description: "Changes one of this chat's recurring tasks: its title, instructions, interval or model, or " +
+				"pauses or resumes it. Only what you pass changes. A run going on keeps the instructions it started with.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{
+				"task":         task,
+				"title":        map[string]any{"type": "string", "description": "The new title."},
+				"instructions": map[string]any{"type": "string", "description": "The new instructions, complete: they replace the old ones."},
+				"every":        every,
+				"model":        model,
+				"paused":       map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
+			}, "required": []string{"task"}},
+		},
+		{
+			Name:  StopTask,
+			Title: "Stop a recurring task",
+			Description: "Stops one of this chat's recurring tasks for good: no run follows, and a run going on is stopped. " +
+				"Use it when the person no longer wants it, or when what it watches for has been dealt with here.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{
+				"task":   task,
+				"reason": map[string]any{"type": "string", "description": "Why, in a sentence the person reads beside the task."},
+			}, "required": []string{"task"}},
+		},
+	}
+}
+
+// runTools is the tools of a run of a recurring task.
+func runTools() []Def {
+	return []Def{
+		{
+			Name:  PostUpdate,
+			Title: "Post an update",
+			Description: "Posts an update of this recurring task into the chat that made it, where its agent reads it " +
+				"and tells the person. Post only what the task's instructions ask to be told and what is new since the " +
+				"updates earlier runs posted: never \"nothing new\", never the same news again. Write it complete and " +
+				"short, in Markdown, with the facts and links that show it.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{
+				"text": map[string]any{"type": "string", "description": "The update, in Markdown."},
+			}, "required": []string{"text"}},
+		},
+		{
+			Name:  FinishTask,
+			Title: "Finish the recurring task",
+			Description: "Ends this recurring task for good: no run follows. Call it when the job is done - what the task " +
+				"watches for has happened, or the instructions say it ends now - or when it can no longer be done at all. " +
+				"Post the news first (post_task_update) or pass it as update.",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{
+				"reason": map[string]any{"type": "string", "description": "Why the task is done, in a sentence."},
+				"update": map[string]any{"type": "string", "description": "A last update to post into the chat that made the task, in Markdown, when it has not been posted yet."},
+			}, "required": []string{"reason"}},
+		},
+	}
+}
+
+// TaskGuidance is what the instructions of a chat that may make recurring
+// tasks say about them (prefix as Guidance's).
+func TaskGuidance(prefix string) string {
+	return "When the person wants something done later or again and again - checked periodically, watched until it " +
+		"happens, looked at every morning - hand it to Socrates with " + prefix + CreateTask + ": it runs in the " +
+		"background, survives restarts and posts what it finds into this chat as a message to you. Do not keep a turn " +
+		"going with sleeps or loops, and do not use a scheduler of your own (CronCreate, ScheduleWakeup, /loop) for it. " +
+		"An update from a task arrives as a message that names the task: pass on to the person what they need to " +
+		"know, briefly, and do what they asked you to do once it happens. " + prefix + ListTasks + ", " + prefix +
+		ChangeTask + " and " + prefix + StopTask + " manage the tasks of this chat."
+}
+
+// RunGuidance is what the instructions of a run of a recurring task say
+// (prefix as Guidance's).
+func RunGuidance(prefix string, r Run) string {
+	return fmt.Sprintf("This chat is run %d of the recurring task “%s” (id %s), which runs %s. Socrates started it by "+
+		"itself and nobody reads it: the person hears only what you post with %s, in the chat that made the task. "+
+		"Do not ask the person anything (no ask_user) and do not wait for anyone: do the task's instructions now, post "+
+		"what they ask to be told, call %s when the job is done, and end your turn.",
+		r.N, r.Title, r.Task, r.Every, prefix+PostUpdate, prefix+FinishTask)
+}

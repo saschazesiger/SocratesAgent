@@ -561,6 +561,14 @@ func (p *chatPeer) launch(ctx context.Context) error {
 		// The servers that are off, which the agent may ask for
 		// (mcprequest.go).
 		spec.ChatTools.MCP = p.hub.srv.mcpOffers(row, spec.MCPChoices)
+		// A chat makes recurring tasks; a run of one posts its updates
+		// and ends it (tasks.go).
+		if run := taskOfRow(row); run != nil {
+			spec.ChatTools.MCP = nil
+			spec.ChatTools.Run = p.hub.srv.runTools(run)
+		} else {
+			spec.ChatTools.Tasks = true
+		}
 	} else {
 		log.Printf("chats: %s: no chat tools: %v", p.id, err)
 	}

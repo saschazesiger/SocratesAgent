@@ -9,6 +9,11 @@ type Sender struct {
 	Chat    string `json:"chat"`
 	Title   string `json:"title,omitempty"`
 	Harness string `json:"harness,omitempty"`
+	// Task is the recurring task whose run sent it (post_task_update): Chat
+	// is then the run's chat and Title the task's.
+	Task string `json:"task,omitempty"`
+	// Run is the number of that run.
+	Run int `json:"run,omitempty"`
 }
 
 // The tags Socrates' note to the agent is wrapped in (AgentText), so that a

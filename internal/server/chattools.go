@@ -187,7 +187,10 @@ func (t *chatToolServer) handle(w http.ResponseWriter, r *http.Request) {
 	case chattools.Credential:
 		res = t.credential(r.Context(), row, req.Arguments)
 	default:
-		res = chattools.Response{Text: "There is no tool " + req.Tool + ".", Error: true}
+		var ok bool
+		if res, ok = t.taskTool(r.Context(), row, req.Tool, req.Arguments); !ok {
+			res = chattools.Response{Text: "There is no tool " + req.Tool + ".", Error: true}
+		}
 	}
 	answer(http.StatusOK, res.Text, res.Error)
 }
