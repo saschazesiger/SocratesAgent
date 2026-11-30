@@ -117,6 +117,7 @@ const SHELL = [
   '/static/js/docside.js',
   '/static/js/fileview.js',
   '/static/js/pages.js',
+  '/static/js/tasks.js',
   '/static/vendor/markdown/marked.esm.js',
   '/static/vendor/markdown/purify.es.js',
   '/static/manifest.json',
