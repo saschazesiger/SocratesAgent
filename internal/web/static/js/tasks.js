@@ -9,7 +9,32 @@ import { combobox } from './combobox.js';
 import { modelItems, modelName, modelByWords, modelOf, effortsFor, effortLabel } from './harnesses.js';
 import { DS, html, morph, raw, icon, tone } from './ui.js';
 import { markdown } from './md.js';
-import { clock, taskStanding } from './chatparts.js';
+import { clock, taskStanding, renewsIn, endDay } from './chatparts.js';
+
+/**
+ * recurringOf is what a chat's recurring tasks still do in the background,
+ * from its row: the tasks that are active (or have a run going on), whether
+ * one runs now, and when the next is due - null when none does. A paused
+ * task waits for the person and is no work going on.
+ */
+export function recurringOf(session) {
+  const tasks = ((session && session.recurring) || []).filter((t) => t.state === 'active' || t.run);
+  if (!tasks.length) return null;
+  const running = tasks.some((t) => t.run);
+  const next = Math.min(...tasks.map((t) => Number(t.next_run_at) || Infinity));
+  return { tasks, running, next: Number.isFinite(next) ? next : 0 };
+}
+
+/**
+ * recurringLine is that in one line: "Recurring task “Qwen watch” · next in
+ * 5 h", "2 recurring tasks · one running now".
+ */
+export function recurringLine(r, now = Date.now()) {
+  if (!r) return '';
+  const what = r.tasks.length === 1 ? 'Recurring task “' + r.tasks[0].title + '”' : r.tasks.length + ' recurring tasks';
+  if (r.running) return what + (r.tasks.length === 1 ? ' · running now' : ' · one running now');
+  return r.next > now ? what + ' · next in ' + renewsIn(r.next / 1000, now) : what + ' · starting';
+}
 
 // How a run ended, in words and a tone.
 const RUN_END = {
@@ -45,6 +70,8 @@ function body(task, now) {
     ['Model', (task.model ? modelName(task.harness, task.model) : 'The agent’s default') + (task.effort ? ' · ' + effortLabel(task.effort) : '')],
     ['So far', task.runs + (task.runs === 1 ? ' run, ' : ' runs, ') + task.posted + (task.posted === 1 ? ' update' : ' updates')],
     ['Made', day(task.created_at)],
+    (task.state === 'active' || task.state === 'paused') && task.ends_at
+      ? ['Ends', endDay(task.ends_at, now) + ' · ' + untilWords(task.ends_at, now)] : null,
     task.end_reason ? [task.state === 'paused' ? 'Paused' : 'Ended', task.end_reason] : null,
     ['Folder', task.workdir || ''],
   ].filter((f) => f && f[1]);
@@ -78,6 +105,12 @@ function editForm(task) {
   const every = el('input', {
     class: 'ds-input', id: 'taskEvery', type: 'text', value: everyText(task.every_s), autocomplete: 'off', spellcheck: 'false',
   });
+  // The day it ends: required to run an ended task again.
+  const expired = task.state === 'expired';
+  const ends = el('input', {
+    class: 'ds-input', id: 'taskEnds', type: 'date', value: expired ? '' : isoDay(task.ends_at),
+    min: isoDay(Date.now() + 24 * 3600 * 1000), max: isoDay(Date.now() + 365 * 24 * 3600 * 1000),
+  });
   const effortRow = el('div', { class: 'ds-chips', id: 'taskEffort' });
   const effortField = el('fieldset', { class: 'ds-field', hidden: true }, el('legend', { class: 'ds-field__label', text: 'Effort' }), effortRow);
   const renderEffort = () => {
@@ -107,13 +140,35 @@ function editForm(task) {
     field('Title', title),
     field('Description', description, 'What every run does, complete on its own: a run knows nothing of the chat.'),
     field('How often', every, 'A number and a unit: 30m, 6h, 1d, 1h30m. At least 5 minutes, at most 30 days.'),
+    field('Ends on', ends, expired ? 'It ended on its end date: a new day runs it again.' : 'It stops by itself at the end of this day, at most a year ahead.'),
     el('div', { class: 'ds-field' }, el('label', { class: 'ds-field__label', for: 'taskModel', text: 'Model' }), picker.node),
     effortField);
   return {
     node,
     focus: () => title.focus(),
-    value: () => ({ title: title.value, instructions: description.value, every: every.value, model: pick.model, effort: pick.effort }),
+    value: () => ({
+      title: title.value, instructions: description.value, every: every.value, model: pick.model, effort: pick.effort,
+      // Only a day that changed is sent: the end is "the end of that day".
+      ends: ends.value && ends.value !== (expired ? '' : isoDay(task.ends_at)) ? ends.value : '',
+    }),
   };
+}
+
+// untilWords is how long until a moment, for a span of days: "in 29 days",
+// "in 5 h" on its last day.
+function untilWords(at, now) {
+  const left = at - now;
+  if (left <= 0) return 'now';
+  const days = Math.floor(left / (24 * 3600 * 1000));
+  return days >= 2 ? 'in ' + days + ' days' : 'in ' + renewsIn(at / 1000, now);
+}
+
+// isoDay is a moment's day as a date field holds it, "2026-12-30", here.
+function isoDay(at) {
+  if (!at) return '';
+  const d = new Date(at);
+  const pad = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 }
 
 // everyText is an interval as the field takes it: "6h", "1d", "1h30m".
@@ -154,6 +209,8 @@ export async function taskDialog(id, opener) {
     if (!field.querySelector(':scope > .so-task:not(.so-task--edit)')) field.replaceChildren();
     morph(field, body(task, now));
     morph(buttons, html`${live ? html`<button class="ds-btn ds-btn--text" type="button" data-task-act="edit">${raw(icon('pencil', 18))}<span>Edit</span></button>` : ''}${
+      task.state === 'expired' ? html`<button class="ds-btn ds-btn--tonal" type="button" data-task-act="edit">${raw(icon('calendarPlus', 18))}<span>Extend</span></button>` : ''
+    }${
       task.state === 'active' && !task.run ? html`<button class="ds-btn ds-btn--tonal" type="button" data-task-act="run"${busy === 'run' ? html` aria-busy="true"` : ''}>${raw(icon('play', 18))}<span>Run now</span></button>` : ''
     }${
       task.state === 'active' ? html`<button class="ds-btn ds-btn--text" type="button" data-task-act="pause"${busy === 'pause' ? html` aria-busy="true"` : ''}>${raw(icon('pause', 18))}<span>Pause</span></button>` : ''

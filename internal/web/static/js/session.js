@@ -53,6 +53,7 @@ import { mountDrawerWidth } from './drawerwidth.js';
 import { setVoiceKey, voiceKey, onVoiceKey, keyMissing, setTtsKey } from './voice.js';
 import { explainNoKey } from './dictate.js';
 import { mountChat } from './chatview.js';
+import { recurringOf, recurringLine } from './tasks.js';
 import { chatOutbox, queueCommand, settled, forgetAllSent } from './chatoutbox.js';
 import { openChatAsks, askDialogOpen, closeAskDialog, refreshAskDialog } from './askdialog.js';
 import { mountChatTests } from './chattests.js';
@@ -1467,10 +1468,16 @@ function rowHtml(session) {
   const limit = live && !busy && !waiting ? limitOf(state.digests.get(id)) : null;
   if (limit) word = limitLine(limit);
   const ring = busy ? 'busy' : waiting ? 'waiting' : '';
+  // A chat at rest whose recurring task runs on wears the task's mark, not
+  // the done check: work it handed over goes on. A verdict that asks
+  // something of the person (work left, a question, stuck) still wins.
+  const recurring = live && !busy && !waiting && !limit && !judging && !tasks && (!kind || kind === 'complete')
+    ? recurringOf(session) : null;
+  if (recurring) word = recurringLine(recurring);
   // The corner: the limit a chat stopped at, else the verdict once it is in,
   // else the hourglass of background work or of a verdict being read.
-  const badge = limit ? 'limited' : kind || (judging ? 'checking' : tasks ? 'tasks' : '');
-  const badgeIcon = limit || kind ? outcomeIconHtml(badge, 16) : badge ? TASKS_SVG : '';
+  const badge = limit ? 'limited' : recurring ? 'recurring' : kind || (judging ? 'checking' : tasks ? 'tasks' : '');
+  const badgeIcon = limit || kind || recurring ? outcomeIconHtml(badge, 16) : badge ? TASKS_SVG : '';
   const unread = !!act && !!act.unread && !attached;
 
   return html`<div class="so-row ds-drawer__row" data-ds-key="${'row:' + id}" data-id="${id}" data-status="${status}"${unread ? html` data-unread` : ''}><a class="ds-drawer__item so-row__open" href="${'#' + id}"${attached ? html` aria-current="page"` : ''}><span class="so-mark" data-tip="${word}"${ring ? html` data-ring="${ring}"` : ''}>${raw(agentMarkHtml(session.harness, 20))}${

@@ -1044,7 +1044,7 @@ func (s *Server) listTasks(row *store.Session) chattools.Response {
 				b.WriteString(", " + flat(last.Error))
 			}
 			if last.Summary != "" {
-				b.WriteString(", said: " + flat(cutRunes(last.Summary, 300)))
+				b.WriteString(", said: " + strings.TrimRight(flat(cutRunes(last.Summary, 300)), ". "))
 			}
 		}
 		if len(t.Posts) > 0 {

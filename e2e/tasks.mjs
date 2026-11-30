@@ -81,6 +81,36 @@ export async function tasks() {
     const sidebar = await page.$(`#sessionList .so-row[data-id="${run}"]`);
     ok(!!run && !sidebar, 'the run’s chat is no row in the sidebar', run);
 
+    // The chat is at rest and its task runs on: its row wears the task's
+    // mark, not the done check, and says so.
+    const mark = await page.waitForFunction((id) => {
+      const badge = document.querySelector(`#sessionList .so-row[data-id="${id}"] .so-mark__badge`);
+      const tip = document.querySelector(`#sessionList .so-row[data-id="${id}"] .so-mark`)?.dataset.tip || '';
+      return badge && badge.dataset.kind === 'recurring' ? tip : null;
+    }, chat, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
+    ok(/Recurring task “Qwen watch” · next in/.test(mark), 'its row wears the recurring mark and says when it runs next', mark);
+    // Home counts it with the background work, with the same mark.
+    await page.evaluate(() => { location.hash = '#home'; });
+    const tile = await page.waitForFunction(() => {
+      const all = [...document.querySelectorAll('#home *')].find((n) => n.children.length === 0 && n.textContent.trim() === 'Background tasks');
+      const box = all && all.closest('button, a, [role="button"], .ds-card');
+      const text = box ? box.innerText.replace(/\s+/g, ' ').trim() : '';
+      return /Background tasks 1 /.test(text) ? text : null;
+    }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
+    ok(/Background tasks 1 Model news/.test(tile), 'Home counts the chat with the background work', tile);
+    await page.locator('#home button', { hasText: /^All$/ }).first().click();
+    const homeCard = await page.waitForFunction((id) => {
+      const n = document.querySelector(`.so-home__card[data-id="${id}"]`);
+      const badge = n && n.querySelector('.so-mark__badge');
+      return n && badge && badge.dataset.kind === 'recurring' ? n.innerText.replace(/\s+/g, ' ').trim() : null;
+    }, chat, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
+    ok(/Recurring task “Qwen watch” · next in/.test(homeCard), 'Home shows the chat with the recurring mark and its next run', homeCard);
+    await shot(page, 'tasks-home');
+    await page.click(`#sessionList .so-row[data-id="${chat}"] .so-row__open`).catch(async () => {
+      await page.evaluate((id) => { location.hash = '#' + id; }, chat);
+    });
+    await page.waitForSelector('#chat:not([hidden]) .so-footfold[data-kind="recurring"]', { timeout: 15000 });
+
     // The fold, opened, lists the task; its row opens the task.
     await page.click('#chat .so-footfold[data-kind="recurring"] > summary');
     await page.waitForSelector('#chat .so-footfold[data-kind="recurring"] [data-action="task"]', { timeout: 10000 });
@@ -90,7 +120,7 @@ export async function tasks() {
     await page.click('#chat .so-footfold[data-kind="recurring"] [data-action="task"]');
     await page.waitForSelector('.so-task-dialog[open] .so-task', { timeout: 10000 });
     const dialog = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ').trim());
-    ok(/Description/.test(dialog) && /Check whether Qwen 4 is out/.test(dialog) && /Last updates/.test(dialog) && /Run 1/.test(dialog) && /Completed/.test(dialog),
+    ok(/Description/.test(dialog) && /Check whether Qwen 4 is out/.test(dialog) && /Last updates/.test(dialog) && /Run 1/.test(dialog) && /Completed/.test(dialog) && /Ends .* in (29|30) days/.test(dialog),
       'the task, opened: its instructions, its last update and its run', dialog.slice(0, 300));
     await wait(600);
     await shot(page, 'tasks-dialog');
@@ -106,6 +136,9 @@ export async function tasks() {
       'Edit shows the title, how often and the description as fields', JSON.stringify(form).slice(0, 160));
     await page.fill('#taskTitle', 'Qwen 4 watch');
     await page.fill('#taskEvery', '1d');
+    const endDay = new Date(Date.now() + 10 * 24 * 3600 * 1000);
+    const endText = endDay.getFullYear() + '-' + String(endDay.getMonth() + 1).padStart(2, '0') + '-' + String(endDay.getDate()).padStart(2, '0');
+    await page.fill('#taskEnds', endText);
     await page.fill('#taskDescription', instructions.replace('Check whether Qwen 4 is out.', 'Check whether Qwen 4 is out, on Hugging Face too.'));
     await shot(page, 'tasks-edit');
     await page.click('.so-task-dialog [data-task-act="save"]');
@@ -114,6 +147,8 @@ export async function tasks() {
       return title && title.textContent === 'Qwen 4 watch' && !document.getElementById('taskTitle');
     }, null, { timeout: 10000 }).then(() => true, () => false);
     const edited = await taskOf(s, task.id);
+    const endsOn = new Date(edited.ends_at);
+    ok(endsOn.getDate() === endDay.getDate() && endsOn.getHours() === 23, 'the end is the end of the day chosen', new Date(edited.ends_at).toString());
     ok(saved && edited.title === 'Qwen 4 watch' && edited.every_s === 86400 && /on Hugging Face too/.test(edited.instructions),
       'Save keeps the change, and the dialog shows it', JSON.stringify({ saved, title: edited.title, every: edited.every_s }));
     const shown = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ')).catch(() => '');

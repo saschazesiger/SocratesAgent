@@ -38,6 +38,11 @@ export const OUTCOME_ICON = {
 // background work it started, or the read of its verdict.
 export const TASKS_ICON = 'waiting';
 
+// The mark of a chat whose recurring task runs on (tasks.go): its turn is
+// over, and work it handed to Socrates goes on in the background - not the
+// done check, which would say there is nothing left.
+export const RECURRING_ICON = 'repeat';
+
 // The mark of a chat its account's usage limit stopped: a person struck
 // through, in red. It stands still until somebody switches the account,
 // writes, or the limit renews and the chat goes on by itself, so it takes the
@@ -69,6 +74,7 @@ export function limitLine(limit, now = Date.now()) {
 // or nothing.
 function glyphFor(kind) {
   if (kind === 'limited') return LIMIT_ICON;
+  if (kind === 'recurring') return RECURRING_ICON;
   return kind === 'tasks' ? TASKS_ICON : OUTCOME_ICON[kind] || '';
 }
 

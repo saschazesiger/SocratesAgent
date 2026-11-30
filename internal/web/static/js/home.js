@@ -21,6 +21,7 @@ import { api, setClass } from './api.js';
 import { M, html, raw, icon, morph, flipMorph, ms, tone as toneClass } from './ui.js';
 import { agentMarkHtml } from './logos.js';
 import { isTool } from './harnesses.js';
+import { recurringOf, recurringLine } from './tasks.js';
 import { foldersOf, folderKeyOf, momentOf, notStarted as unstarted } from './folders.js';
 import {
   OUTCOME_WORDS, OUTCOME_ICON, CHECKING_WORDS, LIMIT_ICON, outcomeMark, outcomeLine, outcomeIconHtml, limitOf, limitLine,
@@ -156,7 +157,8 @@ export function cardsOf(ctx, session) {
   // it still going on, as background work is - and it is counted there until
   // the verdict is in.
   else if (act.state === 'idle' && ctx.checking && ctx.checking(session)) cards.push('tasks');
-  else if (act.state === 'idle') cards.push(unread ? 'finished' : 'ready');
+  // A chat at rest whose recurring task runs on has work in the background.
+  else if (act.state === 'idle') cards.push(unread ? 'finished' : recurringOf(session) ? 'tasks' : 'ready');
   else if (unread) cards.push('finished');
   return cards;
 }
@@ -657,7 +659,11 @@ export function mountHome(ctx) {
     const busy = live && !!act && act.state === 'busy';
     // A chat its account's limit stopped: the sidebar's red mark, first.
     const limit = live && !busy && !asking ? limitOf(digest) : null;
-    const badge = limit ? 'limited' : tasks || judging ? 'tasks' : outcomeMark(outcome);
+    const verdict = outcomeMark(outcome);
+    // Work handed to a recurring task goes on: its mark, not the done check.
+    const recurring = live && !busy && !asking && !limit && !tasks && !judging && (!verdict || verdict === 'complete')
+      ? recurringOf(session) : null;
+    const badge = limit ? 'limited' : recurring ? 'recurring' : tasks || judging ? 'tasks' : verdict;
     const ring = asking ? 'waiting' : busy ? 'busy' : '';
     let mark = agentMarkHtml(session.harness, 24);
     if (done) mark = mark.replace('class="so-agent', 'class="so-agent so-agent--quiet');
@@ -717,6 +723,10 @@ export function mountHome(ctx) {
     else if (cards.includes('questions')) {
       tone = 'warning';
       glyph = 'waiting';
+    } else if (recurringShown(session, cards, act, judging)) {
+      const r = recurringOf(session);
+      tone = r.running ? 'running' : '';
+      glyph = 'repeat';
     } else if (cards.includes('running') || cards.includes('tasks') || judging) tone = 'running';
     else if (outcome && outcome.phase === 'ready' && OUTCOME_ICON[outcome.kind]
       && (cards.includes('finished') || cards.includes('ready'))) {
@@ -733,6 +743,17 @@ export function mountHome(ctx) {
     return html`<span class="${'ds-status' + toneClass(tone) + ' so-home__chip'}">${lead}<span>${said}</span></span>`;
   }
 
+  // recurringShown is whether a card says its chat's recurring task: the
+  // chat is at rest (no question, no turn, no verdict being read, no
+  // background work of the agent's own) and its task runs on.
+  function recurringShown(session, cards, act, judging) {
+    if (judging || !act || act.state !== 'idle' || cards.includes('questions') || cards.includes('stopped')) return false;
+    if (ctx.checking && ctx.checking(session)) return false;
+    const outcome = ctx.outcomeOf ? ctx.outcomeOf(session) : null;
+    const kind = outcomeMark(outcome);
+    return (!kind || kind === 'complete') && !!recurringOf(session);
+  }
+
   // The state of a card in words: the card it is counted in, said the way
   // the sidebar says it, and what it was filed as when that is not the
   // ordinary.
@@ -746,7 +767,9 @@ export function mountHome(ctx) {
       if (cards.includes('finished')) said = said ? said + ' · Finished' : 'Finished';
     } else if (cards.includes('questions')) said = words.activity.waiting;
     else if (cards.includes('running')) said = words.activity.busy;
-    else if (cards.includes('tasks')) {
+    else if (recurringShown(session, cards, act, false)) {
+      said = (cards.includes('finished') ? 'Finished · ' : '') + recurringLine(recurringOf(session), now);
+    } else if (cards.includes('tasks')) {
       said = act && act.state === 'idle' ? (act.unread ? 'Finished · ' : '') + 'Checking how it went…'
         : 'A background task is running';
     } else if (cards.includes('finished')) said = 'Finished';
@@ -759,7 +782,8 @@ export function mountHome(ctx) {
     // How the turn left the work, once that is known.
     const outcome = ctx.outcomeOf ? ctx.outcomeOf(session) : null;
     if (outcome && outcome.phase === 'ready' && OUTCOME_WORDS[outcome.kind]
-      && (cards.includes('finished') || cards.includes('ready'))) {
+      && (cards.includes('finished') || cards.includes('ready'))
+      && !(outcome.kind === 'complete' && recurringShown(session, cards, act, false))) {
       const todos = Array.isArray(outcome.todos) ? outcome.todos.length : 0;
       said = (cards.includes('finished') ? 'Finished · ' : '') + OUTCOME_WORDS[outcome.kind]
         + (outcome.kind === 'partial' && todos ? ': ' + todos + ' open' : '');

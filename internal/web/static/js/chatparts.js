@@ -1730,8 +1730,17 @@ export function taskStanding(task, now = Date.now()) {
     case 'paused': return { words: 'Paused', tone: 'warning' };
     case 'done': return { words: 'Done', tone: 'success' };
     case 'stopped': return { words: 'Stopped', tone: '' };
+    case 'expired': return { words: 'Ended', tone: '' };
   }
   return { words: String(task.state || ''), tone: '' };
+}
+
+// endDay is the day a task ends: "Dec 30", with the year when it is not
+// this one's.
+export function endDay(at, now = Date.now()) {
+  const d = new Date(at);
+  const sameYear = d.getFullYear() === new Date(now).getFullYear();
+  return d.toLocaleDateString(undefined, sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 /**
@@ -1754,8 +1763,9 @@ export function recurringFold(tasks, { open = false, now = Date.now() } = {}) {
     kind: 'recurring', glyph: 'repeat', words, counted, open, now, since: since.length ? Math.min(...since) : 0,
     body: () => html`<div class="so-foldbox__body so-jobs-foot"><ul class="so-jobs">${tasks.map((t) => {
       const standing = taskStanding(t, now);
+      const live = t.state === 'active' || t.state === 'paused';
       const facts = [t.every ? t.every.charAt(0).toUpperCase() + t.every.slice(1) : '', count(t.runs || 0, 'run', 'runs'),
-        count(t.posted || 0, 'update', 'updates')].filter(Boolean).join(' · ');
+        count(t.posted || 0, 'update', 'updates'), live && t.ends_at ? 'until ' + endDay(t.ends_at, now) : ''].filter(Boolean).join(' · ');
       return html`<li class="so-job" data-ds-key="${'task:' + t.id}"><button class="ds-pressable ds-pressable--inset so-job__open" type="button" data-action="task" data-task="${t.id}" aria-label="${'Show the recurring task ' + t.title}"><span class="so-job__icon" aria-hidden="true">${raw(icon('repeat', 18))}</span><span class="so-job__main"><span class="so-job__name">${t.title}</span><span class="so-job__summary">${facts}</span>${
         t.end_reason && t.state !== 'active' ? html`<span class="so-job__note">${t.end_reason}</span>` : ''
       }</span><span class="so-job__state"><span class="${'ds-status ds-sm' + tone(standing.tone)}">${standing.words}</span></span>${raw(icon('chevronRight', 18, 'so-job__go'))}</button></li>`;
