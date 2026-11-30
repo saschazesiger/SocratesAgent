@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -232,7 +233,7 @@ func TestARunFinishesItsTask(t *testing.T) {
 	c, parent := newTaskEnv(t)
 	task := c.makeTask(t, parent, "Release watch",
 		"/calltool "+chattools.FinishTask+` {"reason": "It is out.", "update": "Version 2 was released today."}`+"\n"+
-			"/calltool "+chattools.FinishTask+` {"reason": "It is out.", "update": "Version 2 was released today.", "confirm": true}`)
+			"/calltool "+chattools.FinishTask+` {"reason": "It is out.", "update": "Version 2 was released today."}`)
 	c.srv.tasks.pass(context.Background())
 	task = c.runEnded(t, task.ID)
 	if task.State != store.TaskDone || task.EndReason != "It is out." || task.NextRunAt != 0 || len(task.History) != 1 ||
@@ -677,5 +678,79 @@ func TestARunThatSaysNothingIsAskedOnce(t *testing.T) {
 		if saysNothingNew(text) != want {
 			t.Errorf("%q: %v", text, !want)
 		}
+	}
+}
+
+// The edges of an end: a number without a unit is refused (minutes or
+// days?), a moment as the page sends it is taken, an end before the next
+// run is refused, a task past its end is not resumed but given a new end,
+// and a revived task starts afresh. A finish asks once before it ends the task.
+func TestTheEdgesOfATasksEnd(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	now := time.Now()
+	if _, err := endsAt("30", now); err == nil || !strings.Contains(err.Error(), "no unit") {
+		t.Fatalf("a bare number: %v", err)
+	}
+	moment := now.AddDate(0, 0, 10).UTC().Format("2006-01-02T15:04:05.000Z")
+	if at, err := endsAt(moment, now); err != nil || time.UnixMilli(at).Sub(now) < 9*24*time.Hour {
+		t.Fatalf("a moment from the page: %v %v", at, err)
+	}
+	if _, err := endsAt(now.AddDate(0, 0, 366).Format(time.RFC3339), now); err == nil {
+		t.Fatal("a moment past a year")
+	}
+	task := c.makeTask(t, parent, "Edges", "/calltool "+chattools.PostUpdate+` {"text": "x"}`)
+	patch := func(body any) (int, map[string]any) {
+		raw, _ := json.Marshal(body)
+		res, decoded := c.do(t, c.client, "PATCH", "/api/tasks/"+task.ID, string(raw))
+		return res.StatusCode, decoded
+	}
+	c.srv.tasks.pass(context.Background())
+	c.runEnded(t, task.ID)
+	if code, body := patch(map[string]any{"every": "7d", "ends": "1d"}); code != http.StatusBadRequest || !strings.Contains(fmt.Sprint(body), "before its next run") {
+		t.Fatalf("an end before the next run: %d %v", code, body)
+	}
+	if code, body := patch(map[string]any{"ends": "nope"}); code != http.StatusBadRequest {
+		t.Fatalf("a bad end: %d %v", code, body)
+	}
+	// Past its end while paused: Resume says to give it a new end.
+	if _, err := c.srv.store.UpdateTask(task.ID, func(t *store.Task) error {
+		t.State, t.EndsAt, t.AutoPaused, t.AutoPauses = store.TaskPaused, time.Now().Add(-time.Minute).UnixMilli(), true, 2
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := c.post(t, "/api/tasks/"+task.ID+"/resume", map[string]any{}); code != http.StatusConflict || !strings.Contains(fmt.Sprint(body), "past its end date") {
+		t.Fatalf("resume past the end: %d %v", code, body)
+	}
+	c.srv.tasks.pass(context.Background())
+	if task, _ = c.srv.store.GetTask(task.ID); task.State != store.TaskExpired {
+		t.Fatalf("a paused task past its end: %+v", task)
+	}
+	// The agent cannot revive a task Socrates paused without new
+	// instructions; the person can, and it starts afresh.
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	if res := ep.Call(context.Background(), chattools.ChangeTask, json.RawMessage(`{"task":"`+task.ID+`","ends":"1w"}`)); !res.Error ||
+		!strings.Contains(res.Text, "new instructions") {
+		t.Fatalf("the agent revived a task Socrates paused: %+v", res)
+	}
+	if code, body := patch(map[string]any{"ends": "1w"}); code != http.StatusOK {
+		t.Fatalf("the person's new end: %d %v", code, body)
+	}
+	if task, _ = c.srv.store.GetTask(task.ID); task.State != store.TaskActive || task.AutoPaused || task.AutoPauses != 0 {
+		t.Fatalf("after the new end: %+v", task)
+	}
+	// A finish asks once before it ends the task, whatever it says.
+	c.srv.tasks.pass(context.Background())
+	task, _ = c.srv.store.GetTask(task.ID)
+	runEp, _ := c.srv.chatToolsEndpoint(task.Run.Chat)
+	finish := json.RawMessage(`{"reason":"done","confirm":true}`)
+	if res := runEp.Call(context.Background(), chattools.FinishTask, finish); res.Error || res.Text != chattools.FinishCheck {
+		t.Fatalf("the first finish: %+v", res)
+	}
+	if task, _ = c.srv.store.GetTask(task.ID); task.State != store.TaskActive {
+		t.Fatalf("the first finish ended the task: %+v", task)
+	}
+	if res := runEp.Call(context.Background(), chattools.FinishTask, finish); res.Error || !strings.Contains(res.Text, "The task is finished") {
+		t.Fatalf("the second finish: %+v", res)
 	}
 }

@@ -158,9 +158,21 @@ export function cardsOf(ctx, session) {
   // the verdict is in.
   else if (act.state === 'idle' && ctx.checking && ctx.checking(session)) cards.push('tasks');
   // A chat at rest whose recurring task runs on has work in the background.
-  else if (act.state === 'idle') cards.push(unread ? 'finished' : recurringOf(session) ? 'tasks' : 'ready');
+  else if (act.state === 'idle') cards.push(unread ? 'finished' : restsOnTask(ctx, session, act) ? 'tasks' : 'ready');
   else if (unread) cards.push('finished');
   return cards;
+}
+
+// restsOnTask is whether a chat at rest stands for its recurring task, which
+// runs on: idle, filed anything but done, no verdict being read, no limit,
+// and a verdict that asks nothing of the person (none, or done). The card,
+// its mark and its words all go by it.
+function restsOnTask(ctx, session, act) {
+  if (!act || act.state !== 'idle' || ctx.statusOf(session) === 'done') return false;
+  if (ctx.checking && ctx.checking(session)) return false;
+  if (limitOf(ctx.digestOf ? ctx.digestOf(session.id) : null)) return false;
+  const kind = outcomeMark(ctx.outcomeOf ? ctx.outcomeOf(session) : null);
+  return (!kind || kind === 'complete') && !!recurringOf(session);
 }
 
 // When a session started asking: the commit of the activity it is in, which
@@ -661,7 +673,7 @@ export function mountHome(ctx) {
     const limit = live && !busy && !asking ? limitOf(digest) : null;
     const verdict = outcomeMark(outcome);
     // Work handed to a recurring task goes on: its mark, not the done check.
-    const recurring = live && !busy && !asking && !limit && !tasks && !judging && (!verdict || verdict === 'complete')
+    const recurring = live && !busy && !asking && !tasks && !judging && restsOnTask(ctx, session, act)
       ? recurringOf(session) : null;
     const badge = limit ? 'limited' : recurring ? 'recurring' : tasks || judging ? 'tasks' : verdict;
     const ring = asking ? 'waiting' : busy ? 'busy' : '';
@@ -747,11 +759,8 @@ export function mountHome(ctx) {
   // chat is at rest (no question, no turn, no verdict being read, no
   // background work of the agent's own) and its task runs on.
   function recurringShown(session, cards, act, judging) {
-    if (judging || !act || act.state !== 'idle' || cards.includes('questions') || cards.includes('stopped')) return false;
-    if (ctx.checking && ctx.checking(session)) return false;
-    const outcome = ctx.outcomeOf ? ctx.outcomeOf(session) : null;
-    const kind = outcomeMark(outcome);
-    return (!kind || kind === 'complete') && !!recurringOf(session);
+    if (judging || cards.includes('questions') || cards.includes('stopped')) return false;
+    return restsOnTask(ctx, session, act);
   }
 
   // The state of a card in words: the card it is counted in, said the way

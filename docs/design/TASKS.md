@@ -74,12 +74,12 @@ ScheduleWakeup, /loop), which die with the CLI.
 
 | Tool | Who | What |
 |---|---|---|
-| `create_recurring_task` | a chat | `title`, `instructions` (the description), `every`, `model` (from the list the tool gives), `effort`?, `first_run_in`?, `ends`? (the harness is the chat's) |
+| `create_recurring_task` | a chat | `title`, `instructions` (the description), `every`, `model` (from the list the tool gives), `ends` (the person's span, else "30d"; the server takes it left out as 30 days), `effort`?, `first_run_in`? (the harness is the chat's) |
 | `list_recurring_tasks` | a chat | its tasks: state, interval, next run, last run and update, instructions |
 | `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `effort`, `ends`, `paused` |
 | `stop_recurring_task` | a chat | `task`, `reason`?: for good; a run going on is stopped |
 | `post_task_update` | a run | `text`: into the parent chat |
-| `finish_recurring_task` | a run | `reason`, `update`?, `confirm`: the task is done, the parent is told. The first call without `confirm` ends nothing and asks whether the whole job is really done |
+| `finish_recurring_task` | a run | `reason`, `update`?: the task is done, the parent is told. A run's first call ends nothing and asks whether the whole job is really done; its second ends the task |
 
 ## The page
 
@@ -128,18 +128,20 @@ DELETE /api/tasks/{id}             204
   gets it to the person. A run that tells nobody anything is asked once, as the server asks it. Results of
   2026-11-30, on the smallest models:
 
-  | Agent, model | Passed | What failed |
+  | Agent, model | Last round | What the rounds before taught |
   |---|---|---|
-  | Claude Code, haiku | 21 of 21 | - |
-  | Codex, openai/gpt-5.4-nano (OpenRouter) | 8 of 8 after the fixes below | before them: a "nothing new" post, ending the task after a quiet run |
-  | Codex, openai/gpt-5.4-mini | 8 of 8 after the fixes below | before them: news written only into its answer |
-  | OpenCode, deepseek/deepseek-v4-flash | 9 of 10 | once forgot "two weeks" (the task got the default 30 days) |
+  | Claude Code, haiku | 10 of 10 (31 of 31 in all rounds) | nothing failed |
+  | Codex, openai/gpt-5.4-nano (OpenRouter) | 14 of 15 | posted "nothing new", ended the task after a quiet run, and filled in any `confirm` a schema offered |
+  | Codex, openai/gpt-5.4-mini | 8 of 8 | wrote its news only into its answer |
+  | OpenCode, deepseek/deepseek-v4-flash | 5 of 6 (the sixth: the CLI died mid-turn) | left out "two weeks" while `ends` was optional |
 
-  What the small models taught, and what answers it: a finish needs a second call with `confirm` (the first is
-  answered with `chattools.FinishCheck`); a quiet run ends with a line "Nothing new: …", and a run that posted
-  nothing and does not say so is asked once whether it had news (`chattools.AskNews`, the clock's
-  `askForNews`); the run's prompt says its answer reaches nobody; the post tool says never to post that nothing
-  changed (an empty post is refused).
+  What answers it: a run's first `finish_recurring_task` only asks it to make sure (`chattools.FinishCheck`,
+  `TaskRun.FinishAsked`) and the second ends the task - no field a model could fill in beforehand; a quiet run
+  ends with a line "Nothing new: …", and a run that posted nothing and does not say so is asked once whether it
+  had news (`chattools.AskNews`, the clock's `askForNews`); the run's prompt says its answer reaches nobody; the
+  post tool says never to post that nothing changed (an empty post is refused); `ends` is required, the
+  person's span or "30d". The test gives every OpenCode case a HOME of its own: a server just ended may
+  still hold the last one's database.
 - On the live server, in a chat of its own: a task on haiku, every 5 minutes, that counts its runs in NOTES.md,
   posted after run 1 and ended itself after run 2 with the right count.
 

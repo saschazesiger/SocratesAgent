@@ -191,12 +191,14 @@ func (tc *taskClock) pass(ctx context.Context) {
 func (tc *taskClock) expire(ctx context.Context, due *store.Task) bool {
 	now := tc.now()
 	if due.EndsAt == 0 {
-		_, _ = tc.srv.store.UpdateTask(due.ID, func(t *store.Task) error {
+		if _, err := tc.srv.store.UpdateTask(due.ID, func(t *store.Task) error {
 			if t.EndsAt == 0 {
 				t.EndsAt = max(t.CreatedAt+chattools.DefaultEndsDays*24*3600*1000, now.Add(24*time.Hour).UnixMilli())
 			}
 			return nil
-		})
+		}); err == nil {
+			tc.srv.events.poke()
+		}
 		return false
 	}
 	if due.EndsAt > now.UnixMilli() {
@@ -393,8 +395,10 @@ func (tc *taskClock) watchRun(ctx context.Context, t *store.Task) {
 	}
 	if age > tc.runLimit {
 		tc.stopRun(ctx, row.ID)
+		// A run whose own turn completed and that was only asked for its
+		// news did its work.
 		tc.endRun(ctx, t.ID, row.ID, store.RunTimedOut, srv.runSummary(row.ID),
-			fmt.Sprintf("It was still going after %s and was stopped.", tc.runLimit), true)
+			fmt.Sprintf("It was still going after %s and was stopped.", tc.runLimit), !run.Asked)
 		return
 	}
 	p, err := srv.chats.peer(row.ID)
@@ -442,6 +446,12 @@ func (tc *taskClock) watchRun(ctx context.Context, t *store.Task) {
 		return
 	}
 	brief, _ := srv.chats.briefOfChat(row.ID)
+	// The run's own turn completed, and it was asked for its news: however
+	// that question's turn ended, the run did its work.
+	if run.Asked && sum.LastOutcome != agent.OutcomeCompleted && !(sum.LastOutcome == agent.OutcomeFailed && srv.willRetry(row.ID)) {
+		tc.endRun(ctx, t.ID, row.ID, store.RunCompleted, srv.runSummary(row.ID), "", false)
+		return
+	}
 	switch sum.LastOutcome {
 	case agent.OutcomeCompleted:
 		summary := srv.runSummary(row.ID)
@@ -480,7 +490,9 @@ func (tc *taskClock) askForNews(ctx context.Context, t *store.Task, chatID, summ
 		return false
 	}
 	if _, err := tc.srv.store.UpdateTask(t.ID, func(t *store.Task) error {
-		if t.Run == nil || t.Run.Chat != chatID || t.Run.Asked {
+		// What the pass read may be old: a post or a finish in the meantime
+		// is news told.
+		if t.Run == nil || t.Run.Chat != chatID || t.Run.Asked || t.Run.Posted > 0 || !t.Live() {
 			return errNotDue
 		}
 		t.Run.Asked = true
@@ -803,10 +815,14 @@ func endsAt(text string, now time.Time) (int64, error) {
 		return now.Add(chattools.DefaultEndsDays * 24 * time.Hour).UnixMilli(), nil
 	}
 	var at time.Time
+	slack := time.Duration(0)
 	if day, err := time.ParseInLocation("2006-01-02", text, time.Local); err == nil {
-		at = day.Add(24*time.Hour - time.Second)
+		// The end of that day; a day a year ahead is still a year.
+		at, slack = day.AddDate(0, 0, 1).Add(-time.Second), 24*time.Hour
 	} else if moment, err := time.Parse(time.RFC3339, text); err == nil {
 		at = moment
+	} else if _, err := strconv.ParseFloat(text, 64); err == nil {
+		return 0, fmt.Errorf("%q has no unit: write a span such as \"30d\" or \"2w\", or a date such as \"2026-12-31\"", text)
 	} else {
 		span, err := parseSpan(text, chattools.MaxEndsDays*24*60)
 		if err != nil {
@@ -817,10 +833,18 @@ func endsAt(text string, now time.Time) (int64, error) {
 	switch {
 	case !at.After(now.Add(time.Minute)):
 		return 0, errors.New("the end has to be in the future")
-	case at.After(limit.Add(24 * time.Hour)):
+	case at.After(limit.Add(slack)):
 		return 0, fmt.Errorf("a task runs at most %d days", chattools.MaxEndsDays)
 	}
 	return at.UnixMilli(), nil
+}
+
+// untilWords is " until <its end>", "" for a task without one yet.
+func untilWords(at int64) string {
+	if at <= 0 {
+		return ""
+	}
+	return " until " + endWords(at)
 }
 
 // endWords is a task's end as a run and the agent are told it.
@@ -907,7 +931,6 @@ type taskArgs struct {
 	Reason       string `json:"reason"`
 	Text         string `json:"text"`
 	Update       string `json:"update"`
-	Confirm      bool   `json:"confirm"`
 }
 
 // taskTool answers a call of one of the task tools; ok is false for a tool
@@ -926,10 +949,20 @@ func (t *chatToolServer) taskTool(ctx context.Context, row *store.Session, tool 
 		if tool == chattools.PostUpdate {
 			return s.postUpdate(ctx, row, run, a.Text), true
 		}
-		if !a.Confirm {
-			if _, refused := s.currentRun(row, run); refused != "" {
-				return fail(refused)
+		// The first call of a run only asks the run to make sure: a small
+		// model takes "this run is over" for "the task is done", and fills
+		// in any yes a schema offers it.
+		if _, refused := s.currentRun(row, run); refused != "" {
+			return fail(refused)
+		}
+		first := false
+		if _, err := s.store.UpdateTask(run.Task, func(t *store.Task) error {
+			if t.Run == nil || t.Run.Chat != row.ID || t.Run.FinishAsked {
+				return errNotDue
 			}
+			t.Run.FinishAsked, first = true, true
+			return nil
+		}); err == nil && first {
 			return chattools.Response{Text: chattools.FinishCheck}, true
 		}
 		return s.finishTask(ctx, row, run, a.Reason, a.Update), true
@@ -1048,9 +1081,9 @@ func (s *Server) createTask(row *store.Session, a taskArgs) chattools.Response {
 		endNote = fmt.Sprintf(" It ends after the default %d days: if the person said how long it should run, give it "+
 			"that end now (%s with ends).", chattools.DefaultEndsDays, chattools.ChangeTask)
 	}
-	return chattools.Response{Text: fmt.Sprintf("Made the recurring task “%s” (id %s): it runs %s on %s until %s.%s %s; "+
+	return chattools.Response{Text: fmt.Sprintf("Made the recurring task “%s” (id %s): it runs %s on %s%s.%s %s; "+
 		"the person sees it in this chat. Updates arrive here as messages - do not wait for them: tell the person "+
-		"it is set up, and end your turn.", title, id, everyWords(task.EveryS), modelOr(model), endWords(ends), endNote, when)}
+		"it is set up, and end your turn.", title, id, everyWords(task.EveryS), modelOr(model), untilWords(ends), endNote, when)}
 }
 
 func modelOr(model string) string {
@@ -1164,8 +1197,8 @@ func (s *Server) changeTask(row *store.Session, a taskArgs) chattools.Response {
 	if err != nil {
 		return fail(err.Error())
 	}
-	return chattools.Response{Text: fmt.Sprintf("Changed the recurring task “%s” (id %s): it is %s and runs %s on %s until %s.",
-		t.Title, t.ID, taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model), endWords(t.EndsAt))}
+	return chattools.Response{Text: fmt.Sprintf("Changed the recurring task “%s” (id %s): it is %s and runs %s on %s%s.",
+		t.Title, t.ID, taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model), untilWords(t.EndsAt))}
 }
 
 // taskEdit is a change to a task, by its agent's tool or the person's form:
@@ -1181,7 +1214,12 @@ type taskEdit struct {
 }
 
 // errEdit is a change refused for what it asks, in words for whoever asked.
-type errEdit struct{ text string }
+type errEdit struct {
+	text string
+	// status is the HTTP status the person's form is answered with; 0 is
+	// 400.
+	status int
+}
 
 func (e errEdit) Error() string { return e.text }
 
@@ -1189,30 +1227,37 @@ func (e errEdit) Error() string { return e.text }
 func (s *Server) editTask(id string, e taskEdit, pausedBy string) (store.Task, error) {
 	current, err := s.store.GetTask(id)
 	if err != nil {
-		return current, errEdit{"There is no such task."}
+		return current, errEdit{"There is no such task.", http.StatusNotFound}
 	}
 	revive := current.State == store.TaskExpired && strings.TrimSpace(e.Ends) != ""
 	if !current.Live() && !revive {
 		if current.State == store.TaskExpired {
-			return current, errEdit{"The task reached its end date. Give it a new end (ends) to run it again."}
+			return current, errEdit{"The task reached its end date. Give it a new end (ends) to run it again.", http.StatusConflict}
 		}
-		return current, errEdit{"The task is " + current.State + ": it does not run any more. Make a new one instead."}
+		return current, errEdit{"The task is " + current.State + ": it does not run any more. Make a new one instead.", http.StatusConflict}
 	}
+	if revive && current.AutoPaused && pausedBy != "" && strings.TrimSpace(e.Instructions) == "" {
+		// The agent's own change (pausedBy says whose): a task Socrates paused
+		// for failing runs comes back only with instructions that fix them.
+		return current, errEdit{"Socrates had paused this task because its runs failed. Give it a new end only with new " +
+			"instructions that fix what failed, or leave it to the person.", http.StatusConflict}
+	}
+	now := s.tasks.now()
 	var ends int64
 	if strings.TrimSpace(e.Ends) != "" {
-		if ends, err = endsAt(e.Ends, s.tasks.now()); err != nil {
-			return current, errEdit{"ends: " + err.Error() + "."}
+		if ends, err = endsAt(e.Ends, now); err != nil {
+			return current, errEdit{"ends: " + err.Error() + ".", 0}
 		}
 	}
 	var every time.Duration
 	if strings.TrimSpace(e.Every) != "" {
 		if every, err = checkEvery(e.Every); err != nil {
-			return current, errEdit{"every: " + err.Error() + "."}
+			return current, errEdit{"every: " + err.Error() + ".", 0}
 		}
 	}
 	instructions := strings.TrimSpace(e.Instructions)
 	if len([]rune(instructions)) > chattools.MaxInstructions {
-		return current, errEdit{fmt.Sprintf("The description is longer than %d characters.", chattools.MaxInstructions)}
+		return current, errEdit{fmt.Sprintf("The description is longer than %d characters.", chattools.MaxInstructions), 0}
 	}
 	model, effort := current.Model, current.Effort
 	if strings.TrimSpace(e.Model) != "" || strings.TrimSpace(e.Effort) != "" {
@@ -1221,10 +1266,13 @@ func (s *Server) editTask(id string, e taskEdit, pausedBy string) (store.Task, e
 			want = current.Model
 		}
 		if model, effort, err = s.taskModel(current.Harness, want, e.Effort); err != nil {
-			return current, errEdit{err.Error()}
+			return current, errEdit{err.Error(), 0}
 		}
 	}
 	t, err := s.store.UpdateTask(id, func(t *store.Task) error {
+		if e.Paused != nil && !*e.Paused && ends == 0 && t.EndsAt > 0 && t.EndsAt <= now.UnixMilli() {
+			return errEdit{"The task is past its end date: give it a new end (ends) to run it again.", http.StatusConflict}
+		}
 		if title := flat(e.Title); title != "" {
 			t.Title = cutRunes(title, taskTitleRunes)
 		}
@@ -1235,7 +1283,8 @@ func (s *Server) editTask(id string, e taskEdit, pausedBy string) (store.Task, e
 		if ends > 0 {
 			t.EndsAt = ends
 			if t.State == store.TaskExpired {
-				t.State, t.NextRunAt, t.EndedAt, t.EndReason, t.Failures = store.TaskActive, s.tasks.now().UnixMilli(), 0, "", 0
+				t.State, t.NextRunAt, t.EndedAt, t.EndReason, t.Failures = store.TaskActive, now.UnixMilli(), 0, "", 0
+				t.AutoPaused, t.AutoPauses = false, 0
 			}
 		}
 		if every > 0 {
@@ -1246,6 +1295,11 @@ func (s *Server) editTask(id string, e taskEdit, pausedBy string) (store.Task, e
 		}
 		if e.Paused != nil {
 			s.tasks.setPaused(t, *e.Paused, pausedBy)
+		}
+		// An end that comes before the next run would end the task
+		// without it.
+		if ends > 0 && t.State == store.TaskActive && t.Run == nil && t.NextRunAt > 0 && ends <= t.NextRunAt {
+			return errEdit{"ends: the task would end before its next run (" + endWords(t.NextRunAt) + ").", 0}
 		}
 		return nil
 	})
@@ -1767,6 +1821,8 @@ func (s *Server) handleTaskAction(w http.ResponseWriter, r *http.Request) {
 				refusal = "the task is " + t.State + ": it does not run any more"
 			case action == "pause":
 				s.tasks.setPaused(t, true, "Paused by the person.")
+			case (action == "resume" || action == "run") && t.EndsAt > 0 && t.EndsAt <= s.tasks.now().UnixMilli():
+				refusal = "the task is past its end date: give it a new end (Edit) to run it again"
 			case action == "resume":
 				s.tasks.setPaused(t, false, "")
 			case t.Run != nil:
@@ -1858,11 +1914,9 @@ func (s *Server) handleEditTask(w http.ResponseWriter, r *http.Request) {
 	var refused errEdit
 	switch {
 	case errors.As(err, &refused):
-		status := http.StatusBadRequest
-		if _, gone := s.store.GetTask(r.PathValue("id")); gone != nil {
-			status = http.StatusNotFound
-		} else if !t.Live() {
-			status = http.StatusConflict
+		status := refused.status
+		if status == 0 {
+			status = http.StatusBadRequest
 		}
 		writeError(w, status, refused.text)
 		return

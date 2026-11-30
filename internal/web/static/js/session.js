@@ -1471,8 +1471,8 @@ function rowHtml(session) {
   // A chat at rest whose recurring task runs on wears the task's mark, not
   // the done check: work it handed over goes on. A verdict that asks
   // something of the person (work left, a question, stuck) still wins.
-  const recurring = live && !busy && !waiting && !limit && !judging && !tasks && (!kind || kind === 'complete')
-    ? recurringOf(session) : null;
+  const recurring = live && !busy && !waiting && !limit && !judging && !tasks && status !== 'done'
+    && (!kind || kind === 'complete') ? recurringOf(session) : null;
   if (recurring) word = recurringLine(recurring);
   // The corner: the limit a chat stopped at, else the verdict once it is in,
   // else the hourglass of background work or of a verdict being read.

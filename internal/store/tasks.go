@@ -127,6 +127,9 @@ type TaskRun struct {
 	// Asked says Socrates asked the run once whether it had news, after it
 	// ended without posting and without saying that nothing was new.
 	Asked bool `json:"asked,omitempty"`
+	// FinishAsked says the run called finish_recurring_task once and was
+	// asked to make sure; its next call ends the task.
+	FinishAsked bool `json:"finish_asked,omitempty"`
 	// Summary is the end of what the run's agent said last, and Error why
 	// it failed.
 	Summary string `json:"summary,omitempty"`

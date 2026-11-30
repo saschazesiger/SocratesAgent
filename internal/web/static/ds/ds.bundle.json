@@ -555,11 +555,11 @@
     },
     {
       "name": "play",
-      "reason": "static/js/tasks.js:214"
+      "reason": "static/js/tasks.js:222"
     },
     {
       "name": "pause",
-      "reason": "static/js/tasks.js:216"
+      "reason": "static/js/tasks.js:224"
     },
     {
       "name": "stopCircle",
@@ -1267,7 +1267,7 @@
     },
     {
       "name": "calendarPlus",
-      "reason": "static/js/tasks.js:212"
+      "reason": "static/js/tasks.js:220"
     },
     {
       "name": "calendarRange",
@@ -1689,7 +1689,7 @@
     "ds-page-head__actions": "static/costs.html:47",
     "ds-page-head__lead": "static/admin.html:96",
     "ds-page-head__row": "static/costs.html:42",
-    "ds-page-head__status": "static/js/home.js:325",
+    "ds-page-head__status": "static/js/home.js:337",
     "ds-page-head__text": "static/costs.html:43",
     "ds-page-head__title": "static/admin.html:95",
     "ds-panel": "static/admin.html:90",
@@ -1731,7 +1731,7 @@
     "ds-spinner--ink": "static/admin.html:44",
     "ds-sr": "static/admin.html:412",
     "ds-stack": "static/js/cloudflare.js:167",
-    "ds-stale": "static/js/home.js:604",
+    "ds-stale": "static/js/home.js:616",
     "ds-status": "static/admin.html:151",
     "ds-status--running": "static/js/admin.js:152",
     "ds-status__spinner": "static/admin.html:151",
@@ -1784,6 +1784,6 @@
     "static/index.html:180 module DS.ds",
     "static/js/chatparts.js:1476 icon background",
     "static/js/chatparts.js:1623 icon stop",
-    "static/js/home.js:342 icon waiting"
+    "static/js/home.js:354 icon waiting"
   ]
 }

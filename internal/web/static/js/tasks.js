@@ -109,7 +109,7 @@ function editForm(task) {
   const expired = task.state === 'expired';
   const ends = el('input', {
     class: 'ds-input', id: 'taskEnds', type: 'date', value: expired ? '' : isoDay(task.ends_at),
-    min: isoDay(Date.now() + 24 * 3600 * 1000), max: isoDay(Date.now() + 365 * 24 * 3600 * 1000),
+    min: isoDay(Date.now() + 24 * 3600 * 1000), max: isoDay(Date.now() + 364 * 24 * 3600 * 1000),
   });
   const effortRow = el('div', { class: 'ds-chips', id: 'taskEffort' });
   const effortField = el('fieldset', { class: 'ds-field', hidden: true }, el('legend', { class: 'ds-field__label', text: 'Effort' }), effortRow);
@@ -148,8 +148,9 @@ function editForm(task) {
     focus: () => title.focus(),
     value: () => ({
       title: title.value, instructions: description.value, every: every.value, model: pick.model, effort: pick.effort,
-      // Only a day that changed is sent: the end is "the end of that day".
-      ends: ends.value && ends.value !== (expired ? '' : isoDay(task.ends_at)) ? ends.value : '',
+      // Only a day that changed is sent, as the end of that day here: the
+      // server's clock may be in another time zone.
+      ends: ends.value && ends.value !== (expired ? '' : isoDay(task.ends_at)) ? endOfDay(ends.value) : '',
     }),
   };
 }
@@ -161,6 +162,13 @@ function untilWords(at, now) {
   if (left <= 0) return 'now';
   const days = Math.floor(left / (24 * 3600 * 1000));
   return days >= 2 ? 'in ' + days + ' days' : 'in ' + renewsIn(at / 1000, now);
+}
+
+// endOfDay is the last second of a day a date field holds, here, as the
+// server reads a moment.
+function endOfDay(value) {
+  const [y, m, d] = value.split('-').map(Number);
+  return new Date(y, m - 1, d, 23, 59, 59).toISOString();
 }
 
 // isoDay is a moment's day as a date field holds it, "2026-12-30", here.

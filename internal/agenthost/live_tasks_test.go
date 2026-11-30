@@ -49,9 +49,10 @@ type toolCall struct {
 // toolStandIn answers the chat tools as the server would, and keeps the
 // calls.
 type toolStandIn struct {
-	t     *testing.T
-	mu    sync.Mutex
-	calls []toolCall
+	t        *testing.T
+	finishes int
+	mu       sync.Mutex
+	calls    []toolCall
 }
 
 func (s *toolStandIn) serve(t *testing.T, sock string) {
@@ -94,7 +95,12 @@ func (s *toolStandIn) serve(t *testing.T, sock string) {
 			}
 		case chattools.FinishTask:
 			text = "The task is finished: no run follows. Its chat has been told. End your turn."
-			if confirm, _ := args["confirm"].(bool); !confirm {
+			// As the server: the first call of a run only asks to make sure.
+			s.mu.Lock()
+			s.finishes++
+			first := s.finishes == 1
+			s.mu.Unlock()
+			if first {
 				text = chattools.FinishCheck
 			}
 		case chattools.List:
@@ -111,11 +117,14 @@ func (s *toolStandIn) of(tool string) []toolCall {
 	defer s.mu.Unlock()
 	var out []toolCall
 	for _, c := range s.calls {
-		// A finish that asked first ends nothing; only the confirmed one
-		// counts.
-		if confirm, _ := c.Args["confirm"].(bool); c.Tool == tool && (tool != chattools.FinishTask || confirm) {
+		if c.Tool == tool {
 			out = append(out, c)
 		}
+	}
+	// A finish that only asked to make sure ends nothing: the first of a
+	// run is not one.
+	if tool == chattools.FinishTask && len(out) > 0 {
+		out = out[1:]
 	}
 	return out
 }
@@ -363,6 +372,15 @@ func runLiveTaskCase(t *testing.T, c liveTaskCase, bin, harness, cli, model stri
 	work := filepath.Join(data, "work")
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		t.Fatal(err)
+	}
+	// Each case an OpenCode of its own: the last case's server may still hold
+	// its database in a HOME they would share.
+	if harness == "opencode" {
+		home := filepath.Join(data, "home")
+		if err := os.MkdirAll(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		env = append(append([]string(nil), env...), "HOME="+home)
 	}
 	stand := &toolStandIn{t: t}
 	sock := filepath.Join(data, "tools.sock")

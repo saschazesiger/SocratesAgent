@@ -103,10 +103,10 @@ func taskTools(models []TaskModel) []Def {
 	model := map[string]any{"type": "string", "description": ModelChoice(models)}
 	effort := map[string]any{"type": "string", "description": "The reasoning effort for the model, one of the efforts the list " +
 		"gives it; the model's own default when left out."}
-	ends := map[string]any{"type": "string", "description": fmt.Sprintf("When the task ends by itself: a span from now "+
-		"(\"2w\", \"10d\", \"48h\") or a date (\"2026-12-31\"), at most %d days. %d days when left out. Set it when the "+
-		"person says how long (\"for the next two weeks\", \"until Friday\"); the task stops then even if its job is "+
-		"not done, and this chat is told.", MaxEndsDays, DefaultEndsDays)}
+	ends := map[string]any{"type": "string", "description": fmt.Sprintf("When the task ends by itself, even if its job is "+
+		"not done (this chat is told then): a span from now (\"2w\", \"10d\", \"48h\") or a date (\"2026-12-31\"), at "+
+		"most %d days. When the person said how long (\"for the next two weeks\" is \"2w\", \"until Friday\" that "+
+		"Friday's date), exactly that; else \"%dd\".", MaxEndsDays, DefaultEndsDays)}
 	return []Def{
 		{
 			Name:  CreateTask,
@@ -130,7 +130,7 @@ func taskTools(models []TaskModel) []Def {
 				"model":        model,
 				"effort":       effort,
 				"ends":         ends,
-			}, "required": []string{"title", "instructions", "every", "model"}},
+			}, "required": []string{"title", "instructions", "every", "model", "ends"}},
 		},
 		{
 			Name:  ListTasks,
@@ -189,12 +189,11 @@ func runTools() []Def {
 			Description: "Ends the whole recurring task for good: no run follows, ever. Call it only when its job is done - " +
 				"what the task watches for has happened, or the instructions say it ends now - or when it can no longer " +
 				"be done at all. Never call it to end this run: a run ends by ending your turn, and the next run follows " +
-				"by itself. Post the news first (post_task_update) or pass it as update.",
+				"by itself. Post the news first (post_task_update) or pass it as update. The first call only asks you to " +
+				"make sure; calling it again ends the task.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"reason": map[string]any{"type": "string", "description": "Why the task is done, in a sentence."},
 				"update": map[string]any{"type": "string", "description": "A last update to post into the chat that made the task, in Markdown, when it has not been posted yet."},
-				"confirm": map[string]any{"type": "boolean", "description": "Leave it out: the first call asks you whether the job is " +
-					"really done for good, and only a second call with confirm true ends the task."},
 			}, "required": []string{"reason"}},
 		},
 	}
@@ -229,9 +228,9 @@ const AskNews = "Socrates: this run ended without telling the person anything, a
 // ends nothing yet, and asks whether the whole job is done - a small model
 // takes "this run is over" for "the task is done" (live_tasks_test.go).
 const FinishCheck = "Not finished yet: " + FinishTask + " ends the whole task for good, and no run follows ever. " +
-	"Call it again with \"confirm\": true only if what the task watches for has really happened (or its instructions " +
-	"say it ends now). If this run only found nothing new, do not: call no tool, end your turn, and the next run " +
-	"follows by itself."
+	"Only if what the task watches for has really happened (or its instructions say it ends now), call it once more, " +
+	"with the same reason and update: that ends it. If this run only found nothing new, do not: call no tool, end your " +
+	"turn, and the next run follows by itself."
 
 // TaskGuidance is what the instructions of a chat that may make recurring
 // tasks say about them (prefix as Guidance's).
@@ -240,7 +239,7 @@ func TaskGuidance(prefix string) string {
 		"happens, looked at every morning - hand it to Socrates with " + prefix + CreateTask + ": it runs in the " +
 		"background, survives restarts and posts what it finds into this chat as a message to you. Pick its model from the " +
 		"list the tool gives: the one the person names, else the one that suits the job best. When the person says how " +
-		"long (\"for two weeks\", \"until Friday\"), pass that as its end (ends); else it ends after 30 days. Do not keep a turn " +
+		"long (\"for two weeks\", \"until Friday\"), pass that as its end (ends); else it ends after " + fmt.Sprint(DefaultEndsDays) + " days. Do not keep a turn " +
 		"going with sleeps or loops, and do not use a scheduler of your own (CronCreate, ScheduleWakeup, /loop) for it. " +
 		"An update from a task arrives as a message that names the task: pass on to the person what they need to " +
 		"know, briefly, and do what they asked you to do once it happens. " + prefix + ListTasks + ", " + prefix +
@@ -322,8 +321,9 @@ func RunPrompt(r RunBrief) string {
 		"- Only when the whole job is done for good - what the task watches for has happened, or the instructions say "+
 		"it ends - call %s with the reason (and the last update, if you have not posted it). No run follows, ever. "+
 		"Never call it just because this run is over.\n"+
-		"- Otherwise end your turn with one line that starts with \"%s\" and says what you checked and found: that "+
-		"ends this run, and the next one starts %s by itself.\n"+
+		"- Then end your turn: that ends this run, and the next one starts %[5]s by itself. If you posted, end with a "+
+		"line on what you posted. If you posted nothing, end with one line that starts with \"%[4]s\" and says what "+
+		"you checked and found.\n"+
 		"- Nobody answers here: do not ask the person anything and do not wait for anyone.\n",
 		r.Workdir, PostUpdate, FinishTask, NothingNew, r.Next)
 	return b.String()
