@@ -1,0 +1,113 @@
+# Recurring tasks (2026-11-30)
+
+Asked for by the owner on 2026-11-30: "Checke periodisch, ob das neue Qwen-Modell schon verfügbar ist" -
+a job an agent hands to Socrates, which a fresh agent does again and again in the background, at an
+interval, until one of those runs finds it done. A run with news posts it; a run that finds the job done
+ends the task; otherwise the next run follows. "Just a normal chat, and the runs as background jobs",
+reusing as much as there is, and reliable for a long time.
+
+| Topic | Decision |
+|---|---|
+| Who makes a task | The agent of any chat, with its tool `create_recurring_task` (title, instructions, interval, first run, model). The chat is the task's **parent**: its updates go there, it lists and manages its tasks, and a task goes when its chat is deleted |
+| What a run is | An **ordinary chat** of its own (a session row of kind chat): the same agent host, harness, account choice, MCP servers (the parent's choices), journal, automatic retry, automatic switch at a limit and Stop as any other chat. Its options say `{"task": {"id", "run"}}`; it is filed **background** (no push, the other chats do not see it) and no list shows it |
+| How a run learns its job | Its first message (`chattools.RunPrompt`), sent by Socrates: the instructions, the updates posted so far, the last five runs (how they ended, what they said last), its folder, and how a run goes about it |
+| Memory between runs | A folder per task (`<workspace>/task-<date>-<id>`), every run's working directory, kept from run to run: a run reads and writes `NOTES.md` there. The parent chat's repository is not a run's (a run has no worktree) |
+| What a run may do | Two tools of its own, and no other chat tool: `post_task_update` (a message into the parent chat) and `finish_recurring_task` (the task is done, with a last update). It is told not to ask the person: nobody answers there |
+| How an update arrives | As a message into the parent chat from the task (`agent.Sender` with `task` and `run`), with a note to its agent: not from your person; tell them what they need to know, do what they asked for once this happened. It wakes the parent's agent, which may act on it (the person's "when it is out, do X"); the parent's turn end is the push |
+| Where it is stored | A JSON document per task in the kv table (`task:<id>`, `store.Task`), like a board: no schema version raised, so a rollback to an older build loses nothing it knew; in every backup |
+| Interval | 5 minutes to 30 days, written as "30m", "6h", "1d", "1h30m", "2 days" or minutes |
+
+## The task clock (`internal/server/tasks.go`)
+
+A loop like the chats' clock (DESIGN.md §L.4): a pass at start, then one at least every 10 s, and at once
+when a task is made or changed. Every pass reads the tasks again; nothing it acts on lives only in memory.
+
+- **A run is claimed** in the same write that moves the next run one interval on (`NextRunAt`) and names
+  the run's chat (`Run`): never two runs of a task at once, and a time that fell due while the server was
+  down runs once at the first pass, not once per interval missed. The next run is an interval after the
+  last one **started**; one that ran longer than the interval is followed at once.
+- **A run ends** when its chat's turn has ended and nothing is on its way to its agent (outbox empty, no
+  message queued):
+  - `completed`: the turn ended normally (`finished` when it ended the task).
+  - `failed`: a turn that failed for good - the automatic retry (retry.go) gave up, or the error is not one
+    worth retrying. A turn a limit stopped is given 2 minutes for the automatic switch to another account to
+    carry it on; with no account left, it ends as failed, and the next run tries again on whichever account
+    has room then.
+  - `stopped`: its turn was interrupted, the task was stopped, or its chat was deleted.
+  - `timed_out`: still going after **3 hours** (retries and switches included): its turn is interrupted.
+  - `not_started`: its chat could not be made, or its agent did not take up the instructions within 15
+    minutes.
+- **After a run** its chat is filed done (so nothing continues it, and the Done sweep deletes it once its day
+  is up), its host is parked, the run goes into the task's history (the last 30), and the chats of runs
+  older than the last 5 are deleted.
+- **Failures**: `failed`, `timed_out` and `not_started` count; a completed run sets the count back. After
+  **5 in a row** the task pauses and the parent chat is told (a message from Socrates about the task), so
+  its agent can say why and resume it with new instructions.
+- **Bounds**: 10 live tasks per chat, 50 in all, 5 updates per run.
+- A run's chat whose task is gone (deleted in the moment it started) is deleted at the next pass.
+
+## The tools (`internal/agent/chattools/tasks.go`)
+
+Beside the chat tools, on the same MCP server and socket, for every harness (Claude Code's in-process MCP
+server, Codex's dynamic tools, `socrates mcp-ask` for OpenCode). The endpoint says which a chat has:
+`Tasks` for a chat, `Run` for a run (`chattools.Endpoint`), and the agent's instructions say when to use
+them (`chattools.TaskGuidance`, `RunGuidance`): something to be done later or again and again goes to
+Socrates, never into a turn kept going with sleeps or a scheduler of the agent's own (CronCreate,
+ScheduleWakeup, /loop), which die with the CLI.
+
+| Tool | Who | What |
+|---|---|---|
+| `create_recurring_task` | a chat | `title`, `instructions`, `every`, `first_run_in`?, `model`? (the chat's when left out; the harness is the chat's) |
+| `list_recurring_tasks` | a chat | its tasks: state, interval, next run, last run and update, instructions |
+| `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `paused` |
+| `stop_recurring_task` | a chat | `task`, `reason`?: for good; a run going on is stopped |
+| `post_task_update` | a run | `text`: into the parent chat |
+| `finish_recurring_task` | a run | `reason`, `update`?: the task is done, the parent is told |
+
+## The page
+
+- **The parent chat** shows its tasks in a fold over the composer (`chatparts.js` `recurringFold`, kind
+  `recurring`, beside the background jobs and the agent's own schedules): shut, the task and how it stands
+  ("Next in 5 h", "Running now", "Paused", "Done"); opened, a row each that opens the task.
+- **The task, opened** (`js/tasks.js`): its facts (how it stands, how often, model, runs and updates, the
+  reason it ended or paused, its folder), its instructions, its last updates and its runs - a run whose chat
+  is still there opens it - with **Run now**, **Pause** / **Resume**, **Stop** and **Delete** (the task, the
+  chats of its runs and its folder).
+- **An update** is a card from the task (`chatparts.js` `taskCard`): the task by its title (it opens the
+  task), the run with a link to its chat, the text as Markdown.
+- **A run** opened says what it is, above its composer ("Run 2 of a recurring task, started by Socrates"),
+  with **Open the task**; its instructions are a card from Socrates. The sidebar and Home leave runs out
+  (`session.js` `listed`).
+
+The session list carries each chat's tasks in their list view (`sessionView.recurring`); a change to a task
+moves the store's revision, so every page gets it with the next list.
+
+```
+GET    /api/tasks?chat=<id>        {"tasks": [taskView…]}
+GET    /api/tasks/{id}             {"task": taskView}   with its instructions, posts and runs
+POST   /api/tasks/{id}/run|pause|resume|stop            {"task"}; 409 for a task that ended,
+                                                        or Run now while a run goes on
+DELETE /api/tasks/{id}             204
+```
+
+## Tests
+
+- `internal/server/tasks_linux_test.go`: a task made through the tool, its run's chat, the update in the
+  parent, the next run told the first one's update; a run that finishes its task; five failures pause it;
+  a run that takes too long; changing, pausing, stopping, and a deleted parent taking its tasks along.
+- `e2e/tasks.mjs` (`node e2e/run.mjs chat-tasks`): the same in the browser, with the fold, the dialog and its
+  buttons, a run opened from its task, and Delete. The scripted agent calls any chat tool with
+  `/calltool NAME JSON` on a line of its message.
+- `internal/agenthost/live_tasks_test.go` (`SOCRATES_LIVE_TASKS=1`): a real agent asked in German to watch
+  for a release makes a task with instructions that stand on their own; a run that finds nothing new posts
+  nothing; a run that finds the news posts it and ends the task. Claude Code on haiku passed all three,
+  three times each, on 2026-11-30.
+
+## Known limits
+
+- A run works in its task's folder, not in the parent chat's repository: a task that needs the code clones
+  what it needs itself, without the chat's GitHub credentials.
+- The model a task names is not checked against the harness's list: a wrong one fails its runs, and after
+  five the task pauses and its chat is told.
+- A run that asks the person anyway (ask_user) puts the question into Questions; the run has ended by
+  then, and the answer starts a turn in the run's chat that nobody reads.

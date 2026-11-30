@@ -365,6 +365,7 @@ Socrates' own MCP server (`internal/agent/chattools`).
 | `read_chat` | the last messages of one (10 unless `count` says, at most 50; 4000 characters each) |
 | `send_to_chat` | a message into one, at most 20 000 characters |
 | `request_mcp_server` | a chat with MCP servers switched off only: asks the person to switch one on (MCP.md, "Asking for a server that is off") |
+| `create_recurring_task`, `list_recurring_tasks`, `change_recurring_task`, `stop_recurring_task` | every chat: hands Socrates a job its runs do again and again, and manages the chat's tasks (TASKS.md). A run of a task has only `post_task_update` and `finish_recurring_task`, and none of the tools above |
 
 - **The repository** of a chat is the nearest folder at or above its own
   with a `.git`, else its folder alone (`chatScope`). A dynamic folder is a
