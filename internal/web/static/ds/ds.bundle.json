@@ -427,7 +427,7 @@
     },
     {
       "name": "arrowDown",
-      "reason": "static/js/chatview.js:272"
+      "reason": "static/js/chatview.js:276"
     },
     {
       "name": "chevronDown",
@@ -443,7 +443,7 @@
     },
     {
       "name": "chevronLeft",
-      "reason": "static/js/chatparts.js:1817"
+      "reason": "static/js/chatparts.js:1818"
     },
     {
       "name": "chevronFirst",
@@ -599,7 +599,7 @@
     },
     {
       "name": "volume",
-      "reason": "static/js/chatparts.js:2117"
+      "reason": "static/js/chatparts.js:2118"
     },
     {
       "name": "mail",
@@ -759,7 +759,7 @@
     },
     {
       "name": "user",
-      "reason": "static/js/chatparts.js:2209"
+      "reason": "static/js/chatparts.js:2210"
     },
     {
       "name": "users",
