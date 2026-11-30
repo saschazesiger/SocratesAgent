@@ -1,6 +1,9 @@
 package chattools
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Recurring tasks (docs/design/TASKS.md): a chat's agent hands Socrates a job
 // that a fresh agent does again and again, at an interval, in a chat of its
@@ -157,4 +160,65 @@ func RunGuidance(prefix string, r Run) string {
 		"Do not ask the person anything (no ask_user) and do not wait for anyone: do the task's instructions now, post "+
 		"what they ask to be told, call %s when the job is done, and end your turn.",
 		r.N, r.Title, r.Task, r.Every, prefix+PostUpdate, prefix+FinishTask)
+}
+
+// RunBrief is what a run is told about its task when it starts (RunPrompt).
+type RunBrief struct {
+	Task, Title string
+	N           int
+	// Every is how often the task runs ("every 6 hours"), Next when the
+	// next run starts ("in 6 hours").
+	Every, Next string
+	// Parent names the chat that made the task ("the chat “…”").
+	Parent        string
+	Made, Started string
+	Instructions  string
+	Workdir       string
+	// Ran says a run went before; Posts are the updates posted so far and
+	// Runs the last runs, each a line, oldest first.
+	Ran   bool
+	Posts []string
+	Runs  []string
+}
+
+// RunPrompt is the first message of a run: what the task is, its
+// instructions, what the runs before did, and how a run goes about it.
+func RunPrompt(r RunBrief) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Run %d of the recurring task “%s” (id %s).\n\n", r.N, r.Title, r.Task)
+	fmt.Fprintf(&b, "Socrates runs this task %s. It was made on %s by the agent of %s, and this run started at %s. "+
+		"Nobody watches this chat: the person hears only what you post with %s, in that chat.\n\n",
+		r.Every, r.Made, r.Parent, r.Started, PostUpdate)
+	b.WriteString("## The task's instructions\n\n")
+	b.WriteString(strings.TrimSpace(r.Instructions))
+	b.WriteString("\n\n## What the runs before did\n\n")
+	if !r.Ran {
+		b.WriteString("Nothing yet: this is the first run.\n")
+	} else {
+		if len(r.Posts) > 0 {
+			b.WriteString("The updates posted so far, oldest first. The person knows them: never post them again.\n\n")
+			for _, post := range r.Posts {
+				b.WriteString("- " + post + "\n")
+			}
+			b.WriteString("\n")
+		} else {
+			b.WriteString("No run has posted an update yet.\n\n")
+		}
+		b.WriteString("The last runs, oldest first:\n\n")
+		for _, line := range r.Runs {
+			b.WriteString("- " + line + "\n")
+		}
+	}
+	fmt.Fprintf(&b, "\n## How to do it\n\n"+
+		"- This folder (%s) stays from run to run, and nothing else does. Read NOTES.md in it first if it is there. "+
+		"Before you end, write into it, briefly, what the next run needs to know: what you checked, what you found, "+
+		"versions and dates.\n"+
+		"- Post with %s only what the instructions ask to be told and what is new since the updates above. When "+
+		"nothing is, post nothing.\n"+
+		"- When the job is done for good - what the task watches for has happened, or the instructions say it ends - "+
+		"call %s with the reason (and the last update, if you have not posted it). No run follows.\n"+
+		"- Otherwise end your turn with one line on what you checked and found. The next run starts %s.\n"+
+		"- Nobody answers here: do not ask the person anything and do not wait for anyone.\n",
+		r.Workdir, PostUpdate, FinishTask, r.Next)
+	return b.String()
 }

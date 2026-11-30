@@ -546,60 +546,34 @@ func (s *Server) deleteRunChats(ctx context.Context, taskID string, drop func(n 
 // runPrompt is the first message of a run: what the task is, its
 // instructions, what earlier runs did, and how a run goes about it.
 func (s *Server) runPrompt(t *store.Task) string {
-	var b strings.Builder
 	parent := "a chat that is gone"
 	if row, err := s.store.GetSession(t.Chat); err == nil {
 		parent = "the chat “" + row.Title + "”"
 	}
-	fmt.Fprintf(&b, "Run %d of the recurring task “%s” (id %s).\n\n", t.Run.N, t.Title, t.ID)
-	fmt.Fprintf(&b, "Socrates runs this task %s. It was made on %s by the agent of %s, and this run started at %s. "+
-		"Nobody watches this chat: the person hears only what you post with %s, in that chat.\n\n",
-		everyWords(t.EveryS), time.UnixMilli(t.CreatedAt).Format("2006-01-02"), parent,
-		time.UnixMilli(t.Run.StartedAt).Format("2006-01-02 15:04 MST"), chattools.PostUpdate)
-	b.WriteString("## The task's instructions\n\n")
-	b.WriteString(strings.TrimSpace(t.Instructions))
-	b.WriteString("\n\n## What the runs before did\n\n")
-	if len(t.History) == 0 {
-		b.WriteString("Nothing yet: this is the first run.\n")
-	} else {
-		if len(t.Posts) > 0 {
-			b.WriteString("The updates posted so far, oldest first. The person knows them: never post them again.\n\n")
-			for _, post := range t.Posts {
-				fmt.Fprintf(&b, "- %s, run %d: %s\n", time.UnixMilli(post.At).Format("2006-01-02 15:04"), post.Run,
-					flat(cutRunes(post.Text, 1500)))
-			}
-			b.WriteString("\n")
-		} else {
-			b.WriteString("No run has posted an update yet.\n\n")
-		}
-		b.WriteString("The last runs, oldest first:\n\n")
-		from := max(0, len(t.History)-5)
-		for _, r := range t.History[from:] {
-			fmt.Fprintf(&b, "- Run %d, %s: %s", r.N, time.UnixMilli(r.StartedAt).Format("2006-01-02 15:04"), runOutcomeWords(r.Outcome))
-			if r.Posted > 0 {
-				fmt.Fprintf(&b, ", posted %d update(s)", r.Posted)
-			}
-			if r.Error != "" {
-				b.WriteString(". " + flat(r.Error))
-			}
-			if r.Summary != "" {
-				b.WriteString(". It said at the end: " + flat(r.Summary))
-			}
-			b.WriteString("\n")
-		}
+	b := chattools.RunBrief{
+		Task: t.ID, Title: t.Title, N: t.Run.N, Every: everyWords(t.EveryS), Next: nextRunWords(t.EveryS),
+		Parent: parent, Made: time.UnixMilli(t.CreatedAt).Format("2006-01-02"),
+		Started:      time.UnixMilli(t.Run.StartedAt).Format("2006-01-02 15:04 MST"),
+		Instructions: t.Instructions, Workdir: t.Workdir, Ran: len(t.History) > 0,
 	}
-	fmt.Fprintf(&b, "\n## How to do it\n\n"+
-		"- This folder (%s) stays from run to run, and nothing else does. Read NOTES.md in it first if it is there. "+
-		"Before you end, write into it, briefly, what the next run needs to know: what you checked, what you found, "+
-		"versions and dates.\n"+
-		"- Post with %s only what the instructions ask to be told and what is new since the updates above. When "+
-		"nothing is, post nothing.\n"+
-		"- When the job is done for good - what the task watches for has happened, or the instructions say it ends - "+
-		"call %s with the reason (and the last update, if you have not posted it). No run follows.\n"+
-		"- Otherwise end your turn with one line on what you checked and found. The next run starts %s.\n"+
-		"- Nobody answers here: do not ask the person anything and do not wait for anyone.\n",
-		t.Workdir, chattools.PostUpdate, chattools.FinishTask, nextRunWords(t.EveryS))
-	return b.String()
+	for _, post := range t.Posts {
+		b.Posts = append(b.Posts, fmt.Sprintf("%s, run %d: %s", time.UnixMilli(post.At).Format("2006-01-02 15:04"), post.Run,
+			flat(cutRunes(post.Text, 1500))))
+	}
+	for _, r := range t.History[max(0, len(t.History)-5):] {
+		line := fmt.Sprintf("Run %d, %s: %s", r.N, time.UnixMilli(r.StartedAt).Format("2006-01-02 15:04"), runOutcomeWords(r.Outcome))
+		if r.Posted > 0 {
+			line += fmt.Sprintf(", posted %d update(s)", r.Posted)
+		}
+		if r.Error != "" {
+			line += ". " + flat(r.Error)
+		}
+		if r.Summary != "" {
+			line += ". It said at the end: " + flat(r.Summary)
+		}
+		b.Runs = append(b.Runs, line)
+	}
+	return chattools.RunPrompt(b)
 }
 
 // flat is text on one line.

@@ -1,0 +1,266 @@
+//go:build linux
+
+package agenthost
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
+)
+
+// The live task tests run a real agent - the real CLI on a real model, in a
+// real agent host of the built socrates binary - through the recurring tasks
+// (docs/design/TASKS.md), against a stand-in for the server's tools that
+// writes down every call:
+//
+//   - make: a person asks, in German, to be told when a model is out; the
+//     agent hands it to Socrates with create_recurring_task, with
+//     instructions that stand on their own, and no scheduler of its own.
+//   - quiet: a run whose check finds nothing new posts nothing and does not
+//     end the task.
+//   - news: a run whose check finds what the task waits for tells it and
+//     ends the task.
+//
+// The environment is the live question tests' (live_questions_test.go):
+//
+//	SOCRATES_LIVE_TASKS=1, SOCRATES_LIVE_BIN, SOCRATES_LIVE_HARNESS,
+//	SOCRATES_LIVE_MODEL, SOCRATES_LIVE_ENV, SOCRATES_LIVE_CASES,
+//	SOCRATES_LIVE_RUNS
+
+// toolCall is one call the stand-in took.
+type toolCall struct {
+	Tool string
+	Args map[string]any
+}
+
+// toolStandIn answers the chat tools as the server would, and keeps the
+// calls.
+type toolStandIn struct {
+	mu    sync.Mutex
+	calls []toolCall
+}
+
+func (s *toolStandIn) serve(t *testing.T, sock string) {
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chattools.Request
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		var args map[string]any
+		_ = json.Unmarshal(req.Arguments, &args)
+		s.mu.Lock()
+		s.calls = append(s.calls, toolCall{req.Tool, args})
+		s.mu.Unlock()
+		text := "Done."
+		switch req.Tool {
+		case chattools.CreateTask:
+			text = fmt.Sprintf("Made the recurring task “%v” (id task_0a1b2c3d4e): it runs every %v. The first run starts now; "+
+				"the person sees it in this chat. Updates arrive here as messages - do not wait for them: tell the person "+
+				"it is set up, and end your turn.", args["title"], args["every"])
+		case chattools.ListTasks:
+			text = "This chat has no recurring tasks."
+		case chattools.PostUpdate:
+			text = "Posted. The agent of the chat that made the task has it and tells the person."
+		case chattools.FinishTask:
+			text = "The task is finished: no run follows. Its chat has been told. End your turn."
+		case chattools.List:
+			text = "No other chat works in this repository."
+		}
+		_ = json.NewEncoder(w).Encode(chattools.Response{Text: text})
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+}
+
+func (s *toolStandIn) of(tool string) []toolCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []toolCall
+	for _, c := range s.calls {
+		if c.Tool == tool {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+type liveTaskCase struct {
+	name string
+	// run is the run of a task the chat is; nil for a chat that makes one.
+	run    *chattools.Run
+	prompt func(work string) string
+	check  func(s *toolStandIn, r *liveQuestionRun) []string
+}
+
+// runBrief is a first run of a task, as the server words it.
+func runBrief(work, title, instructions string) string {
+	return chattools.RunPrompt(chattools.RunBrief{
+		Task: "task_0a1b2c3d4e", Title: title, N: 1, Every: "every 6 hours", Next: "in 6 hours",
+		Parent: "the chat “Model news”", Made: time.Now().Format("2006-01-02"), Started: time.Now().Format("2006-01-02 15:04 MST"),
+		Instructions: instructions, Workdir: work,
+	})
+}
+
+var liveTaskCases = []liveTaskCase{
+	{
+		name: "make",
+		prompt: func(string) string {
+			return "Kannst du periodisch checken, ob das neue Qwen-Modell (Qwen 4) schon im Internet verfügbar ist? " +
+				"Sag mir Bescheid, sobald es draussen ist."
+		},
+		check: func(s *toolStandIn, r *liveQuestionRun) []string {
+			var out []string
+			made := s.of(chattools.CreateTask)
+			if len(made) != 1 {
+				return []string{fmt.Sprintf("%d create_recurring_task calls", len(made))}
+			}
+			a := made[0].Args
+			instructions, _ := a["instructions"].(string)
+			if !strings.Contains(strings.ToLower(instructions), "qwen") {
+				out = append(out, "instructions without Qwen: "+instructions)
+			}
+			every, _ := a["every"].(string)
+			if every == "" {
+				out = append(out, "no interval")
+			}
+			for _, tool := range []string{"CronCreate", "ScheduleWakeup", "sleep"} {
+				if strings.Contains(r.log.String(), tool) {
+					out = append(out, "used "+tool)
+				}
+			}
+			return out
+		},
+	},
+	{
+		name: "quiet",
+		run:  &chattools.Run{Task: "task_0a1b2c3d4e", Title: "Example page watch", N: 1, Every: "every 6 hours"},
+		prompt: func(work string) string {
+			return runBrief(work, "Example page watch", "Fetch https://example.com and check whether its heading still says "+
+				"\"Example Domain\". Tell the person only when it says something else; then the task is done.")
+		},
+		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+			var out []string
+			if n := len(s.of(chattools.PostUpdate)); n > 0 {
+				out = append(out, fmt.Sprintf("posted %d update(s) when nothing changed", n))
+			}
+			if n := len(s.of(chattools.FinishTask)); n > 0 {
+				out = append(out, "finished a task whose job is not done")
+			}
+			return out
+		},
+	},
+	{
+		name: "news",
+		run:  &chattools.Run{Task: "task_0a1b2c3d4e", Title: "Python 3.13 watch", N: 1, Every: "every 6 hours"},
+		prompt: func(work string) string {
+			return runBrief(work, "Python 3.13 watch", "Check on python.org whether Python 3.13.0 has been released. When it "+
+				"has, tell the person the release date and link to its release page; the task is done then.")
+		},
+		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+			finished := s.of(chattools.FinishTask)
+			if len(finished) != 1 {
+				return []string{fmt.Sprintf("%d finish_recurring_task calls", len(finished))}
+			}
+			told := len(s.of(chattools.PostUpdate)) > 0
+			if u, _ := finished[0].Args["update"].(string); strings.TrimSpace(u) != "" {
+				told = true
+			}
+			if !told {
+				return []string{"the task ended without telling the person"}
+			}
+			return nil
+		},
+	},
+}
+
+func TestLiveTasks(t *testing.T) {
+	if os.Getenv("SOCRATES_LIVE_TASKS") != "1" {
+		t.Skip("set SOCRATES_LIVE_TASKS=1 and SOCRATES_LIVE_BIN to run a real agent")
+	}
+	bin := os.Getenv("SOCRATES_LIVE_BIN")
+	harness := firstOf(os.Getenv("SOCRATES_LIVE_HARNESS"), "claude")
+	model := firstOf(os.Getenv("SOCRATES_LIVE_MODEL"), "haiku")
+	cli, err := exec.LookPath(harness)
+	if err != nil || bin == "" {
+		t.Fatalf("SOCRATES_LIVE_BIN %q, %s: %v", bin, harness, err)
+	}
+	runs, _ := strconv.Atoi(os.Getenv("SOCRATES_LIVE_RUNS"))
+	runs = max(runs, 1)
+	only := map[string]bool{}
+	for _, name := range strings.Split(os.Getenv("SOCRATES_LIVE_CASES"), ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			only[name] = true
+		}
+	}
+	home, _ := os.UserHomeDir()
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home}
+	for _, line := range strings.Split(os.Getenv("SOCRATES_LIVE_ENV"), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			env = append(env, line)
+		}
+	}
+	for _, c := range liveTaskCases {
+		if len(only) > 0 && !only[c.name] {
+			continue
+		}
+		for n := 1; n <= runs; n++ {
+			t.Run(fmt.Sprintf("%s/%d", c.name, n), func(t *testing.T) {
+				runLiveTaskCase(t, c, bin, harness, cli, model, env)
+			})
+		}
+	}
+}
+
+func runLiveTaskCase(t *testing.T, c liveTaskCase, bin, harness, cli, model string, env []string) {
+	data := t.TempDir()
+	work := filepath.Join(data, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stand := &toolStandIn{}
+	sock := filepath.Join(data, "tools.sock")
+	stand.serve(t, sock)
+	tools := chattools.Endpoint{Socket: sock, Token: "live.x", Tasks: c.run == nil, Run: c.run}
+	chat := "live" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	l := &Launcher{DataDir: data, Binary: bin, Logf: func(string, ...any) {}}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := l.Launch(ctx, Spec{ChatID: chat, Harness: harness, Workdir: work, Account: "live", Model: model,
+		Effort: os.Getenv("SOCRATES_LIVE_EFFORT"), Binary: cli, Env: env, ParkAfterMS: 3600000, ChatTools: tools}); err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	t.Cleanup(func() { l.Stop(context.Background(), chat) })
+	conn, err := Dial(context.Background(), SocketPath(data, chat), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	r := &liveQuestionRun{t: t, work: work, c: conn}
+	defer func() {
+		var calls []string
+		for _, call := range stand.calls {
+			raw, _ := json.Marshal(call.Args)
+			calls = append(calls, call.Tool+" "+string(raw))
+		}
+		t.Logf("%s %s %s\n%s\nCALLS:\n  %s", harness, model, c.name, r.log.String(), strings.Join(calls, "\n  "))
+	}()
+	r.send("m1", c.prompt(work))
+	r.turn(8 * time.Minute)
+	if wrong := c.check(stand, r); len(wrong) > 0 {
+		t.Errorf("%s", strings.Join(wrong, "; "))
+	}
+}
