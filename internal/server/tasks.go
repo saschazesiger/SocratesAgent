@@ -1274,9 +1274,9 @@ type taskView struct {
 	Last *runView `json:"last,omitempty"`
 	// Instructions, History and Posts come with one task (GET
 	// /api/tasks/{id}), not with the lists.
-	Instructions string          `json:"instructions,omitempty"`
-	Workdir      string          `json:"workdir,omitempty"`
-	History      []runView       `json:"history,omitempty"`
+	Instructions string           `json:"instructions,omitempty"`
+	Workdir      string           `json:"workdir,omitempty"`
+	History      []runView        `json:"history,omitempty"`
 	Posts        []store.TaskPost `json:"posts,omitempty"`
 }
 
