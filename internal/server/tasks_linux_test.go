@@ -231,7 +231,8 @@ func TestARecurringTaskRunsAndPostsIntoItsChat(t *testing.T) {
 func TestARunFinishesItsTask(t *testing.T) {
 	c, parent := newTaskEnv(t)
 	task := c.makeTask(t, parent, "Release watch",
-		"/calltool "+chattools.FinishTask+` {"reason": "It is out.", "update": "Version 2 was released today."}`)
+		"/calltool "+chattools.FinishTask+` {"reason": "It is out.", "update": "Version 2 was released today."}`+"\n"+
+			"/calltool "+chattools.FinishTask+` {"reason": "It is out.", "update": "Version 2 was released today.", "confirm": true}`)
 	c.srv.tasks.pass(context.Background())
 	task = c.runEnded(t, task.ID)
 	if task.State != store.TaskDone || task.EndReason != "It is out." || task.NextRunAt != 0 || len(task.History) != 1 ||
@@ -607,7 +608,10 @@ func TestATaskEndsOnItsEndDate(t *testing.T) {
 		t.Fatalf("after a new end: %+v", task)
 	}
 	// A task without an end is given one.
-	if _, err := c.srv.store.UpdateTask(task.ID, func(t *store.Task) error { t.EndsAt, t.NextRunAt = 0, time.Now().Add(1000*time.Hour).UnixMilli(); return nil }); err != nil {
+	if _, err := c.srv.store.UpdateTask(task.ID, func(t *store.Task) error {
+		t.EndsAt, t.NextRunAt = 0, time.Now().Add(1000*time.Hour).UnixMilli()
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	c.srv.tasks.pass(context.Background())
@@ -633,5 +637,45 @@ func TestARunIsFollowedAcrossARestart(t *testing.T) {
 	task = c.runEnded(t, task.ID)
 	if len(task.History) != 1 || task.History[0].Outcome != store.RunCompleted || task.History[0].Posted != 1 || task.History[0].Chat != runChat {
 		t.Fatalf("after the restart: %+v", task)
+	}
+}
+
+// A run that ends without posting, without ending its task and without a
+// line that says nothing was new is asked once whether it had news - a
+// small model writes its news into its answer, which nobody reads; one that
+// says "Nothing new:" is not asked.
+func TestARunThatSaysNothingIsAskedOnce(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	task := c.makeTask(t, parent, "Mute", "Check something.")
+	c.srv.tasks.pass(context.Background())
+	task, _ = c.srv.store.GetTask(task.ID)
+	runChat := task.Run.Chat
+	c.waitJournal(t, runChat, 15*time.Second, "the run's turn", turnsEnded(1))
+	c.srv.tasks.pass(context.Background())
+	evs := c.waitJournal(t, runChat, 15*time.Second, "the run asked", turnsEnded(2))
+	asked := 0
+	for _, ev := range evs {
+		if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser && strings.HasPrefix(ev.Text, "Socrates: this run ended without telling") {
+			asked++
+		}
+	}
+	if asked != 1 {
+		t.Fatalf("asked %d times", asked)
+	}
+	task = c.runEnded(t, task.ID)
+	if !task.History[0].Asked || task.History[0].Outcome != store.RunCompleted {
+		t.Fatalf("after the question: %+v", task.History[0])
+	}
+	if got := len(c.journal(t, runChat)); count(c.journal(t, runChat), func(ev agent.Event) bool { return ev.Type == agent.TypeTurnEnded }) != 2 {
+		t.Fatalf("the run was asked again (%d events)", got)
+	}
+	for text, want := range map[string]bool{
+		"Nothing new: the page still says Example Domain.": true, "**Nothing new:** same as before": true,
+		"Checked it.\n- Nothing new: v1.2 is still the latest": true, "I found nothing new on the page.": false,
+		`I end with a line that starts with "Nothing new:"`: false,
+	} {
+		if saysNothingNew(text) != want {
+			t.Errorf("%q: %v", text, !want)
+		}
 	}
 }

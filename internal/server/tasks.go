@@ -444,7 +444,11 @@ func (tc *taskClock) watchRun(ctx context.Context, t *store.Task) {
 	brief, _ := srv.chats.briefOfChat(row.ID)
 	switch sum.LastOutcome {
 	case agent.OutcomeCompleted:
-		tc.endRun(ctx, t.ID, row.ID, store.RunCompleted, srv.runSummary(row.ID), "", false)
+		summary := srv.runSummary(row.ID)
+		if tc.askForNews(ctx, t, row.ID, summary) {
+			return
+		}
+		tc.endRun(ctx, t.ID, row.ID, store.RunCompleted, summary, "", false)
 	case agent.OutcomeInterrupted:
 		tc.endRun(ctx, t.ID, row.ID, store.RunStopped, srv.runSummary(row.ID), "Its turn was stopped.", false)
 	case agent.OutcomeFailed:
@@ -465,6 +469,43 @@ func (tc *taskClock) watchRun(ctx context.Context, t *store.Task) {
 		tc.endRun(ctx, t.ID, row.ID, store.RunFailed, srv.runSummary(row.ID), why, true)
 	}
 }
+
+// askForNews asks a run that ended without posting, without ending the task
+// and without saying that nothing was new, once, whether it had news: a small
+// model writes its news into its answer, which nobody reads. It reports
+// whether it asked (the run goes on with that turn).
+func (tc *taskClock) askForNews(ctx context.Context, t *store.Task, chatID, summary string) bool {
+	run := t.Run
+	if run.Asked || run.Posted > 0 || !t.Live() || saysNothingNew(summary) {
+		return false
+	}
+	if _, err := tc.srv.store.UpdateTask(t.ID, func(t *store.Task) error {
+		if t.Run == nil || t.Run.Chat != chatID || t.Run.Asked {
+			return errNotDue
+		}
+		t.Run.Asked = true
+		return nil
+	}); err != nil {
+		return false
+	}
+	p, err := tc.srv.chats.peer(chatID)
+	if err != nil {
+		return false
+	}
+	one, cancel := context.WithTimeout(ctx, createTimeout)
+	defer cancel()
+	code, answer := p.command(one, agenthost.Command{Op: agenthost.OpSend, ClientID: fmt.Sprintf("task-%s-run-%d-ask", t.ID, run.N),
+		Text: chattools.AskNews, Notice: agent.NoticeTaskRun, Reason: "Socrates asked the run whether it had news."})
+	if code >= 300 && code != http.StatusAccepted {
+		log.Printf("tasks: %s: run %d could not be asked for its news: %v", t.ID, run.N, answer["error"])
+		return false
+	}
+	log.Printf("tasks: %s: run %d said nothing; asked it for its news", t.ID, run.N)
+	return true
+}
+
+// saysNothingNew is chattools.SaysNothingNew.
+func saysNothingNew(summary string) bool { return chattools.SaysNothingNew(summary) }
 
 // hostFailure is why the chat's host could not be brought up, "" when
 // nothing says.
@@ -866,6 +907,7 @@ type taskArgs struct {
 	Reason       string `json:"reason"`
 	Text         string `json:"text"`
 	Update       string `json:"update"`
+	Confirm      bool   `json:"confirm"`
 }
 
 // taskTool answers a call of one of the task tools; ok is false for a tool
@@ -883,6 +925,12 @@ func (t *chatToolServer) taskTool(ctx context.Context, row *store.Session, tool 
 		}
 		if tool == chattools.PostUpdate {
 			return s.postUpdate(ctx, row, run, a.Text), true
+		}
+		if !a.Confirm {
+			if _, refused := s.currentRun(row, run); refused != "" {
+				return fail(refused)
+			}
+			return chattools.Response{Text: chattools.FinishCheck}, true
 		}
 		return s.finishTask(ctx, row, run, a.Reason, a.Update), true
 	case chattools.CreateTask, chattools.ListTasks, chattools.ChangeTask, chattools.StopTask:
@@ -995,9 +1043,14 @@ func (s *Server) createTask(row *store.Session, a taskArgs) chattools.Response {
 		when = "The first run starts " + nextRunWords(int64(wait/time.Second))
 	}
 	log.Printf("tasks: %s made by chat %s: %q %s", id, row.ID, title, everyWords(task.EveryS))
-	return chattools.Response{Text: fmt.Sprintf("Made the recurring task “%s” (id %s): it runs %s on %s until %s. %s; "+
+	endNote := ""
+	if strings.TrimSpace(a.Ends) == "" {
+		endNote = fmt.Sprintf(" It ends after the default %d days: if the person said how long it should run, give it "+
+			"that end now (%s with ends).", chattools.DefaultEndsDays, chattools.ChangeTask)
+	}
+	return chattools.Response{Text: fmt.Sprintf("Made the recurring task “%s” (id %s): it runs %s on %s until %s.%s %s; "+
 		"the person sees it in this chat. Updates arrive here as messages - do not wait for them: tell the person "+
-		"it is set up, and end your turn.", title, id, everyWords(task.EveryS), modelOr(model), endWords(ends), when)}
+		"it is set up, and end your turn.", title, id, everyWords(task.EveryS), modelOr(model), endWords(ends), endNote, when)}
 }
 
 func modelOr(model string) string {

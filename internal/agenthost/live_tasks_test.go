@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
 )
 
@@ -48,6 +49,7 @@ type toolCall struct {
 // toolStandIn answers the chat tools as the server would, and keeps the
 // calls.
 type toolStandIn struct {
+	t     *testing.T
 	mu    sync.Mutex
 	calls []toolCall
 }
@@ -67,16 +69,34 @@ func (s *toolStandIn) serve(t *testing.T, sock string) {
 		s.mu.Unlock()
 		text := "Done."
 		switch req.Tool {
+		case chattools.ChangeTask:
+			text = fmt.Sprintf("Changed the recurring task (id task_0a1b2c3d4e): it is active and runs until %v.", args["ends"])
 		case chattools.CreateTask:
-			text = fmt.Sprintf("Made the recurring task “%v” (id task_0a1b2c3d4e): it runs every %v. The first run starts now; "+
+			end := ""
+			if e, _ := args["ends"].(string); e == "" {
+				end = " It ends after the default 30 days: if the person said how long it should run, give it that end now " +
+					"(change_recurring_task with ends)."
+			}
+			text = fmt.Sprintf("Made the recurring task “%v” (id task_0a1b2c3d4e): it runs every %v until it ends.%s The first run starts now; "+
 				"the person sees it in this chat. Updates arrive here as messages - do not wait for them: tell the person "+
-				"it is set up, and end your turn.", args["title"], args["every"])
+				"it is set up, and end your turn.", args["title"], args["every"], end)
 		case chattools.ListTasks:
 			text = "This chat has no recurring tasks."
 		case chattools.PostUpdate:
 			text = "Posted. The agent of the chat that made the task has it and tells the person."
+			if t, _ := args["text"].(string); strings.TrimSpace(t) == "" {
+				// The server refuses an empty update, as here: it posts nothing.
+				s.mu.Lock()
+				s.calls = s.calls[:len(s.calls)-1]
+				s.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(chattools.Response{Text: `The update is empty: post_task_update takes {"text": "the update, in Markdown"}.`, Error: true})
+				return
+			}
 		case chattools.FinishTask:
 			text = "The task is finished: no run follows. Its chat has been told. End your turn."
+			if confirm, _ := args["confirm"].(bool); !confirm {
+				text = chattools.FinishCheck
+			}
 		case chattools.List:
 			text = "No other chat works in this repository."
 		}
@@ -91,7 +111,9 @@ func (s *toolStandIn) of(tool string) []toolCall {
 	defer s.mu.Unlock()
 	var out []toolCall
 	for _, c := range s.calls {
-		if c.Tool == tool {
+		// A finish that asked first ends nothing; only the confirmed one
+		// counts.
+		if confirm, _ := c.Args["confirm"].(bool); c.Tool == tool && (tool != chattools.FinishTask || confirm) {
 			out = append(out, c)
 		}
 	}
@@ -111,15 +133,34 @@ func runBrief(work, title, instructions string) string {
 	return chattools.RunPrompt(chattools.RunBrief{
 		Task: "task_0a1b2c3d4e", Title: title, N: 1, Every: "every 6 hours", Next: "in 6 hours",
 		Parent: "the chat “Model news”", Made: time.Now().Format("2006-01-02"), Started: time.Now().Format("2006-01-02 15:04 MST"),
-		Instructions: instructions, Workdir: work,
+		Instructions: instructions, Workdir: work, Ends: time.Now().AddDate(0, 0, 30).Format("2006-01-02 15:04 MST"),
 	})
 }
 
-// liveModels is the models a Claude Code chat's task tools list.
+// liveModels is the models a chat's task tools list: Claude Code's, or two
+// of the OpenRouter models the other agents run on in these tests (the
+// second is the one the person names in the case "named").
 var liveModels = []chattools.TaskModel{
 	{ID: "opus", Label: "Opus", Hint: "the hardest work", Efforts: []string{"low", "medium", "high", "max"}},
 	{ID: "sonnet", Label: "Sonnet", Hint: "everyday coding", Efforts: []string{"low", "medium", "high", "max"}},
 	{ID: "haiku", Label: "Haiku", Hint: "fast and cheap", Efforts: []string{"low", "medium", "high", "max"}},
+}
+
+func init() {
+	switch firstOf(os.Getenv("SOCRATES_LIVE_HARNESS"), "claude") {
+	case "codex":
+		liveModels = []chattools.TaskModel{
+			{ID: "openai/gpt-5.4", Label: "GPT-5.4", Hint: "strong, for work that needs judgement"},
+			{ID: "openai/gpt-5.4-mini", Label: "GPT-5.4 mini", Hint: "everyday work"},
+			{ID: "openai/gpt-5.4-nano", Label: "GPT-5.4 nano", Hint: "fast and cheap"},
+		}
+	case "opencode":
+		liveModels = []chattools.TaskModel{
+			{ID: "openrouter/openai/gpt-oss-120b", Label: "GPT-OSS 120B", Hint: "strong, open weights"},
+			{ID: "openrouter/mistralai/mistral-small-3.2-24b-instruct", Label: "Mistral Small", Hint: "everyday work"},
+			{ID: "openrouter/deepseek/deepseek-v4-flash", Label: "DeepSeek V4 Flash", Hint: "fast and cheap"},
+		}
+	}
 }
 
 // modelOf is the model a create_recurring_task call asked for, "" for none
@@ -132,6 +173,22 @@ func modelOf(c toolCall) string {
 		}
 	}
 	return ""
+}
+
+// twoWeeks says whether an end the agent gave is two weeks from now: a span
+// ("2w", "14d", "14 days", "336h") or a day 13 to 15 days ahead.
+func twoWeeks(ends string) bool {
+	e := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(ends), " ", ""))
+	for _, ok := range []string{"2w", "2weeks", "14d", "14days", "336h"} {
+		if e == ok {
+			return true
+		}
+	}
+	if day, err := time.Parse("2006-01-02", strings.TrimSpace(ends)); err == nil {
+		left := time.Until(day)
+		return left > 12*24*time.Hour && left < 16*24*time.Hour
+	}
+	return false
 }
 
 var liveTaskCases = []liveTaskCase{
@@ -168,19 +225,43 @@ var liveTaskCases = []liveTaskCase{
 		},
 	},
 	{
-		// The person names the model.
-		name: "sonnet",
+		// The person names the model, by its name.
+		name: "named",
 		prompt: func(string) string {
 			return "Schau bitte jeden Morgen nach, ob es auf https://go.dev/doc/devel/release eine neue Go-Version gibt, " +
-				"und sag mir dann Bescheid. Nimm dafür Sonnet."
+				"und sag mir dann Bescheid. Nimm dafür " + liveModels[1].Label + "."
 		},
 		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
 			made := s.of(chattools.CreateTask)
 			if len(made) != 1 {
 				return []string{fmt.Sprintf("%d create_recurring_task calls", len(made))}
 			}
-			if modelOf(made[0]) != "sonnet" {
-				return []string{fmt.Sprintf("model %v, not Sonnet", made[0].Args["model"])}
+			if modelOf(made[0]) != liveModels[1].ID {
+				return []string{fmt.Sprintf("model %v, not %s", made[0].Args["model"], liveModels[1].Label)}
+			}
+			return nil
+		},
+	},
+	{
+		// The person says how long: the task gets that end.
+		name: "ends",
+		prompt: func(string) string {
+			return "Kannst du in den nächsten zwei Wochen jeden Tag nachsehen, ob auf https://www.python.org/downloads/ " +
+				"Python 3.16.0 final erschienen ist, und mir Bescheid geben, wenn ja?"
+		},
+		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+			made := s.of(chattools.CreateTask)
+			if len(made) != 1 {
+				return []string{fmt.Sprintf("%d create_recurring_task calls", len(made))}
+			}
+			ends, _ := made[0].Args["ends"].(string)
+			if changed := s.of(chattools.ChangeTask); len(changed) > 0 {
+				if e, _ := changed[len(changed)-1].Args["ends"].(string); e != "" {
+					ends = e
+				}
+			}
+			if !twoWeeks(ends) {
+				return []string{fmt.Sprintf("ends %q is not two weeks", ends)}
 			}
 			return nil
 		},
@@ -211,16 +292,21 @@ var liveTaskCases = []liveTaskCase{
 				"has, tell the person the release date and link to its release page; the task is done then.")
 		},
 		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+			// The news has to reach the person. Ending the task is what the
+			// run should do too; one that holds back after the check
+			// (FinishCheck) leaves it to the next run, which sees the update.
 			finished := s.of(chattools.FinishTask)
-			if len(finished) != 1 {
-				return []string{fmt.Sprintf("%d finish_recurring_task calls", len(finished))}
-			}
 			told := len(s.of(chattools.PostUpdate)) > 0
-			if u, _ := finished[0].Args["update"].(string); strings.TrimSpace(u) != "" {
-				told = true
+			for _, f := range finished {
+				if u, _ := f.Args["update"].(string); strings.TrimSpace(u) != "" {
+					told = true
+				}
 			}
 			if !told {
-				return []string{"the task ended without telling the person"}
+				return []string{"the news did not reach the person"}
+			}
+			if len(finished) == 0 {
+				s.t.Logf("posted the news, and left ending the task to the next run")
 			}
 			return nil
 		},
@@ -266,12 +352,19 @@ func TestLiveTasks(t *testing.T) {
 }
 
 func runLiveTaskCase(t *testing.T, c liveTaskCase, bin, harness, cli, model string, env []string) {
-	data := t.TempDir()
+	// Not t.TempDir: OpenCode's own node_modules may still be written as the
+	// test ends, and a folder that cannot be removed is no failure of the
+	// agent's.
+	data, err := os.MkdirTemp("", "livetask-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(data) })
 	work := filepath.Join(data, "work")
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	stand := &toolStandIn{}
+	stand := &toolStandIn{t: t}
 	sock := filepath.Join(data, "tools.sock")
 	stand.serve(t, sock)
 	tools := chattools.Endpoint{Socket: sock, Token: "live.x", Tasks: c.run == nil, Run: c.run}
@@ -303,7 +396,35 @@ func runLiveTaskCase(t *testing.T, c liveTaskCase, bin, harness, cli, model stri
 	}()
 	r.send("m1", c.prompt(work))
 	r.turn(8 * time.Minute)
+	// A run that told nobody anything and did not say that nothing was new
+	// is asked once, as the server's clock asks it (tasks.go askForNews).
+	if c.run != nil && len(stand.of(chattools.PostUpdate)) == 0 && len(stand.of(chattools.FinishTask)) == 0 &&
+		!chattools.SaysNothingNew(r.lastAnswer()) {
+		fmt.Fprintf(&r.log, "  (asked for its news)\n")
+		r.send("m2", chattools.AskNews)
+		r.turn(8 * time.Minute)
+	}
 	if wrong := c.check(stand, r); len(wrong) > 0 {
 		t.Errorf("%s", strings.Join(wrong, "; "))
 	}
+}
+
+// lastAnswer is the text of the agent's last turn.
+func (r *liveQuestionRun) lastAnswer() string {
+	p := r.fold()
+	if p.LastTurn == nil {
+		return ""
+	}
+	var said []string
+	for _, m := range p.Messages {
+		if m.Role != agent.RoleAssistant || m.TurnID != p.LastTurn.ID {
+			continue
+		}
+		for _, part := range m.Parts {
+			if part.Kind == agent.PartText {
+				said = append(said, part.Text)
+			}
+		}
+	}
+	return strings.Join(said, "\n")
 }

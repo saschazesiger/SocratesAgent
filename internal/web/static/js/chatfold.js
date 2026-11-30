@@ -254,7 +254,7 @@ const SOCRATES_SENT = { switch_message: 'switch', auto_continued: 'limit', auto_
 function fromSocrates(ev) {
   if (ev.role !== 'user') return '';
   const id = String(ev.client_id || '');
-  if (/^task-.+-run-\d+$/.test(id) && !ev.sender) return 'task';
+  if (/^task-.+-run-\d+(-ask)?$/.test(id) && !ev.sender) return 'task';
   if (id.endsWith(':continue')) return 'switch';
   if (id.startsWith('auto-continue-')) return 'limit';
   if (id.startsWith('auto-retry-')) return 'retry';

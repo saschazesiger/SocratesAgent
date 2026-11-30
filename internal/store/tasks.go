@@ -124,6 +124,9 @@ type TaskRun struct {
 	Outcome   string `json:"outcome,omitempty"`
 	// Posted is how many updates the run posted.
 	Posted int `json:"posted,omitempty"`
+	// Asked says Socrates asked the run once whether it had news, after it
+	// ended without posting and without saying that nothing was new.
+	Asked bool `json:"asked,omitempty"`
 	// Summary is the end of what the run's agent said last, and Error why
 	// it failed.
 	Summary string `json:"summary,omitempty"`

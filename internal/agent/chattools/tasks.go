@@ -175,9 +175,10 @@ func runTools() []Def {
 			Name:  PostUpdate,
 			Title: "Post an update",
 			Description: "Posts an update of this recurring task into the chat that made it, where its agent reads it " +
-				"and tells the person. Post only what the task's instructions ask to be told and what is new since the " +
-				"updates earlier runs posted: never \"nothing new\", never the same news again. Write it complete and " +
-				"short, in Markdown, with the facts and links that show it.",
+				"and tells the person. Post only news: what the task's instructions ask to be told, and new since the " +
+				"updates earlier runs posted. When the check finds nothing new, do not call this tool at all - never post " +
+				"\"nothing changed\", \"still the same\" or a status, and never the same news again. Write it complete " +
+				"and short, in Markdown, with the facts and links that show it.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"text": map[string]any{"type": "string", "description": "The update, in Markdown."},
 			}, "required": []string{"text"}},
@@ -185,16 +186,52 @@ func runTools() []Def {
 		{
 			Name:  FinishTask,
 			Title: "Finish the recurring task",
-			Description: "Ends this recurring task for good: no run follows. Call it when the job is done - what the task " +
-				"watches for has happened, or the instructions say it ends now - or when it can no longer be done at all. " +
-				"Post the news first (post_task_update) or pass it as update.",
+			Description: "Ends the whole recurring task for good: no run follows, ever. Call it only when its job is done - " +
+				"what the task watches for has happened, or the instructions say it ends now - or when it can no longer " +
+				"be done at all. Never call it to end this run: a run ends by ending your turn, and the next run follows " +
+				"by itself. Post the news first (post_task_update) or pass it as update.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"reason": map[string]any{"type": "string", "description": "Why the task is done, in a sentence."},
 				"update": map[string]any{"type": "string", "description": "A last update to post into the chat that made the task, in Markdown, when it has not been posted yet."},
+				"confirm": map[string]any{"type": "boolean", "description": "Leave it out: the first call asks you whether the job is " +
+					"really done for good, and only a second call with confirm true ends the task."},
 			}, "required": []string{"reason"}},
 		},
 	}
 }
+
+// NothingNew starts the last line of a run that found nothing to tell. A run
+// that posted nothing and does not say it is asked once whether it had news
+// (the server's tasks.go): a small model may write its news into its answer,
+// which nobody reads.
+const NothingNew = "Nothing new:"
+
+// SaysNothingNew is whether a run's last words say it found nothing to tell:
+// a line of them starts with NothingNew, Markdown marks aside.
+func SaysNothingNew(answer string) bool {
+	want := strings.ToLower(strings.TrimSuffix(NothingNew, ":"))
+	for _, line := range strings.Split(answer, "\n") {
+		line = strings.ToLower(strings.TrimLeft(strings.TrimSpace(line), "*_->`#… "))
+		if strings.HasPrefix(line, want) {
+			return true
+		}
+	}
+	return false
+}
+
+// AskNews is what Socrates asks such a run.
+const AskNews = "Socrates: this run ended without telling the person anything, and without saying that nothing was new. " +
+	"Your answer reaches nobody. If your check found what the task's instructions ask to be told, post it now with the " +
+	"tool " + PostUpdate + " (and call " + FinishTask + " if the task's job is done for good). If nothing is new, call " +
+	"no tool and reply with one line that starts with \"" + NothingNew + "\"."
+
+// FinishCheck is what a first finish_recurring_task call is answered: it
+// ends nothing yet, and asks whether the whole job is done - a small model
+// takes "this run is over" for "the task is done" (live_tasks_test.go).
+const FinishCheck = "Not finished yet: " + FinishTask + " ends the whole task for good, and no run follows ever. " +
+	"Call it again with \"confirm\": true only if what the task watches for has really happened (or its instructions " +
+	"say it ends now). If this run only found nothing new, do not: call no tool, end your turn, and the next run " +
+	"follows by itself."
 
 // TaskGuidance is what the instructions of a chat that may make recurring
 // tasks say about them (prefix as Guidance's).
@@ -202,7 +239,8 @@ func TaskGuidance(prefix string) string {
 	return "When the person wants something done later or again and again - checked periodically, watched until it " +
 		"happens, looked at every morning - hand it to Socrates with " + prefix + CreateTask + ": it runs in the " +
 		"background, survives restarts and posts what it finds into this chat as a message to you. Pick its model from the " +
-		"list the tool gives: the one the person names, else the one that suits the job best. Do not keep a turn " +
+		"list the tool gives: the one the person names, else the one that suits the job best. When the person says how " +
+		"long (\"for two weeks\", \"until Friday\"), pass that as its end (ends); else it ends after 30 days. Do not keep a turn " +
 		"going with sleeps or loops, and do not use a scheduler of your own (CronCreate, ScheduleWakeup, /loop) for it. " +
 		"An update from a task arrives as a message that names the task: pass on to the person what they need to " +
 		"know, briefly, and do what they asked you to do once it happens. " + prefix + ListTasks + ", " + prefix +
@@ -213,9 +251,11 @@ func TaskGuidance(prefix string) string {
 // (prefix as Guidance's).
 func RunGuidance(prefix string, r Run) string {
 	return fmt.Sprintf("This chat is run %d of the recurring task “%s” (id %s), which runs %s. Socrates started it by "+
-		"itself and nobody reads it: the person hears only what you post with %s, in the chat that made the task. "+
+		"itself and nobody reads it - not even your answer: the person hears only what you post with the tool %s, in "+
+		"the chat that made the task. "+
 		"Do not ask the person anything (no ask_user) and do not wait for anyone: do the task's instructions now, post "+
-		"what they ask to be told, call %s when the job is done, and end your turn.",
+		"only news they ask to be told (nothing when nothing is new), call %s only when the whole job is done for "+
+		"good, and end your turn - that ends this run, and the next one follows by itself.",
 		r.N, r.Title, r.Task, r.Every, prefix+PostUpdate, prefix+FinishTask)
 }
 
@@ -250,7 +290,8 @@ func RunPrompt(r RunBrief) string {
 	if r.Ends != "" {
 		fmt.Fprintf(&b, "It ends by itself on %s. ", r.Ends)
 	}
-	fmt.Fprintf(&b, "Nobody watches this chat: the person hears only what you post with %s, in that chat.\n\n", PostUpdate)
+	fmt.Fprintf(&b, "Nobody watches this chat: nothing you write here reaches anyone. The person hears only what you "+
+		"post with the tool %s, in that chat - news you only write in your answer is lost.\n\n", PostUpdate)
 	b.WriteString("## The task's instructions\n\n")
 	b.WriteString(strings.TrimSpace(r.Instructions))
 	b.WriteString("\n\n## What the runs before did\n\n")
@@ -275,12 +316,15 @@ func RunPrompt(r RunBrief) string {
 		"- This folder (%s) stays from run to run, and nothing else does. Read NOTES.md in it first if it is there. "+
 		"Before you end, write into it, briefly, what the next run needs to know: what you checked, what you found, "+
 		"versions and dates.\n"+
-		"- Post with %s only what the instructions ask to be told and what is new since the updates above. When "+
-		"nothing is, post nothing.\n"+
-		"- When the job is done for good - what the task watches for has happened, or the instructions say it ends - "+
-		"call %s with the reason (and the last update, if you have not posted it). No run follows.\n"+
-		"- Otherwise end your turn with one line on what you checked and found. The next run starts %s.\n"+
+		"- News goes out only through the tool %s: call it with the news itself. Post only what the instructions ask "+
+		"to be told and what is new since the updates above. When "+
+		"nothing is, call no tool of the task at all: no \"nothing changed\" update.\n"+
+		"- Only when the whole job is done for good - what the task watches for has happened, or the instructions say "+
+		"it ends - call %s with the reason (and the last update, if you have not posted it). No run follows, ever. "+
+		"Never call it just because this run is over.\n"+
+		"- Otherwise end your turn with one line that starts with \"%s\" and says what you checked and found: that "+
+		"ends this run, and the next one starts %s by itself.\n"+
 		"- Nobody answers here: do not ask the person anything and do not wait for anyone.\n",
-		r.Workdir, PostUpdate, FinishTask, r.Next)
+		r.Workdir, PostUpdate, FinishTask, NothingNew, r.Next)
 	return b.String()
 }
