@@ -3791,12 +3791,12 @@ async function chatpeers() {
     await s.page.waitForSelector(card, { timeout: 15000 });
     const from = await s.page.$eval(card, (n) => ({
       who: n.querySelector('.so-peer__who').textContent.trim(), href: n.querySelector('a.so-peer__chat')?.getAttribute('href'),
-      mark: n.querySelector('.so-peer__title .so-agent')?.dataset.agent, meta: n.querySelector('.so-peer__meta').textContent.trim(),
-      bold: n.querySelector('.so-peer__text strong')?.textContent, text: n.querySelector('.so-peer__text').textContent.trim(),
+      mark: n.querySelector('.so-peer__head .so-agent')?.dataset.agent, line: n.querySelector('.so-peer__head').classList.contains('ds-divider'),
+      card: !!n.closest('.ds-card'), bold: n.querySelector('.so-peer__text strong')?.textContent, text: n.querySelector('.so-peer__text').textContent.trim(),
     }));
-    ok(from.who === 'From the agent of API work' && from.href === '#' + claude && from.mark === 'claude' && from.bold === 'login'
-      && from.text === 'Please check the login form.' && from.meta === 'Claude Code · a message to this chat’s agent, not from you',
-      'it shows as a card from the agent of the Claude Code chat, linked to that chat, in Markdown', JSON.stringify(from));
+    ok(from.who === 'From the agent of API work · Claude Code' && from.href === '#' + claude && from.mark === 'claude' && from.bold === 'login'
+      && from.text === 'Please check the login form.' && from.line && !from.card,
+      'it shows as a line from the agent of the Claude Code chat, linked to that chat, its words in Markdown under it, not a card', JSON.stringify(from));
     const asOwn = await s.page.$$eval('#chat .so-msg[data-role="user"] .so-msg__text', (ns) => ns.some((n) => n.textContent.includes('Please check')));
     const lines = await s.page.$$eval('#chat .so-line[data-code="chat_message"]', (ns) => ns.length);
     ok(!asOwn && lines === 0, 'not as a bubble of the person’s, and with no line over it', JSON.stringify({ asOwn, lines }));
@@ -3807,11 +3807,11 @@ async function chatpeers() {
     await s.page.waitForSelector(out, { timeout: 15000 });
     const to = await s.page.$eval(out, (n) => ({
       who: n.querySelector('.so-peer__who').textContent.trim(), href: n.querySelector('a.so-peer__chat')?.getAttribute('href'),
-      chip: n.querySelector('.so-peer__chip')?.textContent.trim(), text: n.querySelector('.so-peer__text').textContent.trim(),
-      folded: !!n.closest('.so-work'),
+      chip: n.querySelector('.so-peer__chip')?.textContent.trim() || '', text: n.querySelector('.so-peer__text').textContent.trim(),
+      folded: !!n.closest('.so-work'), card: !!n.closest('.ds-card'),
     }));
-    ok(to.who === 'To the agent of Web work' && to.href === '#' + codex && to.chip === 'Delivered' && to.text === 'Please check the login form.'
-      && !to.folded, 'the Claude Code chat shows what its agent sent as a card to the Codex chat, outside the folded work', JSON.stringify(to));
+    ok(to.who === 'To the agent of Web work · Codex' && to.href === '#' + codex && to.chip === '' && to.text === 'Please check the login form.'
+      && !to.folded && !to.card, 'the Claude Code chat shows what its agent sent as a quiet line to the Codex chat, outside the folded work', JSON.stringify(to));
     await shot(s.page, 'chatpeers-sent');
     await openChat(s.page, codex);
     const thread = await answerTo(s, codex, '/thread');
@@ -14225,8 +14225,8 @@ async function chatwithdraw() {
 // chat-auto-retry: a turn that failed on an error worth trying again (a
 // Cloudflare challenge in front of the API) is tried again by the server's
 // clock after its first backoff, some 30 s (server retry.go). The page shows
-// the failure, then Socrates' card "after the turn failed", and the agent's
-// answer to it.
+// the failure, saying once the retry went that Socrates tried again by
+// itself, and the agent's answer, but not the Continue the retry sent.
 async function chatautoretry() {
   const s = await chatServer();
   const { page } = s;
@@ -14235,12 +14235,16 @@ async function chatautoretry() {
     await say(page, '/fail Failed to authenticate. API Error: 403 Attention Required! | Cloudflare');
     const failed = await page.waitForSelector('#chat [data-kind="failed"]', { timeout: 20000 }).then((n) => n.innerText(), () => '');
     ok(/The turn failed\. .*Cloudflare/.test(oneLine(failed)), 'the failure is shown', oneLine(failed));
-    const card = await page.waitForSelector('#chat [data-from="socrates"]', { timeout: 60000 }).then((n) => n.innerText(), () => '');
-    ok(/after the turn failed, not from you/.test(oneLine(card)) && /Continue where you left off\./.test(card),
-      'Socrates’ card says it tried again after the failure', oneLine(card));
     const answered = await page.waitForFunction(() => /you said: Continue where you left off\./.test(document.querySelector('#chat')?.innerText || ''),
-      null, { timeout: 20000 }).then(() => true, () => false);
+      null, { timeout: 80000 }).then(() => true, () => false);
     ok(answered, 'the agent went on', String(answered));
+    const after = await page.$eval('#chat', (n) => ({
+      failed: n.querySelector('[data-kind="failed"]')?.innerText.replace(/\s+/g, ' ').trim() || '',
+      shown: n.querySelectorAll('[data-from="socrates"]').length,
+      mine: [...n.querySelectorAll('.so-msg[data-role="user"]')].some((m) => /Continue where you left off/.test(m.textContent)),
+    }));
+    ok(/Socrates tried again by itself\.$/.test(after.failed) && after.shown === 0 && !after.mine,
+      'the failure says Socrates tried again, and its Continue shows neither as Socrates’ nor as the person’s', JSON.stringify(after));
     ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
   } finally { await s.stop(); }
 }
@@ -16476,12 +16480,11 @@ async function chataccount() {
     ok(await awaitLog(page, 'Switched from Alpha to Beta', 15000), 'Continue with switches', '');
     ok(await awaitLog(page, 'you said: ' + 'Continue where you left off.', 15000), 'and the new account is told to go on', '');
     const marked = await page.$eval('#chat .so-chat__log', (log) => {
-      const card = [...log.querySelectorAll('.so-msg[data-from="socrates"]')].pop();
+      const shown = log.querySelectorAll('.so-msg[data-from="socrates"]').length;
       const mine = [...log.querySelectorAll('.so-msg[data-role="user"]')].some((n) => /Continue where you left off/.test(n.textContent));
-      return !!card && card.dataset.role === 'peer' && /From Socrates/.test(card.textContent)
-        && /after the account switch, not from you/.test(card.textContent) && /Continue where you left off/.test(card.textContent) && !mine;
+      return shown === 0 && !mine ? true : JSON.stringify({ shown, mine });
     }).catch((e) => String(e));
-    ok(marked === true, 'which the chat shows as Socrates’, not as the person’s', String(marked));
+    ok(marked === true, 'which the chat does not show: the switch’s line says it, and it is not the person’s', String(marked));
     await shot(page, 'chat-account-socrates');
     const gone = await page.$('#chat [data-kind="limit"] [data-action="continue-with"]');
     ok(!gone, 'and the card offers nothing more', String(!gone));
@@ -16504,8 +16507,8 @@ async function chataccount() {
     const before = await continues();
     await say(page, '/limit');
     ok(await awaitLog(page, 'Switched from Beta to Gamma', 20000), 'at the next limit the chat moves by itself to the account with the most left', gamma.id);
-    // The message and the agent's "you said:" of it.
-    const told = await page.waitForFunction((was) => (document.querySelector('#chat .so-chat__log')?.innerText.match(/Continue where you left off\./g) || []).length >= was + 2,
+    // The agent's "you said:" of the message (which the chat does not show).
+    const told = await page.waitForFunction((was) => (document.querySelector('#chat .so-chat__log')?.innerText.match(/Continue where you left off\./g) || []).length >= was + 1,
       before, { timeout: 15000 }).then(() => true, () => false);
     ok(told, 'and the turn is sent again there', String(told));
 
@@ -16553,7 +16556,7 @@ async function chataccount() {
     await page.waitForSelector('dialog.ds-dialog [data-when="now"]', { timeout: 5000 });
     await page.click('dialog.ds-dialog [data-when="now"]');
     ok(await awaitLog(page, 'Switched from Alpha to Gamma', 20000), 'Switch now moves a running turn to the other account', '');
-    const carried = await page.waitForFunction((was) => (document.querySelector('#chat .so-chat__log')?.innerText.match(/Continue where you left off\./g) || []).length >= was + 2,
+    const carried = await page.waitForFunction((was) => (document.querySelector('#chat .so-chat__log')?.innerText.match(/Continue where you left off\./g) || []).length >= was + 1,
       before2, { timeout: 15000 }).then(() => true, () => false);
     ok(carried, 'and the new account carries the turn on', String(carried));
     const why = await page.$$eval('#chat [data-kind="account"] .so-info', (n) => n[n.length - 1]?.getAttribute('data-tip') || '');
@@ -16716,7 +16719,7 @@ const ALL = [
   ['chat-poll', 'a chat whose stream never gets through is polled, says so, and shows what is answered; the stream back, the polling stops', chatpoll],
   ['chat-send-now', 'a message waiting behind a turn, sent now: the turn interrupted, the message answered next', chatsendnow],
   ['chat-withdraw', 'a message waiting behind a turn, withdrawn: it says so, and the agent never answers it', chatwithdraw],
-  ['chat-auto-retry', 'a failed turn is tried again by itself, shown as Socrates’ card', chatautoretry],
+  ['chat-auto-retry', 'a failed turn is tried again by itself, its alert says so', chatautoretry],
   ['chat-auto-continue', 'a limit\u2019s card says the chat goes on by itself, and the ⋮ switches that off and on', chatautocontinue],
   ['chat-offline', 'what a chat is told offline (two tabs, a model, an answer), or whose answer was lost, or left across a reload: delivered once; an answer on its way is its line in the chat', chatoffline],
   ['chat-mcp-request', 'an agent asks for an MCP server that is off: the question in Questions, and Switch it on gives the agent the server', chatmcprequest],
@@ -16764,7 +16767,7 @@ const ALL = [
   ['home-devices', 'two devices on one chat\u2019s question: the second follows the first\u2019s answer, is told when its Send crossed it, and a second tab is the same device', homedevices],
   ['home-followup', 'a follow-up asked right after the answer, slower to read than "Answered" lasts', homefollowup],
   ['ask-withdrawn', 'questions counted on the top bar\u2019s Questions as they come and go, one with what waits for it withdrawn by the agent while the dialog shows it: the dialog says why, and nothing offers an answer', askwithdrawn],
-  ['chat-tasks', 'a recurring task: made by the agent\u2019s tool, its run\u2019s update a card in the chat, the fold and the task opened, Pause, Resume, a run opened, Delete', chatTasks],
+  ['chat-tasks', 'a recurring task: made by the agent\u2019s tool, its run\u2019s update a line in the chat, the fold and the task opened, Pause, Resume, a run opened, Delete', chatTasks],
   ['livesession', 'one real chat against the real Claude Code CLI, with no model turn', livesession, { live: true }],
 ];
 

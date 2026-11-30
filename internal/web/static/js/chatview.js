@@ -210,6 +210,8 @@ export function mountChat(ctx) {
   // The parts opened or closed by hand, by key; everything else is drawn in
   // its own default (a reasoning part shut, a group open).
   const open = new Map();
+  // The expandable texts drawn (foldTexts), each with its controller.
+  const foldedTexts = new Map();
   let openRev = 0;
   // The chat whose background jobs dialog is to open once it is read
   // (openJobs).
@@ -518,11 +520,13 @@ export function mountChat(ctx) {
         const withdraw = (waits || message.state === 'queued') && !message.inTurn && !message.answerTo
           && !withdrawing.has(message.id) ? { message: message.id } : null;
         rev = message.rev + ':' + waits + ':' + interrupting + ':' + !!withdraw;
-        // Another chat's agent wrote it: a card that says so, with a link to
-        // that chat, which the sidebar's list may add or take away.
+        // Socrates sent it itself: shown only as far as it tells the person
+        // something. Another chat's agent wrote it: a line that says so,
+        // with a link to that chat, which the sidebar's list may add or
+        // take away.
         if (message.socrates) {
           make = () => socratesMessage({
-            key: entry.key, why: message.socrates, text: message.text,
+            key: entry.key, why: message.socrates, text: message.text, view,
             state: message.state === 'delivered' ? '' : message.state, sendNow: waits && !interrupting, withdraw,
           });
         } else if (message.sender) {
@@ -659,6 +663,20 @@ export function mountChat(ctx) {
   // place puts the entries into the log in order: an entry whose markup did
   // not change is not touched at all, a changed one is patched in place, and
   // only entries that came or went are inserted or removed.
+  function foldTexts(root) {
+    for (const el of root.querySelectorAll('.ds-expandable[data-peer-fold]')) {
+      if (!foldedTexts.has(el)) foldedTexts.set(el, DS.expandable.create(el, { open: view.isOpen(el.dataset.peerFold, false) }));
+    }
+  }
+
+  function unfoldTexts(root) {
+    for (const el of root.querySelectorAll('.ds-expandable[data-peer-fold]')) {
+      const fold = foldedTexts.get(el);
+      if (fold) fold.destroy();
+      foldedTexts.delete(el);
+    }
+  }
+
   function place(entries) {
     const wanted = new Set();
     let at = log.firstElementChild;
@@ -674,7 +692,9 @@ export function mountChat(ctx) {
         drawn.set(entry.key, one);
       }
       if (one.markup !== entry.markup) {
+        unfoldTexts(one.node);
         morph(one.node, entry.markup, ENTRY_MOTION);
+        foldTexts(one.node);
         one.markup = entry.markup;
         for (const field of one.node.querySelectorAll('textarea[data-plan-note]')) {
           if (!field.value) field.value = readPlanNote(field.dataset.planNote);
@@ -685,6 +705,7 @@ export function mountChat(ctx) {
     }
     for (const [key, one] of drawn) {
       if (wanted.has(key)) continue;
+      unfoldTexts(one.node);
       one.node.remove();
       drawn.delete(key);
     }
@@ -1515,6 +1536,17 @@ export function mountChat(ctx) {
     if (!field) return;
     event.preventDefault();
     host.querySelector('[data-action="plan-send"][data-ask="' + CSS.escape(field.dataset.planNote) + '"]')?.click();
+  });
+
+  // A message's text shut to its first lines (chatparts.js peerLine) is
+  // DS's expandable text, whose toggle and state the module writes: it is
+  // made when its entry is drawn and let go before the entry is drawn anew
+  // or goes (the page runs no DS.init that would watch for it). The person
+  // opened or shut it: it stays so when the message is drawn anew. Its
+  // toggle redraws itself, so nothing is drawn now.
+  log.addEventListener('ds:change', (event) => {
+    const fold = event.target instanceof Element ? event.target.dataset.peerFold : '';
+    if (fold && event.detail) open.set(fold, !!event.detail.open);
   });
 
   log.addEventListener('pointerover', warm);

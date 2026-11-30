@@ -2968,7 +2968,9 @@ Asked for by the product owner on 2026-10-25, on branch `ui-simplify`.
   The client_id `auto-retry-<n>-<turn>` carries which retry it is, so the chain lives in the journal
   (the chat's brief keeps the failure and its count, `chatBrief.Failure`) and survives a restart; a
   message of the person's starts a new chain. While a retry is ahead the failure is no news: no
-  push, no verdict. The chat shows the retry as a card "From Socrates", "after the turn failed".
+  push, no verdict. The chat does not show the retry's Continue: the failed turn's alert says "Socrates tried
+  again by itself" once it went (owner, 2026-11-30: Socrates' own messages are shown only as far as they
+  tell the person something).
 - **A limit's card offers every account, not the few with room.** REBUILD §4.3 has one-tap
   "Continue with <account>" buttons for the accounts with room. The card has one "Continue with…"
   instead, a menu of all the agent's accounts in the order to take them (the server's `rank`),

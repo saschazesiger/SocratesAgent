@@ -1,7 +1,7 @@
 /*! Z-Dash 3.3.0 | MIT License | https://github.com/saschazesiger/Z-Dash | bundle "bundle" (ds.bundle.json) */
 /*
  * Z-Dash bundle "bundle" (tools/bundle.mjs; do not edit): window.DS with
- * DS.core, DS.motion, DS.indicator, DS.dom, DS.ripple, DS.icons, DS.position, DS.overlay, DS.a11y, DS.format, DS.store, DS.virtual, DS.dnd, DS.badge, DS.chart, DS.composer, DS.dialog, DS.form, DS.formatted, DS.highlight, DS.code, DS.lightbox, DS.list, DS.listbox, DS.combobox, DS.menu, DS.page, DS.sheet, DS.shell, DS.toast, DS.tooltip and 276 icons.
+ * DS.core, DS.motion, DS.indicator, DS.dom, DS.ripple, DS.icons, DS.position, DS.overlay, DS.a11y, DS.format, DS.store, DS.virtual, DS.dnd, DS.badge, DS.chart, DS.composer, DS.dialog, DS.expandable, DS.form, DS.formatted, DS.highlight, DS.code, DS.lightbox, DS.list, DS.listbox, DS.combobox, DS.menu, DS.page, DS.sheet, DS.shell, DS.toast, DS.tooltip and 276 icons.
  * Icon shapes: Lucide (ISC) and Feather (MIT), see LICENSE.
  * Another bundle or ds.js of the same version on the page adds its modules
  * to the same ZDash.versions[version] object.
@@ -12792,6 +12792,179 @@
       alert: alert,
       prompt: prompt,
       form: form,
+      create: create
+    });
+  });
+
+  add('expandable', ['overflows', 'create'], function () {
+    /*! Z-Dash 3.3.0 | MIT License | https://github.com/saschazesiger/Z-Dash */
+    const define = DS.core.define, emit = DS.core.emit, t = DS.core.t;
+    let uid = 0;
+    function overflows(fullHeight, lineHeight, lines) {
+    if (!(lineHeight > 0) || !(lines > 0)) return false;
+    return fullHeight > lineHeight * (lines + 0.5);
+    }
+    function inlineOf(record) {
+    const box = record.borderBoxSize;
+    const first = Array.isArray(box) || (box && typeof box.length === 'number') ? box[0] : box;
+    return first?.inlineSize ?? record.contentRect.width;
+    }
+    const batches = new WeakMap();
+    function batchOf(view) {
+    let batch = batches.get(view);
+    if (batch) return batch;
+    batch = { dirty: new Set(), all: new Set(), queued: false, owners: new Map(), seen: new WeakMap(), observer: null };
+    if (typeof view.ResizeObserver === 'function') {
+    batch.observer = new view.ResizeObserver((records) => {
+    for (const record of records) {
+    const size = inlineOf(record);
+    const seen = batch.seen.get(record.target);
+    if (seen !== undefined && Math.abs(seen - size) < 0.5) continue;
+    batch.seen.set(record.target, size);
+    const one = batch.owners.get(record.target);
+    if (one) batch.dirty.add(one);
+    }
+    flush(batch);
+    });
+    }
+    view.document?.fonts?.addEventListener?.('loadingdone', () => {
+    for (const one of batch.all) batch.dirty.add(one);
+    flush(batch);
+    });
+    batches.set(view, batch);
+    return batch;
+    }
+    function schedule(batch, one) {
+    batch.dirty.add(one);
+    if (batch.queued) return;
+    batch.queued = true;
+    queueMicrotask(() => {
+    if (batch.queued) flush(batch);
+    });
+    }
+    function flush(batch) {
+    batch.queued = false;
+    const list = [...batch.dirty].filter((one) => one.live());
+    batch.dirty.clear();
+    for (const one of list) one.prepare();
+    for (const one of list) one.read();
+    for (const one of list) one.write();
+    }
+    function controller(el, given, now = false) {
+    const doc = el.ownerDocument;
+    const view = doc.defaultView ?? globalThis;
+    const batch = batchOf(view);
+    const listeners = new Set();
+    const text = el.querySelector('.ds-expandable__text') ?? el;
+    let open = given.open ?? el.getAttribute('data-ds-expandable') === 'open';
+    let live = true;
+    let addedId = false;
+    if (!text.id) {
+    uid += 1;
+    text.id = `ds-expandable-${uid}`;
+    addedId = true;
+    }
+    const toggle = doc.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'ds-link-btn ds-expandable__toggle';
+    toggle.setAttribute('aria-controls', text.id);
+    if (text !== el) text.after(toggle);
+    else el.append(toggle);
+    const linesOf = () => {
+    const read = Number.parseFloat(view.getComputedStyle(el).getPropertyValue('--ds-expandable-lines'));
+    return Number.isFinite(read) && read > 0 ? read : 3;
+    };
+    let long = false;
+    const apply = () => {
+    if (toggle.hidden !== !long) toggle.hidden = !long;
+    const state = long ? (open ? 'open' : 'closed') : null;
+    if (state === null) el.removeAttribute('data-state');
+    else if (el.getAttribute('data-state') !== state) el.setAttribute('data-state', state);
+    toggle.setAttribute('aria-expanded', String(open || !long));
+    const label = t(open ? 'showLess' : 'showMore');
+    if (toggle.textContent !== label) toggle.textContent = label;
+    };
+    const one = {
+    live: () => live,
+    prepare() {
+    el.setAttribute('data-state', 'measuring');
+    },
+    read() {
+    const full = text.scrollHeight;
+    const line = Number.parseFloat(view.getComputedStyle(text).lineHeight) || 0;
+    long = overflows(full, line, linesOf());
+    batch.seen.set(el, el.getBoundingClientRect().width);
+    },
+    write() {
+    apply();
+    },
+    };
+    const measure = () => {
+    if (!live) return;
+    batch.dirty.add(one);
+    flush(batch);
+    };
+    const flip = () => api.set(!open);
+    toggle.addEventListener('click', flip);
+    const watcher = typeof view.MutationObserver === 'function' ? new view.MutationObserver(() => {
+    if (live) schedule(batch, one);
+    }) : null;
+    if (text !== el) watcher?.observe(text, { childList: true, characterData: true, subtree: true });
+    batch.all.add(one);
+    batch.owners.set(el, one);
+    batch.observer?.observe(el);
+    if (now) measure();
+    else schedule(batch, one);
+    const api = {
+    get() {
+    return open;
+    },
+    set(next) {
+    const value = Boolean(next);
+    if (value === open) return;
+    open = value;
+    if (batch.dirty.has(one)) flush(batch);
+    else apply();
+    emit(el, 'change', { open });
+    for (const fn of [...listeners]) fn({ open });
+    },
+    on(type, fn) {
+    if (type !== 'change') return () => {};
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+    },
+    update() {
+    measure();
+    },
+    destroy() {
+    if (!live) return;
+    live = false;
+    watcher?.disconnect();
+    batch.dirty.delete(one);
+    batch.all.delete(one);
+    batch.owners.delete(el);
+    batch.observer?.unobserve(el);
+    toggle.removeEventListener('click', flip);
+    toggle.remove();
+    el.removeAttribute('data-state');
+    if (addedId) text.removeAttribute('id');
+    listeners.clear();
+    },
+    };
+    return api;
+    }
+    define('expandable', {
+    attribute: 'data-ds-expandable',
+    init(el) {
+    return controller(el, {});
+    },
+    });
+    function create(el, options = {}) {
+    return controller(el, options, true);
+    }
+
+    return Object.freeze({
+      overflows: overflows,
       create: create
     });
   });

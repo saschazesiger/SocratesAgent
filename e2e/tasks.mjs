@@ -62,8 +62,8 @@ export async function tasks() {
       const n = document.querySelector('#chat .so-msg[data-from="task"]');
       return n ? n.innerText.replace(/\s+/g, ' ').trim() : null;
     }, null, { timeout: 40000 }).then((h) => h.jsonValue(), () => '');
-    ok(/From the recurring task Qwen watch/.test(card) && /Run 1/.test(card) && /Qwen 4 is out/.test(card),
-      'the run’s update arrives as a card from the task, with its run', card);
+    ok(/Update from Qwen watch · run 1/.test(card) && /Qwen 4 is out/.test(card) && !(await page.$('#chat .so-msg[data-from="task"] .ds-card')),
+      'the run’s update arrives as a line from the task, with its run, its words under it', card);
     const bold = await page.$eval('#chat .so-msg[data-from="task"] .so-peer__text strong', (n) => n.textContent).catch(() => '');
     ok(bold === 'Qwen 4', 'the update is Markdown', bold);
     const answered = await page.waitForFunction(() => /you said: Qwen 4 is out/.test(document.querySelector('#chat .so-chat__log')?.innerText || ''),
@@ -176,10 +176,23 @@ export async function tasks() {
     ok(/Run 2 of a recurring task, started by Socrates/.test(banner) && /“Model news”/.test(banner), 'a run opened from its task says what it is', banner);
     const runLog = await page.waitForFunction(() => {
       const text = document.querySelector('#chat .so-chat__log')?.innerText || '';
-      return /From Socrates/.test(text) ? text : null;
+      return /Run 2 of “Qwen 4 watch” started/.test(text) ? text : null;
     }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => logText(page));
-    ok(/From Socrates/.test(runLog) && /Run 2 of the recurring task “Qwen 4 watch”/.test(runLog), 'its instructions are Socrates’ card, not the person’s', runLog.slice(0, 200));
+    const start = await page.$eval('#chat .so-msg[data-from="socrates"][data-why="task"]', (n) => ({
+      line: n.querySelector('.so-peer__head')?.classList.contains('ds-divider'),
+      state: n.querySelector('.ds-expandable')?.getAttribute('data-state'),
+      toggle: !!n.querySelector('.ds-expandable__toggle:not([hidden])'),
+      mine: !!document.querySelector('#chat .so-msg[data-role="user"]'),
+    })).catch((e) => ({ error: String(e) }));
+    ok(/Run 2 of “Qwen 4 watch” started/.test(runLog) && start.line && start.state === 'closed' && start.toggle && !start.mine,
+      'its instructions are a line of Socrates’, shut under it, not the person’s', JSON.stringify(start) + ' ' + runLog.slice(0, 200));
     await shot(page, 'tasks-run');
+    await page.click('#chat .so-msg[data-why="task"] .ds-expandable__toggle');
+    const opened = await page.waitForFunction(() => document.querySelector('#chat .so-msg[data-why="task"] .ds-expandable')?.getAttribute('data-state') === 'open'
+      && /The task.s instructions/.test(document.querySelector('#chat .so-msg[data-why="task"] .so-peer__text')?.innerText || ''),
+    null, { timeout: 5000 }).then(() => true, () => false);
+    ok(opened, 'Show more opens them whole', String(opened));
+    await shot(page, 'tasks-run-open');
 
     // Back in the chat, Delete takes the task and its runs.
     await page.evaluate((id) => { location.hash = '#' + id; }, chat);

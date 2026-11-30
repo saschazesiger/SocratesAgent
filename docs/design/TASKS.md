@@ -93,10 +93,13 @@ ScheduleWakeup, /loop), which die with the CLI.
   **Stop** and **Delete** (the task, the chats of its runs and its folder), and **Extend** for a task that
   reached its end date. **Edit** turns it into fields: the title, the description, how often, the day it ends,
   the model (the new-chat sheet's picker, the agent's models) and its effort.
-- **An update** is a card from the task (`chatparts.js` `taskCard`): the task by its title (it opens the
-  task), the run with a link to its chat, the text as Markdown.
+- **An update** is a quiet line from the task (`chatparts.js` `taskCard`), not a card: "Update from" the
+  task by its title (it opens the task) and the run with a link to its chat, and under it the text as
+  Markdown, shut to its first three lines with Show more.
 - **A run** opened says what it is, above its composer ("Run 2 of a recurring task, started by Socrates"),
-  with **Open the task**; its instructions are a card from Socrates. The sidebar and Home leave runs out
+  with **Open the task**; its instructions are a line of Socrates' ("Run 2 of “…” started") with them
+  shut under it, and the question to a run that said nothing a line "Socrates asked the run for its news"
+  with the question behind its "i". The sidebar and Home leave runs out
   (`session.js` `listed`).
 
 The session list carries each chat's tasks in their list view (`sessionView.recurring`); a change to a task

@@ -1216,21 +1216,44 @@ export function sentOf(part) {
   };
 }
 
-// The chip a message to another chat carries, by how it went.
+// The chip a message to another chat carries while it is not delivered;
+// a delivered one is a quiet line without one.
 const SENT_CHIP = {
   sending: html`<span class="ds-status ds-status--running so-peer__chip">${raw(icon('clock', 16))}<span>Sending</span></span>`,
-  sent: html`<span class="ds-status ds-tone-success so-peer__chip">${raw(icon('check', 16))}<span>Delivered</span></span>`,
   failed: html`<span class="ds-status ds-tone-error so-peer__chip">${raw(icon('alertCircle', 16))}<span>Not delivered</span></span>`,
 };
 
 /**
+ * peerLine is a message that is neither the person's nor the agent's answer
+ * - between the agents of two chats, an update of a recurring task, the
+ * start of a task's run - as the chat shows it: not a card but a quiet line
+ * that says who (`glyph`, `who`, a chip of how it went), and under it the
+ * words as Markdown, shut to their first lines until opened (DS's
+ * expandable text, `fold` the key its open state is kept under). Between
+ * messages the line is a divider; in an answer (`inAnswer`) it is a row, as
+ * the agent's notices there are.
+ */
+function peerLine({ key, dir, glyph, who, chip = '', text = '', error = '', fold, view, inAnswer = false }) {
+  // The expandable's toggle and its state are the system's, which a morph
+  // would strip: chatview.js makes it once the entry is drawn and lets it
+  // go before the entry is drawn anew (foldTexts), and it starts as the
+  // person left it (kept on ds:change). Without that (a job's dialog) the
+  // whole text shows.
+  const open = !!(fold && view && view.isOpen && view.isOpen(fold, false));
+  const head = inAnswer || chip ? 'so-line so-peer__row so-peer__head' : 'ds-divider ds-divider--label so-line so-peer__head';
+  return html`<section class="so-peer" data-ds-key="${key}" data-dir="${dir}"><div class="${head}">${glyph}<span class="so-line__text so-peer__who">${who}</span>${chip}</div>${
+    text ? html`<div class="ds-expandable so-peer__body" data-ds-key="body" data-ds-expandable="${open ? 'open' : ''}" data-peer-fold="${fold || ''}"><div class="ds-expandable__text so-md so-peer__text">${markdown(text)}</div></div>` : ''
+  }${error ? html`<p class="so-peer__error ds-meta">${error}</p>` : ''}</section>`;
+}
+
+/**
  * peerCard is a message between the agents of two chats: who it is from or
  * to - the other chat, by its title, a link to it while it is there, and its
- * agent - and what it says, as Markdown. It is never a bubble of the
- * person's: an agent wrote it. `dir` is 'from' (it came to this chat) or
- * 'to' (this chat's agent sent it).
+ * agent - and what it says. It is never a bubble of the person's: an agent
+ * wrote it. `dir` is 'from' (it came to this chat) or 'to' (this chat's
+ * agent sent it).
  */
-function peerCard({ key, dir, chat, title, harness, harnessLabel, text, chip = '', error = '', view, extra = '' }) {
+function peerCard({ key, dir, chat, title, harness, harnessLabel, text, chip = '', error = '', view, fold, inAnswer = false }) {
   const other = chat && view && view.peerChat ? view.peerChat(chat) : null;
   const name = (other && other.title) || title || 'another chat';
   const agentId = (other && other.harness) || harness || '';
@@ -1238,33 +1261,29 @@ function peerCard({ key, dir, chat, title, harness, harnessLabel, text, chip = '
   const where = other
     ? html`<a class="so-peer__chat" href="${'#' + chat}" data-tip="Open this chat">${name}</a>`
     : html`<span class="so-peer__chat">${name}</span>`;
-  return html`<section class="ds-card so-peer" data-ds-key="${key}" data-dir="${dir}"><div class="ds-card__row"><h3 class="ds-card__title so-peer__title">${
-    agentId ? raw(agentMarkHtml(agentId, 20)) : raw(icon('users', 18))
-  }<span class="so-peer__who">${dir === 'from' ? 'From the agent of ' : 'To the agent of '}${where}</span></h3>${chip}</div>${
-    html`<p class="so-peer__meta ds-meta">${raw(icon(dir === 'from' ? 'chat' : 'send', 16))}<span>${
-      (agentName ? agentName + ' · ' : '') + (dir === 'from' ? 'a message to this chat’s agent, not from you' : 'sent by this chat’s agent')
-    }</span></p>`
-  }${text ? html`<div class="so-md so-peer__text">${markdown(text)}</div>` : ''}${
-    error ? html`<p class="so-peer__error ds-meta">${error}</p>` : ''
-  }${extra}</section>`;
+  const who = html`${dir === 'from' ? 'From the agent of ' : 'To the agent of '}${where}${agentName ? ' · ' + agentName : ''}`;
+  return peerLine({
+    key, dir, glyph: agentId ? raw(agentMarkHtml(agentId, 16)) : raw(icon('users', 16)), who, chip, text, error, fold, view, inAnswer,
+  });
 }
 
 /**
  * peerMessage is a message another chat's agent sent this one
- * (send_to_chat): a card that says so, on the agent's side of the chat,
- * rather than a bubble of the person's. While it waits behind a running
- * turn it says so, and offers Send now as the person's own message does.
+ * (send_to_chat), or an update of one of this chat's recurring tasks: a
+ * line that says so (peerLine), never a bubble of the person's. While it
+ * waits behind a running turn it says so, and offers Send now as the
+ * person's own message does.
  */
 export function peerMessage({ key, sender, text, state, view, sendNow = false, withdraw = null }) {
   const waiting = peerQueue(state, sendNow, withdraw);
   if (sender.task) {
     return html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-from="task" data-state="${state || 'delivered'}">${taskCard({
-      key: key + ':card', sender, text, view,
+      key: key + ':card', sender, text, view, fold: 'peer:' + key,
     })}${waiting}</article>`;
   }
   return html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-state="${state || 'delivered'}">${peerCard({
     key: key + ':card', dir: 'from', chat: sender.chat, title: sender.title, harness: sender.harness,
-    harnessLabel: sender.harnessLabel, text: String(text || '').replace(FROM_CHAT, ''), view,
+    harnessLabel: sender.harnessLabel, text: String(text || '').replace(FROM_CHAT, ''), view, fold: 'peer:' + key,
   })}${waiting}</article>`;
 }
 
@@ -1274,17 +1293,17 @@ export function peerMessage({ key, sender, text, state, view, sendNow = false, w
  * title, which opens it, the run with a link to its chat while that is there,
  * and what it says.
  */
-function taskCard({ key, sender, text, view }) {
+function taskCard({ key, sender, text, view, fold }) {
   const run = sender.chat && view && view.peerChat ? view.peerChat(sender.chat) : null;
-  const meta = sender.run
-    ? html`${run ? html`<a class="so-peer__chat" href="${'#' + sender.chat}" data-tip="Open this run">${'Run ' + sender.run}</a>` : 'Run ' + sender.run}<span>${' · an update to this chat’s agent, not from you'}</span>`
-    : html`<span>Socrates about the task, to this chat’s agent</span>`;
-  return html`<section class="ds-card so-peer" data-ds-key="${key}" data-dir="from"><div class="ds-card__row"><h3 class="ds-card__title so-peer__title">${raw(icon('repeat', 18))}<span class="so-peer__who">From the recurring task <button class="ds-btn ds-btn--text ds-sm so-peer__task" type="button" data-action="task" data-task="${sender.task}">${sender.title || 'a task'}</button></span></h3></div><p class="so-peer__meta ds-meta">${raw(icon('chat', 16))}${meta}</p>${
-    text ? html`<div class="so-md so-peer__text">${markdown(text)}</div>` : ''
-  }</section>`;
+  const task = html`<button class="ds-btn ds-btn--text ds-sm so-peer__task" type="button" data-action="task" data-task="${sender.task}" data-tip="Open the task">${sender.title || 'a task'}</button>`;
+  const where = !sender.run ? ''
+    : run ? html` · <a class="so-peer__chat" href="${'#' + sender.chat}" data-tip="Open this run">${'run ' + sender.run}</a>`
+      : ' · run ' + sender.run;
+  const who = sender.run ? html`Update from ${task}${where}` : html`Socrates about ${task}`;
+  return peerLine({ key, dir: 'from', glyph: raw(icon('repeat', 16)), who, text, fold, view });
 }
 
-// peerQueue is where a card's message is while it is not the agent's yet,
+// peerQueue is where a line's message is while it is not the agent's yet,
 // and Send now and Withdraw while it waits behind a running turn.
 function peerQueue(state, sendNow, withdraw) {
   const chip = USER_STATE[state];
@@ -1295,34 +1314,52 @@ function peerQueue(state, sendNow, withdraw) {
   }</div>` : '';
 }
 
-// Why Socrates sent the agent a message itself (chatfold.js fromSocrates).
+// What a Continue Socrates sends by itself says while it waits
+// (chatfold.js fromSocrates). Once the agent has it, the line before it
+// says it all: the switch's line, the limit's alert, the failed turn's.
 const SOCRATES_WHY = {
-  switch: 'after the account switch',
-  limit: 'after the limit renewed',
-  retry: 'after the turn failed',
-  task: 'to start this run of a recurring task',
+  switch: 'Socrates goes on after the account switch',
+  limit: 'Socrates goes on after the limit renewed',
+  retry: 'Socrates tries the failed turn again',
 };
 
+// The first line of a run's instructions (chattools.RunPrompt).
+const RUN_HEAD = /^Run (\d+) of the recurring task “([^”\n]*)”[^\n]*\n+/;
+
 /**
- * socratesMessage is a message Socrates sent the agent itself - go on after
- * an account switch, a renewed limit or a failed turn, start stopped
- * background work again -
- * as a card of Socrates' on the agent's side, as another chat's is, never a
- * bubble of the person's.
+ * socratesMessage is a message Socrates sent the agent itself, shown only
+ * as far as it tells the person something: a run's start as a line with its
+ * instructions shut under it, the question to a run that said nothing as a
+ * line with the question behind its "i", and a Continue (after an account
+ * switch, a renewed limit or a failed turn) not at all once the agent has
+ * it - only while it waits, as a line with where it is.
  */
-export function socratesMessage({ key, why, text, state, sendNow = false, withdraw = null }) {
-  return html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-from="socrates" data-state="${state || 'delivered'}"><section class="ds-card so-peer" data-ds-key="${key + ':card'}" data-dir="from"><div class="ds-card__row"><h3 class="ds-card__title so-peer__title">${raw(icon('sync', 18))}<span class="so-peer__who">From Socrates</span></h3></div><p class="so-peer__meta ds-meta">${raw(icon('chat', 16))}<span>${
-    'Sent to the agent ' + (SOCRATES_WHY[why] || '') + ', not from you'
-  }</span></p>${text ? html`<div class="so-md so-peer__text">${markdown(text)}</div>` : ''}</section>${peerQueue(state, sendNow, withdraw)}</article>`;
+export function socratesMessage({ key, why, text, state, view = null, sendNow = false, withdraw = null }) {
+  const waiting = peerQueue(state, sendNow, withdraw);
+  const article = (inner) => html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-from="socrates" data-why="${why}" data-state="${state || 'delivered'}">${inner}${waiting}</article>`;
+  if (why === 'task') {
+    const words = String(text || '');
+    const head = RUN_HEAD.exec(words);
+    const who = head ? 'Run ' + head[1] + ' of “' + head[2] + '” started' : 'This run of a recurring task started';
+    return article(peerLine({
+      key: key + ':card', dir: 'from', glyph: raw(icon('repeat', 16)), who, text: head ? words.slice(head[0].length) : words,
+      fold: 'peer:' + key, view,
+    }));
+  }
+  if (why === 'ask') {
+    return article(html`<div class="ds-divider ds-divider--label so-line" data-ds-key="${key + ':line'}">${raw(icon('repeat', 16))}<span class="so-line__text">Socrates asked the run for its news</span>${infoButton([text], 'What Socrates asked')}</div>`);
+  }
+  if (!waiting) return '';
+  return article(html`<div class="ds-divider ds-divider--label so-line" data-ds-key="${key + ':line'}">${raw(icon('sync', 16))}<span class="so-line__text">${SOCRATES_WHY[why] || 'Socrates goes on'}</span></div>`);
 }
 
 // sentMessage is a send_to_chat call in the answer: the message it carried,
-// as the card the other chat shows it in, with how it went.
+// as the line the other chat shows it in, with how it went.
 function sentMessage(part, view) {
   const sent = sentOf(part);
   return html`<div class="so-part" data-ds-key="${'p:' + part.id}" data-kind="sent">${peerCard({
     key: 'card', dir: 'to', chat: sent.chat, title: sent.title, harnessLabel: sent.harnessLabel,
-    text: sent.text, chip: SENT_CHIP[sent.state], error: sent.error, view,
+    text: sent.text, chip: SENT_CHIP[sent.state] || '', error: sent.error, view, fold: 'sent:' + part.id, inAnswer: true,
   })}</div>`;
 }
 
@@ -2252,7 +2289,11 @@ export function lineHtml(entry, view) {
         // An agent that died mid-turn is said in plain words; how it died
         // (the CLI's exit, a signal) is the "i"'s (agenthost cliExited).
         const died = /^The agent exited during the turn: ([\s\S]+)$/.exec(String(l.text || ''));
-        const words = died ? 'The agent stopped during the turn. The next message starts it again.' : 'The turn failed.' + (l.text ? ' ' + l.text : '');
+        // Socrates tried it again by itself (server retry.go): the alert
+        // says so, and the retry's Continue is not shown (socratesMessage).
+        const words = died
+          ? (l.retried ? 'The agent stopped during the turn. Socrates started it again by itself.' : 'The agent stopped during the turn. The next message starts it again.')
+          : 'The turn failed.' + (l.text ? ' ' + l.text : '') + (l.retried ? ' Socrates tried again by itself.' : '');
         return html`<div class="ds-alert ds-tone-error so-line-alert" data-ds-key="${key}" data-kind="failed" role="alert">${raw(icon('alertCircle', 20))}<span class="ds-alert__text">${words}</span>${infoButton([died ? died[1] : '', l.code ? 'code ' + l.code : '', ...silentTurnFacts(l.turn, view)], 'Error details')}</div>`;
       }
       return html`<div class="ds-divider ds-divider--label so-line" data-ds-key="${key}" data-kind="interrupted">${raw(icon('ban', 16))}<span class="so-line__text">Interrupted</span>${infoButton(silentTurnFacts(l.turn, view), 'Usage of this answer')}</div>`;

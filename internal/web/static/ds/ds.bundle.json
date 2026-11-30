@@ -7,13 +7,13 @@
   "files": {
     "css": {
       "file": "ds.bundle.css",
-      "bytes": 463648,
-      "gzip": 67921
+      "bytes": 464143,
+      "gzip": 67983
     },
     "js": {
       "file": "ds.bundle.js",
-      "bytes": 859155,
-      "gzip": 207693
+      "bytes": 864792,
+      "gzip": 208929
     },
     "properties": {
       "file": "properties.css",
@@ -256,6 +256,12 @@
       "gzip": 300
     },
     {
+      "name": "expandable",
+      "reason": "static/js/chatparts.js:1245 ds-expandable",
+      "bytes": 495,
+      "gzip": 280
+    },
+    {
       "name": "composer",
       "reason": "static/js/transfer.js:207 data-ds-dragover",
       "bytes": 7077,
@@ -356,6 +362,10 @@
       "reason": "needed by dialog"
     },
     {
+      "name": "expandable",
+      "reason": "static/js/chatview.js:668 DS.expandable.create"
+    },
+    {
       "name": "form",
       "reason": "needed by form"
     },
@@ -427,7 +437,7 @@
     },
     {
       "name": "arrowDown",
-      "reason": "static/js/chatview.js:276"
+      "reason": "static/js/chatview.js:278"
     },
     {
       "name": "chevronDown",
@@ -443,7 +453,7 @@
     },
     {
       "name": "chevronLeft",
-      "reason": "static/js/chatparts.js:1828"
+      "reason": "static/js/chatparts.js:1865"
     },
     {
       "name": "chevronFirst",
@@ -599,7 +609,7 @@
     },
     {
       "name": "volume",
-      "reason": "static/js/chatparts.js:2128"
+      "reason": "static/js/chatparts.js:2165"
     },
     {
       "name": "mail",
@@ -759,7 +769,7 @@
     },
     {
       "name": "user",
-      "reason": "static/js/chatparts.js:2220"
+      "reason": "static/js/chatparts.js:2257"
     },
     {
       "name": "users",
@@ -1287,7 +1297,7 @@
     },
     {
       "name": "repeat",
-      "reason": "static/js/chatparts.js:1282"
+      "reason": "static/js/chatparts.js:1303"
     },
     {
       "name": "arrowUpRight",
@@ -1548,7 +1558,7 @@
     "ds-card": "static/admin.html:104",
     "ds-card--elevated": "static/login.html:31",
     "ds-card--interactive": "static/js/askdialog.js:964",
-    "ds-card__action": "static/js/chatparts.js:1614",
+    "ds-card__action": "static/js/chatparts.js:1651",
     "ds-card__more": "static/js/admingithub.js:229",
     "ds-card__row": "static/admin.html:140",
     "ds-card__section": "static/admin.html:257",
@@ -1624,6 +1634,8 @@
     "ds-empty__disc": "static/costs.html:62",
     "ds-empty__text": "static/costs.html:64",
     "ds-empty__title": "static/costs.html:63",
+    "ds-expandable": "static/js/chatparts.js:1245",
+    "ds-expandable__text": "static/js/chatparts.js:1245",
     "ds-facts": "static/js/adminmcp.js:544",
     "ds-facts--rows": "static/js/adminmcp.js:544",
     "ds-facts--stacked": "static/js/chatparts.js:710",
@@ -1701,11 +1713,11 @@
     "ds-pressable--inset": "static/js/boards.js:177",
     "ds-pressable--lg": "static/js/session.js:1324",
     "ds-progress": "static/admin.html:405",
-    "ds-progress--flat": "static/js/chatparts.js:1573",
+    "ds-progress--flat": "static/js/chatparts.js:1610",
     "ds-progress--indeterminate": "static/admin.html:405",
     "ds-progress__bar": "static/admin.html:407",
     "ds-progress__detail": "static/js/statusmodal.js:154",
-    "ds-progress__label": "static/js/chatparts.js:1573",
+    "ds-progress__label": "static/js/chatparts.js:1610",
     "ds-progress__track": "static/admin.html:406",
     "ds-prose": "static/js/mcpview.js:138",
     "ds-prose--dense": "static/js/mcpview.js:138",
@@ -1782,8 +1794,8 @@
   },
   "unknown": [
     "static/index.html:180 module DS.ds",
-    "static/js/chatparts.js:1476 icon background",
-    "static/js/chatparts.js:1623 icon stop",
+    "static/js/chatparts.js:1513 icon background",
+    "static/js/chatparts.js:1660 icon stop",
     "static/js/home.js:354 icon waiting"
   ]
 }

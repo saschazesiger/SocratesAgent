@@ -243,18 +243,22 @@ function fromChat(ev) {
 // A message Socrates sent the agent itself, not the person: the Continue or
 // the restart of an account switch (client_id "<switch>:continue") and the
 // Continue after a limit renewed ("auto-continue-…") and after a failed turn
-// ("auto-retry-…", server retry.go), and the instructions that start a run
-// of a recurring task ("task-<task>-run-<n>", server tasks.go). It is a card of Socrates'
-// (chatparts.js socratesMessage) that says why, so the notice before it
-// says nothing more.
+// ("auto-retry-…", server retry.go), the instructions that start a run of a
+// recurring task ("task-<task>-run-<n>", server tasks.go) and the question
+// to a run that said nothing ("task-<task>-run-<n>-ask"). The chat shows
+// what the person needs of them (chatparts.js socratesMessage): a Continue
+// nothing (the line before it says it), a retry the failed turn's alert, a
+// run's start and the question a quiet line. So the notice before it says
+// nothing either.
 const SOCRATES_SENT = { switch_message: 'switch', auto_continued: 'limit', auto_retried: 'retry', task_run: 'task' };
 
-// fromSocrates is why Socrates sent a user message: 'switch', 'limit' or
-// 'retry', 'task', or '' for one of the person's or another chat's.
+// fromSocrates is why Socrates sent a user message: 'switch', 'limit',
+// 'retry', 'task' or 'ask', or '' for one of the person's or another chat's.
 function fromSocrates(ev) {
   if (ev.role !== 'user') return '';
   const id = String(ev.client_id || '');
-  if (/^task-.+-run-\d+(-ask)?$/.test(id) && !ev.sender) return 'task';
+  if (/^task-.+-run-\d+-ask$/.test(id) && !ev.sender) return 'ask';
+  if (/^task-.+-run-\d+$/.test(id) && !ev.sender) return 'task';
   if (id.endsWith(':continue')) return 'switch';
   if (id.startsWith('auto-continue-')) return 'limit';
   if (id.startsWith('auto-retry-')) return 'retry';
@@ -272,6 +276,15 @@ function lastLine(chat, kind) {
     if (one.type === 'line' && one.line.kind === kind) return one;
   }
   return null;
+}
+
+// retried marks the newest failed turn's line as one Socrates tried again
+// by itself (chatparts.js lineHtml).
+function retried(chat) {
+  const last = lastLine(chat, 'turn');
+  if (!last || last.line.outcome !== 'failed' || last.line.retried) return;
+  last.line.retried = true;
+  last.rev = ++chat.rev;
 }
 
 // onAccount is the chat on another account from now on: the usage windows
@@ -417,6 +430,8 @@ export function apply(chat, ev) {
         socrates: fromSocrates(ev), ...fromChat(ev),
       };
       chat.messages.set(message.id, message);
+      // A retry is said by the failed turn's alert, not a line of its own.
+      if (message.socrates === 'retry') retried(chat);
       // What the person says is the newest word; an answer goes above what
       // the person sent that the agent has not taken up yet.
       const entry = { key: 'm:' + message.id, type: 'message', id: message.id };

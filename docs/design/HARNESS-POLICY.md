@@ -418,12 +418,14 @@ Socrates' own MCP server (`internal/agent/chattools`).
   delivered, or will be once the other agent's turn ends or its agent has
   started, and that the answer comes as the next message: end the turn,
   never poll.
-- **In the chat** a message from another chat's agent is a card on the
-  agent's side (`chatparts.js` `peerMessage`): from the agent of which chat
-  (a link to it), which agent, the text as Markdown - never the person's
-  bubble. What this chat's agent sent is the same card, "To the agent of",
-  with how it went (Delivered, Sending, Not delivered), standing outside the
-  folded work; `list_chats` and `read_chat` are rows named for what they
+- **In the chat** a message from another chat's agent is a quiet line, not
+  a card (`chatparts.js` `peerMessage`, `peerLine`): the divider says from
+  the agent of which chat (a link to it) and which agent, and under it the
+  text as Markdown, shut to its first three lines with Show more (DS's
+  expandable text) - never the person's bubble. What this chat's agent sent
+  is the same line, "To the agent of", a row in the answer that carries a
+  chip only while it is not delivered (Sending, Not delivered), standing
+  outside the folded work; `list_chats` and `read_chat` are rows named for what they
   did. A journal from before the sender was kept apart is read from the
   line it opens with.
 - **The brake.** A chat sends at most 40 messages an hour

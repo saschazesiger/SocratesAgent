@@ -381,8 +381,10 @@ this host started on the new account), or, with `continue`, `limited` or `interr
 agent has taken nothing up since: a second "Continue with", one from another device or an
 automatic switch on top of one by hand does not make the agent continue twice. Every message a switch sends (the restart, the
 continue) has `notice{switch_message}` right before it and a `client_id` ending in `:continue`: the chat
-shows it as a card "From Socrates" on the agent's side, as it shows another chat's message, never
-as the person's bubble (so are the Continue after a limit renewed, `auto-continue-…`, and the one after a failed turn, `auto-retry-…`). An `after_turn` switch also waits for
+never shows it as the person's bubble, and once the agent has it not at all - the switch's line says it
+(so are the Continue after a limit renewed, `auto-continue-…`, which the limit's alert announces, and the
+one after a failed turn, `auto-retry-…`, which the failed turn's alert then says: "Socrates tried again by
+itself"). While one waits it is a quiet line with where it is (`chatparts.js` `socratesMessage`). An `after_turn` switch also waits for
 the background work, so that it stops nothing and sends nothing: the agent goes on as if nothing
 had happened - unless the limit stops the agent first: then the switch is made at once, background
 work or not (only the other account can carry the agent on; a shell left running would hold the
