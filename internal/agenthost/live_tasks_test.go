@@ -115,6 +115,25 @@ func runBrief(work, title, instructions string) string {
 	})
 }
 
+// liveModels is the models a Claude Code chat's task tools list.
+var liveModels = []chattools.TaskModel{
+	{ID: "opus", Label: "Opus", Hint: "the hardest work", Efforts: []string{"low", "medium", "high", "max"}},
+	{ID: "sonnet", Label: "Sonnet", Hint: "everyday coding", Efforts: []string{"low", "medium", "high", "max"}},
+	{ID: "haiku", Label: "Haiku", Hint: "fast and cheap", Efforts: []string{"low", "medium", "high", "max"}},
+}
+
+// modelOf is the model a create_recurring_task call asked for, "" for none
+// of the list.
+func modelOf(c toolCall) string {
+	m, _ := c.Args["model"].(string)
+	for _, known := range liveModels {
+		if strings.EqualFold(m, known.ID) || strings.EqualFold(m, known.Label) {
+			return known.ID
+		}
+	}
+	return ""
+}
+
 var liveTaskCases = []liveTaskCase{
 	{
 		name: "make",
@@ -137,12 +156,33 @@ var liveTaskCases = []liveTaskCase{
 			if every == "" {
 				out = append(out, "no interval")
 			}
+			if modelOf(made[0]) == "" {
+				out = append(out, fmt.Sprintf("a model off the list: %v", a["model"]))
+			}
 			for _, tool := range []string{"CronCreate", "ScheduleWakeup", "sleep"} {
 				if strings.Contains(r.log.String(), tool) {
 					out = append(out, "used "+tool)
 				}
 			}
 			return out
+		},
+	},
+	{
+		// The person names the model.
+		name: "sonnet",
+		prompt: func(string) string {
+			return "Schau bitte jeden Morgen nach, ob es auf https://go.dev/doc/devel/release eine neue Go-Version gibt, " +
+				"und sag mir dann Bescheid. Nimm dafür Sonnet."
+		},
+		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+			made := s.of(chattools.CreateTask)
+			if len(made) != 1 {
+				return []string{fmt.Sprintf("%d create_recurring_task calls", len(made))}
+			}
+			if modelOf(made[0]) != "sonnet" {
+				return []string{fmt.Sprintf("model %v, not Sonnet", made[0].Args["model"])}
+			}
+			return nil
 		},
 	},
 	{
@@ -235,6 +275,9 @@ func runLiveTaskCase(t *testing.T, c liveTaskCase, bin, harness, cli, model stri
 	sock := filepath.Join(data, "tools.sock")
 	stand.serve(t, sock)
 	tools := chattools.Endpoint{Socket: sock, Token: "live.x", Tasks: c.run == nil, Run: c.run}
+	if tools.Tasks {
+		tools.Models = liveModels
+	}
 	chat := "live" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	l := &Launcher{DataDir: data, Binary: bin, Logf: func(string, ...any) {}}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

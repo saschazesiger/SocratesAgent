@@ -24,6 +24,7 @@ package server
 //	POST   /api/tasks/{id}/pause     → {"task"}
 //	POST   /api/tasks/{id}/resume    → {"task"}  its next run now
 //	POST   /api/tasks/{id}/stop      → {"task"}  for good; a run going on is stopped
+//	PATCH  /api/tasks/{id}           → {"task"}  title, instructions, every, model, effort
 //	DELETE /api/tasks/{id}           → 204       the task, its runs' chats and its folder
 
 import (
@@ -39,6 +40,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -769,6 +771,7 @@ type taskArgs struct {
 	Every        string `json:"every"`
 	FirstRunIn   string `json:"first_run_in"`
 	Model        string `json:"model"`
+	Effort       string `json:"effort"`
 	Paused       *bool  `json:"paused"`
 	Reason       string `json:"reason"`
 	Text         string `json:"text"`
@@ -866,8 +869,13 @@ func (s *Server) createTask(row *store.Session, a taskArgs) chattools.Response {
 			model, effort = sum.Model, sum.Effort
 		}
 	}
-	if m := strings.TrimSpace(a.Model); m != "" && m != model {
-		model, effort = m, ""
+	if strings.TrimSpace(a.Model) != "" || strings.TrimSpace(a.Effort) != "" {
+		if strings.TrimSpace(a.Model) == "" {
+			a.Model = model
+		}
+		if model, effort, err = s.taskModel(row.Harness, a.Model, a.Effort); err != nil {
+			return fail(err.Error())
+		}
 	}
 	id := newTaskID()
 	workdir, err := harnesses.ResolveWorkdir(settings, harnesses.WorkdirDynamic, "", "task", id[len("task_"):])
@@ -992,52 +1000,194 @@ func (s *Server) changeTask(row *store.Session, a taskArgs) chattools.Response {
 	if refused != "" {
 		return fail(refused)
 	}
-	if !current.Live() {
-		return fail("The task is " + current.State + ": it does not run any more. Make a new one instead.")
-	}
-	var every time.Duration
-	if strings.TrimSpace(a.Every) != "" {
-		var err error
-		if every, err = checkEvery(a.Every); err != nil {
-			return fail("every: " + err.Error() + ".")
-		}
-	}
-	instructions := strings.TrimSpace(a.Instructions)
-	if len([]rune(instructions)) > chattools.MaxInstructions {
-		return fail(fmt.Sprintf("The instructions are longer than %d characters.", chattools.MaxInstructions))
-	}
-	if a.Paused != nil && !*a.Paused && current.AutoPaused && instructions == "" {
+	if a.Paused != nil && !*a.Paused && current.AutoPaused && strings.TrimSpace(a.Instructions) == "" {
 		return fail("Socrates paused this task because its runs failed. Resume it only with new instructions that fix " +
 			"what failed, or leave it to the person (they resume it in the chat).")
 	}
-	t, err := s.store.UpdateTask(current.ID, func(t *store.Task) error {
-		if title := flat(a.Title); title != "" {
+	t, err := s.editTask(current.ID, taskEdit{Title: a.Title, Instructions: a.Instructions, Every: a.Every, Model: a.Model,
+		Effort: a.Effort, Paused: a.Paused}, "Paused by the agent of its chat.")
+	if err != nil {
+		return fail(err.Error())
+	}
+	return chattools.Response{Text: fmt.Sprintf("Changed the recurring task “%s” (id %s): it is %s and runs %s on %s.",
+		t.Title, t.ID, taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model))}
+}
+
+// taskEdit is a change to a task, by its agent's tool or the person's form:
+// what is empty stays as it is.
+type taskEdit struct {
+	Title        string `json:"title"`
+	Instructions string `json:"instructions"`
+	Every        string `json:"every"`
+	Model        string `json:"model"`
+	Effort       string `json:"effort"`
+	Paused       *bool  `json:"paused"`
+}
+
+// errEdit is a change refused for what it asks, in words for whoever asked.
+type errEdit struct{ text string }
+
+func (e errEdit) Error() string { return e.text }
+
+// editTask checks a change and makes it. A task that ended takes none.
+func (s *Server) editTask(id string, e taskEdit, pausedBy string) (store.Task, error) {
+	current, err := s.store.GetTask(id)
+	if err != nil {
+		return current, errEdit{"There is no such task."}
+	}
+	if !current.Live() {
+		return current, errEdit{"The task is " + current.State + ": it does not run any more. Make a new one instead."}
+	}
+	var every time.Duration
+	if strings.TrimSpace(e.Every) != "" {
+		if every, err = checkEvery(e.Every); err != nil {
+			return current, errEdit{"every: " + err.Error() + "."}
+		}
+	}
+	instructions := strings.TrimSpace(e.Instructions)
+	if len([]rune(instructions)) > chattools.MaxInstructions {
+		return current, errEdit{fmt.Sprintf("The description is longer than %d characters.", chattools.MaxInstructions)}
+	}
+	model, effort := current.Model, current.Effort
+	if strings.TrimSpace(e.Model) != "" || strings.TrimSpace(e.Effort) != "" {
+		want := strings.TrimSpace(e.Model)
+		if want == "" {
+			want = current.Model
+		}
+		if model, effort, err = s.taskModel(current.Harness, want, e.Effort); err != nil {
+			return current, errEdit{err.Error()}
+		}
+	}
+	t, err := s.store.UpdateTask(id, func(t *store.Task) error {
+		if title := flat(e.Title); title != "" {
 			t.Title = cutRunes(title, taskTitleRunes)
 		}
 		if instructions != "" {
 			t.Instructions = instructions
 		}
-		if m := strings.TrimSpace(a.Model); m != "" && m != t.Model {
-			t.Model, t.Effort = m, ""
-		}
+		t.Model, t.Effort = model, effort
 		if every > 0 {
 			t.EveryS = int64(every / time.Second)
 			if t.State == store.TaskActive {
 				t.NextRunAt = s.tasks.nextAfterChange(t)
 			}
 		}
-		if a.Paused != nil {
-			s.tasks.setPaused(t, *a.Paused, "Paused by the agent of its chat.")
+		if e.Paused != nil {
+			s.tasks.setPaused(t, *e.Paused, pausedBy)
 		}
 		return nil
 	})
 	if err != nil {
-		return fail(err.Error())
+		return t, err
 	}
 	s.tasks.poke()
 	s.events.poke()
-	return chattools.Response{Text: fmt.Sprintf("Changed the recurring task “%s” (id %s): it is %s and runs %s on %s.",
-		t.Title, t.ID, taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model))}
+	return t, nil
+}
+
+// taskModels is the models a task of the harness may run on, as the agent is
+// told about them: the person's favourites first, then what the agent
+// reported. None when the catalogue does not know (Codex lists none).
+func (s *Server) taskModels(harness string, wait bool) []harnesses.Model {
+	if s.catalog == nil {
+		return nil
+	}
+	snap, ok := s.catalog.Cached()
+	if !ok && wait {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		snap = s.catalog.Get(ctx)
+		cancel()
+	}
+	a, found := snap.Agent(harness)
+	if !found {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []harnesses.Model
+	for _, list := range [][]harnesses.Model{a.Picks, a.Models} {
+		for _, m := range list {
+			if m.ID != "" && !seen[m.ID] {
+				seen[m.ID] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
+// toolModels is taskModels as the chat tools carry them, cut to what the
+// tool's description lists and a little more.
+func (s *Server) toolModels(harness string) []chattools.TaskModel {
+	var out []chattools.TaskModel
+	// A launch does not wait for a discovery: without a list, the tool
+	// says what an id is, and the server checks it when it comes.
+	for _, m := range s.taskModels(harness, false) {
+		if len(out) == chattools.MaxTaskModels+20 {
+			break
+		}
+		out = append(out, chattools.TaskModel{ID: m.ID, Label: m.Label, Hint: m.Hint, Efforts: m.Efforts})
+	}
+	return out
+}
+
+// taskModel is the model and effort a task runs on, from what was asked: a
+// model by its id or its name ("Sonnet"), and an effort it offers - its own
+// default when none is asked for. A harness whose models are not known
+// takes any id.
+func (s *Server) taskModel(harness, want, effort string) (string, string, error) {
+	want, effort = strings.TrimSpace(want), strings.ToLower(strings.TrimSpace(effort))
+	models := s.taskModels(harness, true)
+	if len(models) == 0 {
+		return want, effort, nil
+	}
+	var found *harnesses.Model
+	lower := strings.ToLower(want)
+	for i := range models {
+		if strings.EqualFold(models[i].ID, want) {
+			found = &models[i]
+			break
+		}
+	}
+	if found == nil {
+		for i := range models {
+			if strings.EqualFold(models[i].Label, want) {
+				found = &models[i]
+				break
+			}
+		}
+	}
+	if found == nil {
+		// A name that is part of exactly one model's ("opus 1m", "flash").
+		var hits []*harnesses.Model
+		for i := range models {
+			if lower != "" && (strings.Contains(strings.ToLower(models[i].ID), lower) || strings.Contains(strings.ToLower(models[i].Label), lower)) {
+				hits = append(hits, &models[i])
+			}
+		}
+		if len(hits) == 1 {
+			found = hits[0]
+		}
+	}
+	if found == nil {
+		var ids []string
+		for i, m := range models {
+			if i == chattools.MaxTaskModels {
+				ids = append(ids, "…")
+				break
+			}
+			ids = append(ids, m.ID)
+		}
+		return "", "", fmt.Errorf("model: %q is none of this agent's models; take one of %s", want, strings.Join(ids, ", "))
+	}
+	switch {
+	case effort == "":
+		effort = found.DefaultEffort
+	case len(found.Efforts) > 0 && !slices.Contains(found.Efforts, effort):
+		return "", "", fmt.Errorf("effort: %s takes %s, not %q", found.ID, strings.Join(found.Efforts, ", "), effort)
+	case len(found.Efforts) == 0:
+		effort = ""
+	}
+	return found.ID, effort, nil
 }
 
 // nextAfterChange is when a task runs next once its interval changed: an
@@ -1321,6 +1471,8 @@ type taskView struct {
 	EveryS    int64  `json:"every_s"`
 	Every     string `json:"every"`
 	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
+	Harness   string `json:"harness"`
 	State     string `json:"state"`
 	CreatedAt int64  `json:"created_at"`
 	NextRunAt int64  `json:"next_run_at,omitempty"`
@@ -1348,6 +1500,7 @@ type runView struct {
 
 func (s *Server) viewTask(t *store.Task, full bool, chats map[string]bool) taskView {
 	v := taskView{ID: t.ID, Chat: t.Chat, Title: t.Title, EveryS: t.EveryS, Every: everyWords(t.EveryS), Model: t.Model,
+		Effort: t.Effort, Harness: t.Harness,
 		State: t.State, CreatedAt: t.CreatedAt, NextRunAt: t.NextRunAt, Runs: t.Runs, Posted: t.Posted,
 		Failures: t.Failures, EndedAt: t.EndedAt, EndReason: t.EndReason}
 	run := func(r store.TaskRun) *runView { return &runView{TaskRun: r, Open: chats[r.Chat]} }
@@ -1518,4 +1671,31 @@ func (s *Server) hasLiveTasks(chatID string) bool {
 		}
 	}
 	return false
+}
+
+// handleEditTask is the person's form: the title, the description, how
+// often and the model, any of them.
+func (s *Server) handleEditTask(w http.ResponseWriter, r *http.Request) {
+	var body taskEdit
+	if !readJSON(w, r, &body) {
+		return
+	}
+	body.Paused = nil
+	t, err := s.editTask(r.PathValue("id"), body, "")
+	var refused errEdit
+	switch {
+	case errors.As(err, &refused):
+		status := http.StatusBadRequest
+		if _, gone := s.store.GetTask(r.PathValue("id")); gone != nil {
+			status = http.StatusNotFound
+		} else if !t.Live() {
+			status = http.StatusConflict
+		}
+		writeError(w, status, refused.text)
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"task": s.viewTask(&t, true, s.chatIDs())})
 }

@@ -49,13 +49,56 @@ type Run struct {
 	Every string `json:"every"`
 }
 
-// taskTools is the tools of a chat that may make recurring tasks.
-func taskTools() []Def {
+// TaskModel is a model a task's runs may use, as the agent is told about it:
+// the models of the chat's own agent, the person's favourites first.
+type TaskModel struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label,omitempty"`
+	Hint    string   `json:"hint,omitempty"`
+	Efforts []string `json:"efforts,omitempty"`
+}
+
+// MaxTaskModels is how many models the tool's description lists.
+const MaxTaskModels = 40
+
+// ModelChoice is the words about the models in the task tools: the list,
+// and how to choose from it.
+func ModelChoice(models []TaskModel) string {
+	if len(models) == 0 {
+		return "The model every run's agent uses, an id this chat's agent takes."
+	}
+	var b strings.Builder
+	b.WriteString("The model every run's agent uses. Choose it yourself, from these models of this chat's agent: the one " +
+		"the person names (by its name or id, such as \"Sonnet\"), else the one that suits the job best - a small, cheap " +
+		"model for a simple check, a stronger one for work that needs judgement. The models:")
+	for i, m := range models {
+		if i == MaxTaskModels {
+			fmt.Fprintf(&b, " and %d more.", len(models)-i)
+			break
+		}
+		b.WriteString("\n- " + m.ID)
+		if m.Label != "" && !strings.EqualFold(m.Label, m.ID) {
+			b.WriteString(" (" + m.Label + ")")
+		}
+		if m.Hint != "" {
+			b.WriteString(": " + m.Hint)
+		}
+		if len(m.Efforts) > 0 {
+			b.WriteString("; efforts " + strings.Join(m.Efforts, ", "))
+		}
+	}
+	return b.String()
+}
+
+// taskTools is the tools of a chat that may make recurring tasks, with the
+// models its runs may use.
+func taskTools(models []TaskModel) []Def {
 	task := map[string]any{"type": "string", "description": "The task's id, as create_recurring_task or list_recurring_tasks gives it."}
 	every := map[string]any{"type": "string", "description": fmt.Sprintf("How often it runs: a number and a unit, "+
 		"such as \"30m\", \"6h\", \"1d\" or \"1h30m\" (minutes m, hours h, days d), at least %dm and at most 30d.", MinEveryMinutes)}
-	model := map[string]any{"type": "string", "description": "The model every run's agent uses, of this chat's agent; " +
-		"this chat's model when left out. A smaller, cheaper model does for a simple check."}
+	model := map[string]any{"type": "string", "description": ModelChoice(models)}
+	effort := map[string]any{"type": "string", "description": "The reasoning effort for the model, one of the efforts the list " +
+		"gives it; the model's own default when left out."}
 	return []Def{
 		{
 			Name:  CreateTask,
@@ -70,13 +113,15 @@ func taskTools() []Def {
 				"repeatedly. The first run starts at once unless first_run_in says otherwise.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"title": map[string]any{"type": "string", "description": "A short name for the task, as the person sees it in the chat."},
-				"instructions": map[string]any{"type": "string", "description": "What every run does, complete and on its own: a " +
-					"run knows nothing of this chat. Say what to check and where (URLs, names, versions), what counts as " +
-					"news worth posting and what the update should say, and when the job is done (then the run ends the task)."},
+				"instructions": map[string]any{"type": "string", "description": "The task's description: what every run does, " +
+					"complete and on its own - a run knows nothing of this chat. Say what to check and where (URLs, names, " +
+					"versions), what counts as news worth posting and what the update should say, and when the job is done " +
+					"(then the run ends the task). The person reads and may edit it."},
 				"every":        every,
 				"first_run_in": map[string]any{"type": "string", "description": "How long to wait before the first run, as every; at once when left out."},
 				"model":        model,
-			}, "required": []string{"title", "instructions", "every"}},
+				"effort":       effort,
+			}, "required": []string{"title", "instructions", "every", "model"}},
 		},
 		{
 			Name:  ListTasks,
@@ -88,14 +133,15 @@ func taskTools() []Def {
 		{
 			Name:  ChangeTask,
 			Title: "Change a recurring task",
-			Description: "Changes one of this chat's recurring tasks: its title, instructions, interval or model, or " +
-				"pauses or resumes it. Only what you pass changes. A run going on keeps the instructions it started with.",
+			Description: "Changes one of this chat's recurring tasks: its title, description (instructions), interval, model " +
+				"or effort, or pauses or resumes it. Only what you pass changes. A run going on keeps what it started with.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"task":         task,
 				"title":        map[string]any{"type": "string", "description": "The new title."},
-				"instructions": map[string]any{"type": "string", "description": "The new instructions, complete: they replace the old ones."},
+				"instructions": map[string]any{"type": "string", "description": "The new description, complete: it replaces the old one."},
 				"every":        every,
 				"model":        model,
+				"effort":       effort,
 				"paused":       map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
 			}, "required": []string{"task"}},
 		},
@@ -145,7 +191,8 @@ func runTools() []Def {
 func TaskGuidance(prefix string) string {
 	return "When the person wants something done later or again and again - checked periodically, watched until it " +
 		"happens, looked at every morning - hand it to Socrates with " + prefix + CreateTask + ": it runs in the " +
-		"background, survives restarts and posts what it finds into this chat as a message to you. Do not keep a turn " +
+		"background, survives restarts and posts what it finds into this chat as a message to you. Pick its model from the " +
+		"list the tool gives: the one the person names, else the one that suits the job best. Do not keep a turn " +
 		"going with sleeps or loops, and do not use a scheduler of your own (CronCreate, ScheduleWakeup, /loop) for it. " +
 		"An update from a task arrives as a message that names the task: pass on to the person what they need to " +
 		"know, briefly, and do what they asked you to do once it happens. " + prefix + ListTasks + ", " + prefix +

@@ -420,6 +420,7 @@ func (s *Server) routes() {
 	private("GET /api/tasks", s.handleListTasks)
 	private("GET /api/tasks/{id}", s.handleGetTask)
 	private("POST /api/tasks/{id}/{action}", s.handleTaskAction)
+	private("PATCH /api/tasks/{id}", s.handleEditTask)
 	private("DELETE /api/tasks/{id}", s.handleDeleteTask)
 	private("POST /api/sessions", s.handleCreateSession)
 	private("GET /api/sessions/{id}", s.handleGetSession)

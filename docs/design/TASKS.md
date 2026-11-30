@@ -16,6 +16,8 @@ reusing as much as there is, and reliable for a long time.
 | How an update arrives | As a message into the parent chat from the task (`agent.Sender` with `task` and `run`), with a note to its agent: not from your person; tell them what they need to know, do what they asked for once this happened. It wakes the parent's agent, which may act on it (the person's "when it is out, do X"); the parent's turn end is the push |
 | Where it is stored | A JSON document per task in the kv table (`task:<id>`, `store.Task`), like a board: no schema version raised, so a rollback to an older build loses nothing it knew; in every backup |
 | Interval | 5 minutes to 30 days, written as "30m", "6h", "1d", "1h30m", "2 days" or minutes |
+| Model (2026-11-30, second round) | The agent chooses it: the tool lists the models of the chat's agent (the person's favourites first, then what the CLI reported: id, name, what it is for, its efforts) and says to take the one the person names ("Sonnet"), else the one that suits the job best. The server takes a model by its id or its name (or a word only one model has), with an effort it offers, and refuses another with the list. A harness that lists no models (Codex) takes any id |
+| Description and the rest | The task's description is its instructions: what every run does. The agent writes it; the person edits it, the title, how often, the model and the effort in the task's dialog (**Edit**), checked as the tool's are. A run going on keeps what it started with |
 
 ## The task clock (`internal/server/tasks.go`)
 
@@ -66,9 +68,9 @@ ScheduleWakeup, /loop), which die with the CLI.
 
 | Tool | Who | What |
 |---|---|---|
-| `create_recurring_task` | a chat | `title`, `instructions`, `every`, `first_run_in`?, `model`? (the chat's when left out; the harness is the chat's) |
+| `create_recurring_task` | a chat | `title`, `instructions` (the description), `every`, `model` (from the list the tool gives), `effort`?, `first_run_in`? (the harness is the chat's) |
 | `list_recurring_tasks` | a chat | its tasks: state, interval, next run, last run and update, instructions |
-| `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `paused` |
+| `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `effort`, `paused` |
 | `stop_recurring_task` | a chat | `task`, `reason`?: for good; a run going on is stopped |
 | `post_task_update` | a run | `text`: into the parent chat |
 | `finish_recurring_task` | a run | `reason`, `update`?: the task is done, the parent is told |
@@ -78,10 +80,11 @@ ScheduleWakeup, /loop), which die with the CLI.
 - **The parent chat** shows its tasks in a fold over the composer (`chatparts.js` `recurringFold`, kind
   `recurring`, beside the background jobs and the agent's own schedules): shut, the task and how it stands
   ("Next in 5 h", "Running now", "Paused", "Done"); opened, a row each that opens the task.
-- **The task, opened** (`js/tasks.js`): its facts (how it stands, how often, model, runs and updates, the
-  reason it ended or paused, its folder), its instructions, its last updates and its runs - a run whose chat
-  is still there opens it - with **Run now**, **Pause** / **Resume**, **Stop** and **Delete** (the task, the
-  chats of its runs and its folder).
+- **The task, opened** (`js/tasks.js`): its facts (how it stands, how often, model and effort, runs and
+  updates, the reason it ended or paused, its folder), its description, its last updates and its runs - a run
+  whose chat is still there opens it - with **Edit**, **Run now**, **Pause** / **Resume**, **Stop** and
+  **Delete** (the task, the chats of its runs and its folder). **Edit** turns it into fields: the title, the
+  description, how often, the model (the new-chat sheet's picker, the agent's models) and its effort.
 - **An update** is a card from the task (`chatparts.js` `taskCard`): the task by its title (it opens the
   task), the run with a link to its chat, the text as Markdown.
 - **A run** opened says what it is, above its composer ("Run 2 of a recurring task, started by Socrates"),
@@ -94,6 +97,8 @@ moves the store's revision, so every page gets it with the next list.
 ```
 GET    /api/tasks?chat=<id>        {"tasks": [taskView…]}
 GET    /api/tasks/{id}             {"task": taskView}   with its instructions, posts and runs
+PATCH  /api/tasks/{id}             {"task"}   any of title, instructions, every, model, effort;
+                                                        400 for one it does not take, 409 for a task that ended
 POST   /api/tasks/{id}/run|pause|resume|stop            {"task"}; 409 for a task that ended,
                                                         or Run now while a run goes on
 DELETE /api/tasks/{id}             204
@@ -108,7 +113,8 @@ DELETE /api/tasks/{id}             204
   buttons, a run opened from its task, and Delete. The scripted agent calls any chat tool with
   `/calltool NAME JSON` on a line of its message.
 - `internal/agenthost/live_tasks_test.go` (`SOCRATES_LIVE_TASKS=1`): a real agent asked in German to watch
-  for a release makes a task with instructions that stand on their own; a run that finds nothing new posts
+  for a release makes a task with instructions that stand on their own and a model from the list (haiku
+  chose haiku for the simple check, 3 of 3); asked to use Sonnet, it takes sonnet (3 of 3); a run that finds nothing new posts
   nothing; a run that finds the news posts it and ends the task. Claude Code on haiku passed each three
   times on 2026-11-30 (`quiet` once its check was moved to the page's title: example.com has no heading any
   more, and the run that posted that was right).
@@ -117,7 +123,7 @@ DELETE /api/tasks/{id}             204
 
 - A run works in its task's folder, not in the parent chat's repository: a task that needs the code clones
   what it needs itself, without the chat's GitHub credentials.
-- The model a task names is not checked against the harness's list: a wrong one fails its runs, and after
-  five the task pauses and its chat is told.
+- An agent that lists no models (Codex) takes any id: a wrong one fails its runs, and after five the task
+  pauses and its chat is told.
 - A run that asks the person anyway (ask_user) asks nobody: a chat filed in the background or done puts no
   question in the person's way. Its turn ends, and the run with it.

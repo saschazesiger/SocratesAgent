@@ -4,7 +4,9 @@
 // it. The task is read again while the dialog is open, so a run that starts
 // or ends meanwhile shows.
 
-import { api, openDialog, confirmDialog, toast, errorMessage } from './api.js';
+import { api, el, openDialog, confirmDialog, toast, errorMessage } from './api.js';
+import { combobox } from './combobox.js';
+import { modelItems, modelName, modelByWords, modelOf, effortsFor, effortLabel } from './harnesses.js';
 import { DS, html, morph, raw, icon, tone } from './ui.js';
 import { markdown } from './md.js';
 import { clock, taskStanding } from './chatparts.js';
@@ -40,7 +42,7 @@ function body(task, now) {
   const facts = [
     ['State', standing.words],
     ['How often', task.every ? task.every.charAt(0).toUpperCase() + task.every.slice(1) : ''],
-    ['Model', task.model || 'The agent’s default'],
+    ['Model', (task.model ? modelName(task.harness, task.model) : 'The agent’s default') + (task.effort ? ' · ' + effortLabel(task.effort) : '')],
     ['So far', task.runs + (task.runs === 1 ? ' run, ' : ' runs, ') + task.posted + (task.posted === 1 ? ' update' : ' updates')],
     ['Made', day(task.created_at)],
     task.end_reason ? [task.state === 'paused' ? 'Paused' : 'Ended', task.end_reason] : null,
@@ -50,7 +52,7 @@ function body(task, now) {
   const posts = [...(task.posts || [])].reverse();
   return html`<div class="so-task">
     <dl class="ds-facts">${facts.map(([label, value]) => html`<div><dt>${label}</dt><dd class="so-break">${value}</dd></div>`)}</dl>
-    <section class="so-task__group"><h3 class="ds-card__subtitle">Instructions</h3><div class="so-md so-task__text">${markdown(task.instructions || '')}</div></section>
+    <section class="so-task__group"><h3 class="ds-card__subtitle">Description</h3><div class="so-md so-task__text">${markdown(task.instructions || '')}</div></section>
     ${posts.length ? html`<section class="so-task__group"><h3 class="ds-card__subtitle">Last updates</h3><ul class="so-jobs">${posts.map((post) => html`<li class="so-job" data-ds-key="${'post:' + post.at}"><span class="so-job__icon" aria-hidden="true">${raw(icon('chat', 18))}</span><span class="so-job__main"><span class="so-job__summary">${day(post.at) + ' · run ' + post.run}</span><div class="so-md so-task__text">${markdown(post.text)}</div></span></li>`)}</ul></section>` : ''}
     <section class="so-task__group"><h3 class="ds-card__subtitle">Runs</h3>${
       runs.length
@@ -58,6 +60,68 @@ function body(task, now) {
         : html`<p class="ds-meta">No run yet.</p>`
     }</section>
   </div>`;
+}
+
+// editForm is the task's settings as fields: its title, its description
+// (what every run does), how often it runs, and the model and effort its
+// runs use, from the models of the task's agent.
+function editForm(task) {
+  const pick = { model: task.model || '', effort: task.effort || '' };
+  const field = (label, control, hint = '') => {
+    const small = hint ? el('small', { class: 'ds-field__hint', id: control.id + '-hint', text: hint }) : null;
+    if (small) control.setAttribute('aria-describedby', small.id);
+    return el('div', { class: 'ds-field' }, el('label', { class: 'ds-field__label', for: control.id, text: label }), control, small);
+  };
+  const title = el('input', { class: 'ds-input', id: 'taskTitle', type: 'text', value: task.title, autocomplete: 'off', maxlength: 80 });
+  const description = el('textarea', { class: 'ds-input so-task__description', id: 'taskDescription', rows: 8, spellcheck: 'true' });
+  description.value = task.instructions || '';
+  const every = el('input', {
+    class: 'ds-input', id: 'taskEvery', type: 'text', value: everyText(task.every_s), autocomplete: 'off', spellcheck: 'false',
+  });
+  const effortRow = el('div', { class: 'ds-chips', id: 'taskEffort' });
+  const effortField = el('fieldset', { class: 'ds-field', hidden: true }, el('legend', { class: 'ds-field__label', text: 'Effort' }), effortRow);
+  const renderEffort = () => {
+    const efforts = effortsFor(task.harness, pick.model);
+    effortField.hidden = !efforts.length;
+    if (pick.effort && !efforts.includes(pick.effort)) pick.effort = '';
+    morph(effortRow, html`${['', ...efforts].map((value) => html`<label class="ds-chip" data-value="${value}" data-ds-key="${'effort-' + value}"><input class="ds-chip__input" type="radio" name="taskEffortChoice" value="${value}"><span class="ds-chip__body">${raw(icon('check', 18, 'ds-chip__check'))}<span>${effortLabel(value)}</span></span></label>`)}`);
+    for (const input of effortRow.querySelectorAll('input')) input.checked = input.value === pick.effort;
+  };
+  effortRow.addEventListener('change', (event) => { pick.effort = event.target.value; });
+  const picker = combobox({
+    value: pick.model,
+    items: () => modelItems(task.harness),
+    placeholder: 'Pick a model, or type its id',
+    display: (value) => modelName(task.harness, value),
+    onChange: (value) => {
+      const named = modelByWords(task.harness, value);
+      pick.model = named ? named.id : value.trim();
+      const model = modelOf(task.harness, pick.model);
+      pick.effort = model ? model.default_effort || '' : '';
+      renderEffort();
+    },
+  });
+  picker.input.id = 'taskModel';
+  renderEffort();
+  const node = el('div', { class: 'so-task so-task--edit' },
+    field('Title', title),
+    field('Description', description, 'What every run does, complete on its own: a run knows nothing of the chat.'),
+    field('How often', every, 'A number and a unit: 30m, 6h, 1d, 1h30m. At least 5 minutes, at most 30 days.'),
+    el('div', { class: 'ds-field' }, el('label', { class: 'ds-field__label', for: 'taskModel', text: 'Model' }), picker.node),
+    effortField);
+  return {
+    node,
+    focus: () => title.focus(),
+    value: () => ({ title: title.value, instructions: description.value, every: every.value, model: pick.model, effort: pick.effort }),
+  };
+}
+
+// everyText is an interval as the field takes it: "6h", "1d", "1h30m".
+function everyText(seconds) {
+  let left = Math.round(Number(seconds) / 60) || 0;
+  const days = Math.floor(left / 1440); left -= days * 1440;
+  const hours = Math.floor(left / 60); left -= hours * 60;
+  return (days ? days + 'd' : '') + (hours ? hours + 'h' : '') + (left ? left + 'm' : '') || '1h';
 }
 
 /**
@@ -77,11 +141,19 @@ export async function taskDialog(id, opener) {
   const buttons = document.createElement('div');
   buttons.className = 'so-task__actions';
   let busy = '';
+  // form is the edit form while the task is being edited.
+  let form = null;
   const draw = () => {
     const now = Date.now();
-    morph(field, body(task, now));
     const live = task.state === 'active' || task.state === 'paused';
-    morph(buttons, html`${
+    if (form) {
+      if (!field.contains(form.node)) { field.replaceChildren(form.node); form.focus(); }
+      morph(buttons, html`<button class="ds-btn ds-btn--filled" type="button" data-task-act="save"${busy === 'save' ? html` aria-busy="true"` : ''}>${raw(icon('check', 18))}<span>Save</span></button><button class="ds-btn ds-btn--text" type="button" data-task-act="cancel">Cancel</button>`);
+      return;
+    }
+    if (!field.querySelector(':scope > .so-task:not(.so-task--edit)')) field.replaceChildren();
+    morph(field, body(task, now));
+    morph(buttons, html`${live ? html`<button class="ds-btn ds-btn--text" type="button" data-task-act="edit">${raw(icon('pencil', 18))}<span>Edit</span></button>` : ''}${
       task.state === 'active' && !task.run ? html`<button class="ds-btn ds-btn--tonal" type="button" data-task-act="run"${busy === 'run' ? html` aria-busy="true"` : ''}>${raw(icon('play', 18))}<span>Run now</span></button>` : ''
     }${
       task.state === 'active' ? html`<button class="ds-btn ds-btn--text" type="button" data-task-act="pause"${busy === 'pause' ? html` aria-busy="true"` : ''}>${raw(icon('pause', 18))}<span>Pause</span></button>` : ''
@@ -95,7 +167,7 @@ export async function taskDialog(id, opener) {
   // newer one is dropped.
   let seq = 0;
   const reload = async () => {
-    if (busy) return;
+    if (busy || form) return;
     const mine = ++seq;
     try {
       const fresh = (await api('/api/tasks/' + encodeURIComponent(id))).task;
@@ -113,6 +185,25 @@ export async function taskDialog(id, opener) {
   dialog.classList.add('so-task-dialog');
   const act = async (action, button) => {
     if (busy) return;
+    if (action === 'edit') { form = editForm(task); draw(); return; }
+    if (action === 'cancel') { form = null; draw(); return; }
+    if (action === 'save') {
+      busy = 'save';
+      seq += 1;
+      draw();
+      try {
+        task = (await api('/api/tasks/' + encodeURIComponent(id), { method: 'PATCH', body: form.value() })).task;
+        form = null;
+        dialog.querySelector('.ds-dialog__title').textContent = task.title;
+        toast('The task was saved.');
+      } catch (err) {
+        toast(errorMessage(err), 'error');
+      } finally {
+        busy = '';
+        draw();
+      }
+      return;
+    }
     if (action === 'stop' && !await confirmDialog({
       title: 'Stop this task?', body: 'No run follows, and a run going on is stopped. It cannot be resumed.', confirmLabel: 'Stop the task', opener: button,
     })) return;

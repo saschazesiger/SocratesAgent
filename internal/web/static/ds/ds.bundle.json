@@ -555,11 +555,11 @@
     },
     {
       "name": "play",
-      "reason": "static/js/tasks.js:85"
+      "reason": "static/js/tasks.js:157"
     },
     {
       "name": "pause",
-      "reason": "static/js/tasks.js:87"
+      "reason": "static/js/tasks.js:159"
     },
     {
       "name": "stopCircle",

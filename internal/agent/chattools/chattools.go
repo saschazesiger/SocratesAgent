@@ -272,6 +272,9 @@ type Endpoint struct {
 	// Tasks says the chat may make recurring tasks (create_recurring_task
 	// and the rest, tasks.go).
 	Tasks bool `json:"tasks,omitempty"`
+	// Models is the models a task's runs may use (TaskModel), which the
+	// task tools list.
+	Models []TaskModel `json:"models,omitempty"`
 	// Run is the run of a recurring task the chat is, nil for any other
 	// chat. A run has only its own two tools (post_task_update,
 	// finish_recurring_task): it reaches no other chat and makes no task.
@@ -294,7 +297,7 @@ func (e Endpoint) Tools() []Def {
 		out = append(out, requestMCPTool(e.MCP))
 	}
 	if e.Tasks {
-		out = append(out, taskTools()...)
+		out = append(out, taskTools(e.Models)...)
 	}
 	return out
 }
@@ -391,6 +394,8 @@ const (
 	// run of a recurring task as JSON.
 	EnvTasks = "SOCRATES_CHAT_TOOLS_TASKS"
 	EnvRun   = "SOCRATES_CHAT_TOOLS_RUN"
+	// EnvModels is the endpoint's Models as JSON.
+	EnvModels = "SOCRATES_CHAT_TOOLS_MODELS"
 )
 
 // Env is the endpoint as the environment of `socrates mcp-ask`; nil when it
@@ -410,6 +415,10 @@ func (e Endpoint) Env() map[string]string {
 	}
 	if e.Tasks {
 		env[EnvTasks] = "1"
+		if len(e.Models) > 0 {
+			raw, _ := json.Marshal(e.Models)
+			env[EnvModels] = string(raw)
+		}
 	}
 	if e.Run != nil {
 		raw, _ := json.Marshal(e.Run)
@@ -434,6 +443,9 @@ func FromEnv() Endpoint {
 		}
 	}
 	e.Tasks = os.Getenv(EnvTasks) == "1"
+	if raw := os.Getenv(EnvModels); raw != "" && e.Tasks {
+		_ = json.Unmarshal([]byte(raw), &e.Models)
+	}
 	if raw := os.Getenv(EnvRun); raw != "" {
 		var r Run
 		if json.Unmarshal([]byte(raw), &r) == nil && r.Task != "" {

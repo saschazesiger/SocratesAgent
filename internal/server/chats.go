@@ -568,6 +568,7 @@ func (p *chatPeer) launch(ctx context.Context) error {
 			spec.ChatTools.Run = p.hub.srv.runTools(run)
 		} else {
 			spec.ChatTools.Tasks = true
+			spec.ChatTools.Models = p.hub.srv.toolModels(row.Harness)
 		}
 	} else {
 		log.Printf("chats: %s: no chat tools: %v", p.id, err)

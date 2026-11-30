@@ -2576,3 +2576,9 @@
     gap: var(--ds-space-2);
   }
 }
+
+/* A recurring task being edited: its description is a field to write in. */
+.so-task__description {
+  min-block-size: calc(var(--ds-space-8) * 4);
+  resize: vertical;
+}

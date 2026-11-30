@@ -90,10 +90,34 @@ export async function tasks() {
     await page.click('#chat .so-footfold[data-kind="recurring"] [data-action="task"]');
     await page.waitForSelector('.so-task-dialog[open] .so-task', { timeout: 10000 });
     const dialog = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ').trim());
-    ok(/Instructions/.test(dialog) && /Check whether Qwen 4 is out/.test(dialog) && /Last updates/.test(dialog) && /Run 1/.test(dialog) && /Completed/.test(dialog),
+    ok(/Description/.test(dialog) && /Check whether Qwen 4 is out/.test(dialog) && /Last updates/.test(dialog) && /Run 1/.test(dialog) && /Completed/.test(dialog),
       'the task, opened: its instructions, its last update and its run', dialog.slice(0, 300));
     await wait(600);
     await shot(page, 'tasks-dialog');
+
+    // The person edits it: the title, the description, how often.
+    await page.click('.so-task-dialog [data-task-act="edit"]');
+    await page.waitForSelector('.so-task-dialog #taskDescription', { timeout: 10000 });
+    const form = await page.evaluate(() => ({
+      title: document.getElementById('taskTitle').value, every: document.getElementById('taskEvery').value,
+      description: document.getElementById('taskDescription').value,
+    }));
+    ok(form.title === 'Qwen watch' && form.every === '6h' && /Check whether Qwen 4 is out/.test(form.description),
+      'Edit shows the title, how often and the description as fields', JSON.stringify(form).slice(0, 160));
+    await page.fill('#taskTitle', 'Qwen 4 watch');
+    await page.fill('#taskEvery', '1d');
+    await page.fill('#taskDescription', instructions.replace('Check whether Qwen 4 is out.', 'Check whether Qwen 4 is out, on Hugging Face too.'));
+    await shot(page, 'tasks-edit');
+    await page.click('.so-task-dialog [data-task-act="save"]');
+    const saved = await page.waitForFunction(() => {
+      const title = document.querySelector('.so-task-dialog .ds-dialog__title');
+      return title && title.textContent === 'Qwen 4 watch' && !document.getElementById('taskTitle');
+    }, null, { timeout: 10000 }).then(() => true, () => false);
+    const edited = await taskOf(s, task.id);
+    ok(saved && edited.title === 'Qwen 4 watch' && edited.every_s === 86400 && /on Hugging Face too/.test(edited.instructions),
+      'Save keeps the change, and the dialog shows it', JSON.stringify({ saved, title: edited.title, every: edited.every_s }));
+    const shown = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ')).catch(() => '');
+    ok(/Every day/.test(shown) && /on Hugging Face too/.test(shown), 'the task reads as edited', shown.slice(0, 200));
 
     await page.click('.so-task-dialog [data-task-act="pause"]');
     const paused = await page.waitForFunction(() => !!document.querySelector('.so-task-dialog [data-task-act="resume"]'), null, { timeout: 10000 })
@@ -119,7 +143,7 @@ export async function tasks() {
       const text = document.querySelector('#chat .so-chat__log')?.innerText || '';
       return /From Socrates/.test(text) ? text : null;
     }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => logText(page));
-    ok(/From Socrates/.test(runLog) && /Run 2 of the recurring task “Qwen watch”/.test(runLog), 'its instructions are Socrates’ card, not the person’s', runLog.slice(0, 200));
+    ok(/From Socrates/.test(runLog) && /Run 2 of the recurring task “Qwen 4 watch”/.test(runLog), 'its instructions are Socrates’ card, not the person’s', runLog.slice(0, 200));
     await shot(page, 'tasks-run');
 
     // Back in the chat, Delete takes the task and its runs.

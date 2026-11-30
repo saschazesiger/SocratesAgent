@@ -13,6 +13,8 @@ import (
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
+	"github.com/saschazesiger/SocratesAgent/internal/catalog"
+	"github.com/saschazesiger/SocratesAgent/internal/harnesses"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 )
 
@@ -451,5 +453,93 @@ func TestIntervalsAreReadAndWorded(t *testing.T) {
 		if got := everyWords(seconds); got != want {
 			t.Errorf("%d: %q, not %q", seconds, got, want)
 		}
+	}
+}
+
+// withModels gives the catalogue a list of models for the scripted agent, as
+// a discovery would have left it.
+func (c *chatEnv) withModels(t *testing.T) {
+	t.Helper()
+	snap := catalog.Snapshot{Schema: 4, RefreshedAt: time.Now().UnixMilli(), Agents: []catalog.Agent{{
+		ID: agent.FakeHarness, Label: "Scripted agent", Enabled: true, Installed: true,
+		Models: []harnesses.Model{
+			{ID: "big-model", Label: "Opus", Hint: "the hardest work", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "medium"},
+			{ID: "mid-model", Label: "Sonnet", Hint: "everyday work", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "medium"},
+			{ID: "small-model", Label: "Haiku", Hint: "fast and cheap"},
+		},
+	}}}
+	if err := c.srv.store.SetJSON(catalog.CacheKey, snap); err != nil {
+		t.Fatal(err)
+	}
+	c.srv.catalog = catalog.New(c.srv.store, c.srv.Settings)
+}
+
+// The agent is told the models it may choose from, names one by its name
+// ("Sonnet") or its id, and an effort it offers; another is refused with the
+// list. The person changes a task's title, description, interval, model and
+// effort with PATCH, which checks them the same way; a task that ended takes
+// no change.
+func TestATasksModelIsChosenFromTheListAndThePersonEditsIt(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	c.withModels(t)
+	if got := c.srv.toolModels(agent.FakeHarness); len(got) != 3 || got[1].Label != "Sonnet" {
+		t.Fatalf("the models the agent is told: %+v", got)
+	}
+	if words := chattools.ModelChoice(c.srv.toolModels(agent.FakeHarness)); !strings.Contains(words, "- mid-model (Sonnet): everyday work; efforts low, medium, high") ||
+		!strings.Contains(words, "the one the person names") {
+		t.Fatalf("the tool's words about the models: %s", words)
+	}
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	call := func(args any) chattools.Response {
+		raw, _ := json.Marshal(args)
+		return ep.Call(context.Background(), chattools.CreateTask, raw)
+	}
+	if res := call(map[string]any{"title": "A", "instructions": "x", "every": "1h", "model": "gpt-9"}); !res.Error ||
+		!strings.Contains(res.Text, "big-model, mid-model, small-model") {
+		t.Fatalf("an unknown model: %+v", res)
+	}
+	if res := call(map[string]any{"title": "A", "instructions": "x", "every": "1h", "model": "Sonnet", "effort": "max"}); !res.Error ||
+		!strings.Contains(res.Text, "takes low, medium, high") {
+		t.Fatalf("an effort the model does not take: %+v", res)
+	}
+	res := call(map[string]any{"title": "Watch", "instructions": "Look.", "every": "1h", "model": "sonnet", "first_run_in": "1d"})
+	if res.Error || !strings.Contains(res.Text, "on mid-model") {
+		t.Fatalf("Sonnet by its name: %+v", res)
+	}
+	tasks, _ := c.srv.store.ListTasks()
+	task := tasks[0]
+	if task.Model != "mid-model" || task.Effort != "medium" {
+		t.Fatalf("the task's model: %q %q", task.Model, task.Effort)
+	}
+	patch := func(body any) (int, map[string]any) {
+		raw, _ := json.Marshal(body)
+		res, decoded := c.do(t, c.client, "PATCH", "/api/tasks/"+task.ID, string(raw))
+		return res.StatusCode, decoded
+	}
+	if code, body := patch(map[string]any{"model": "nope"}); code != http.StatusBadRequest {
+		t.Fatalf("an unknown model by the person: %d %v", code, body)
+	}
+	code, body := patch(map[string]any{"title": "Daily watch", "instructions": "Look closer.", "every": "1d", "model": "Haiku"})
+	if code != http.StatusOK {
+		t.Fatalf("edit: %d %v", code, body)
+	}
+	task, _ = c.srv.store.GetTask(task.ID)
+	if task.Title != "Daily watch" || task.Instructions != "Look closer." || task.EveryS != 86400 || task.Model != "small-model" || task.Effort != "" {
+		t.Fatalf("after the edit: %+v", task)
+	}
+	if code, _ := patch(map[string]any{"effort": "high", "model": "big-model"}); code != http.StatusOK {
+		t.Fatalf("model and effort: %d", code)
+	}
+	if task, _ = c.srv.store.GetTask(task.ID); task.Model != "big-model" || task.Effort != "high" || task.Title != "Daily watch" {
+		t.Fatalf("after the second edit: %+v", task)
+	}
+	if code, body := c.post(t, "/api/tasks/"+task.ID+"/stop", map[string]any{}); code != http.StatusOK {
+		t.Fatalf("stop: %d %v", code, body)
+	}
+	if code, _ := patch(map[string]any{"title": "x"}); code != http.StatusConflict {
+		t.Fatalf("an ended task edited: %d", code)
+	}
+	if code, _ := c.do(t, c.client, "PATCH", "/api/tasks/task_none", `{"title":"x"}`); code.StatusCode != http.StatusNotFound {
+		t.Fatalf("a task that is not there: %d", code.StatusCode)
 	}
 }
