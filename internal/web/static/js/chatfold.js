@@ -234,7 +234,7 @@ const OLD_FROM = /^\[A message from the chat “([^\n]*)” \(([^)\n]*)\), id ([
 // line meant for the agent, or nothing for the person's own.
 function fromChat(ev) {
   if (ev.role !== 'user') return {};
-  if (ev.sender && ev.sender.chat) return { sender: { ...ev.sender } };
+  if (ev.sender && (ev.sender.chat || ev.sender.task)) return { sender: { ...ev.sender } };
   const old = OLD_FROM.exec(ev.text || '');
   if (!old) return { sender: null };
   return { sender: { chat: old[3], title: old[1], harnessLabel: old[2] }, text: ev.text.slice(old[0].length) };
@@ -243,16 +243,18 @@ function fromChat(ev) {
 // A message Socrates sent the agent itself, not the person: the Continue or
 // the restart of an account switch (client_id "<switch>:continue") and the
 // Continue after a limit renewed ("auto-continue-…") and after a failed turn
-// ("auto-retry-…", server retry.go). It is a card of Socrates'
+// ("auto-retry-…", server retry.go), and the instructions that start a run
+// of a recurring task ("task-<task>-run-<n>", server tasks.go). It is a card of Socrates'
 // (chatparts.js socratesMessage) that says why, so the notice before it
 // says nothing more.
-const SOCRATES_SENT = { switch_message: 'switch', auto_continued: 'limit', auto_retried: 'retry' };
+const SOCRATES_SENT = { switch_message: 'switch', auto_continued: 'limit', auto_retried: 'retry', task_run: 'task' };
 
 // fromSocrates is why Socrates sent a user message: 'switch', 'limit' or
-// 'retry', or '' for one of the person's or another chat's.
+// 'retry', 'task', or '' for one of the person's or another chat's.
 function fromSocrates(ev) {
   if (ev.role !== 'user') return '';
   const id = String(ev.client_id || '');
+  if (/^task-.+-run-\d+$/.test(id) && !ev.sender) return 'task';
   if (id.endsWith(':continue')) return 'switch';
   if (id.startsWith('auto-continue-')) return 'limit';
   if (id.startsWith('auto-retry-')) return 'retry';
@@ -553,7 +555,7 @@ export function apply(chat, ev) {
       }
       // A message from another chat's agent is a card that names the chat
       // (chatparts.js peerMessage): the notice before it says nothing more.
-      if (ev.code === 'chat_message') break;
+      if (ev.code === 'chat_message' || ev.code === 'task_update') break;
       // Neither does the notice before a message of Socrates' own.
       if (SOCRATES_SENT[ev.code]) break;
       line(chat, ev, { kind: 'notice', code: ev.code || '', text: ev.text || '', askId: ev.ask_id || '' });

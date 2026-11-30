@@ -31,11 +31,12 @@ import { ChatStream, POLL_EVERY } from './chatstream.js';
 import { loadChat, saveChat } from './chatcache.js';
 import {
   assistantMessage, userMessage, lineHtml, askCard, answerLine, todoList, todoItems, renewsIn, seconds, outboxState,
-  backgroundJobs, jobsList, jobDetail, agentsFold, jobsFold, schedulesFold, clock, infoButton, tickLive,
+  backgroundJobs, jobsList, jobDetail, agentsFold, jobsFold, schedulesFold, recurringFold, clock, infoButton, tickLive,
   peerMessage,
   socratesMessage,
 } from './chatparts.js';
 import { mountComposer } from './composer.js';
+import { taskDialog } from './tasks.js';
 import { wheelHooks } from './wheel.js';
 import { chatOutbox, pendingFor, pendingAnswer, pendingModel, failedItem, queueAnswer, keptSent, forgetSent } from './chatoutbox.js';
 import { forgetAskDraft } from './askdialog.js';
@@ -884,6 +885,12 @@ export function mountChat(ctx) {
       line = html`<div class="ds-alert ds-tone-warning" data-ds-key="quiet" role="status">${raw(icon('clock', 20))}<span class="ds-alert__text">${'Nothing from the agent since ' + clock(since) + (quiet ? ' (' + quiet + ')' : '') + '. It may be stuck.'}</span>${infoButton(about, 'About the quiet agent')}<button class="ds-btn ds-sm" type="button" data-action="stop-turn"${interrupting ? html` aria-busy="true"` : ''}>${raw(icon('stop', 16))}<span>Stop</span></button></div>`;
     } else if (chat.process === 'starting') {
       line = html`<div class="ds-alert" data-ds-key="starting"><span class="so-chat__spin" aria-hidden="true"><span class="ds-spinner"></span></span><span class="ds-alert__text">Starting the agent…</span></div>`;
+    } else if (session.options && session.options.task) {
+      // A run of a recurring task (tasks.go): Socrates started it, nobody
+      // has to answer here, and the task is a press away.
+      const run = session.options.task;
+      const parent = ctx.sessionOf ? (ctx.sessionOf(taskParent(run.id)) || null) : null;
+      line = html`<div class="ds-alert" data-ds-key="taskrun" role="status">${raw(icon('repeat', 20))}<span class="ds-alert__text">${'Run ' + run.run + ' of a recurring task, started by Socrates. What it finds goes to ' + (parent ? '“' + parent.title + '”' : 'the chat that made the task') + '.'}</span><button class="ds-btn ds-sm" type="button" data-action="task" data-task="${run.id}">Open the task</button></div>`;
     }
     // The questions that wait for the person stand above the composer for
     // as long as they wait: a question is never in the conversation, so
@@ -891,6 +898,14 @@ export function mountChat(ctx) {
     const waiting = waitingAsks();
     const asking = waiting ? html`<div class="ds-alert ds-tone-warning so-chat__asking" data-ds-key="asking" role="status">${raw(icon('chatDots', 20))}<span class="ds-alert__text">${waiting === 1 ? 'A question waits for your answer.' : waiting + ' questions wait for your answer.'}</span><button class="ds-btn ds-btn--filled ds-sm" type="button" data-action="questions-open">Answer</button></div>` : '';
     morph(stateLine, html`${said}${line}${asking}`);
+  }
+
+  // taskParent is the chat that made a recurring task, by the rows' lists
+  // of their tasks; '' when no row has it.
+  function taskParent(taskId) {
+    const all = ctx.sessions ? ctx.sessions() : [];
+    const found = all.find((row) => (row.recurring || []).some((t) => t.id === taskId));
+    return found ? found.id : '';
   }
 
   // limitWindows is the chat's account's usage windows - 5-hour and weekly
@@ -946,7 +961,8 @@ export function mountChat(ctx) {
     const agents = jobs.filter((job) => job.kind && chat.parts.get(job.id));
     const rest = jobs.filter((job) => !agents.includes(job));
     const schedules = chat.schedules || [];
-    jobsSlot.hidden = !rest.length && !others && !agents.length && !schedules.length;
+    const recurring = (session && session.recurring) || [];
+    jobsSlot.hidden = !rest.length && !others && !agents.length && !schedules.length && !recurring.length;
     if (jobsSlot.hidden) { morph(jobsSlot, ''); return; }
     const now = Date.now();
     const parts = (kind) => agents.filter((job) => job.kind === kind).map((job) => chat.parts.get(job.id));
@@ -957,7 +973,8 @@ export function mountChat(ctx) {
     };
     const background = rest.length || others ? jobsFold(rest, others, { open: view.isOpen('foot:jobs', false), now }) : '';
     const scheduled = schedules.length ? schedulesFold(schedules, { open: view.isOpen('foot:scheduled', false), now }) : '';
-    morph(jobsSlot, html`${fold('workflow')}${fold('agent')}${background}${scheduled}`, wheelHooks);
+    const tasks = recurring.length ? recurringFold(recurring, { open: view.isOpen('foot:recurring', false), now }) : '';
+    morph(jobsSlot, html`${fold('workflow')}${fold('agent')}${background}${scheduled}${tasks}`, wheelHooks);
   }
 
   // drawSchedule is the scheduled start of a chat that has not started: a
@@ -1551,6 +1568,9 @@ export function mountChat(ctx) {
         break;
       case 'job':
         jobsDialog(target, target.dataset.job || '');
+        break;
+      case 'task':
+        if (target.dataset.task) taskDialog(target.dataset.task, target);
         break;
       case 'send-now':
         sendNow();

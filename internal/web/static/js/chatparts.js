@@ -11,7 +11,7 @@
 // and Codex's (AGENT-HOST.md §5.1, §5.2) and the scripted agent's, which uses
 // Claude's: whatever a shape lacks is simply not drawn.
 
-import { html, raw, icon, faces } from './ui.js';
+import { html, raw, icon, faces, tone } from './ui.js';
 import { markdown, codeBlock } from './md.js';
 import { thumbHtml } from './thumb.js';
 import { fmtTokens } from './api.js';
@@ -1257,10 +1257,31 @@ function peerCard({ key, dir, chat, title, harness, harnessLabel, text, chip = '
  */
 export function peerMessage({ key, sender, text, state, view, sendNow = false, withdraw = null }) {
   const waiting = peerQueue(state, sendNow, withdraw);
+  if (sender.task) {
+    return html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-from="task" data-state="${state || 'delivered'}">${taskCard({
+      key: key + ':card', sender, text, view,
+    })}${waiting}</article>`;
+  }
   return html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-state="${state || 'delivered'}">${peerCard({
     key: key + ':card', dir: 'from', chat: sender.chat, title: sender.title, harness: sender.harness,
     harnessLabel: sender.harnessLabel, text: String(text || '').replace(FROM_CHAT, ''), view,
   })}${waiting}</article>`;
+}
+
+/**
+ * taskCard is an update a run of one of this chat's recurring tasks posted
+ * (post_task_update), or Socrates' word about the task: the task by its
+ * title, which opens it, the run with a link to its chat while that is there,
+ * and what it says.
+ */
+function taskCard({ key, sender, text, view }) {
+  const run = sender.chat && view && view.peerChat ? view.peerChat(sender.chat) : null;
+  const meta = sender.run
+    ? html`${run ? html`<a class="so-peer__chat" href="${'#' + sender.chat}" data-tip="Open this run">${'Run ' + sender.run}</a>` : 'Run ' + sender.run}<span>${' · an update to this chat’s agent, not from you'}</span>`
+    : html`<span>Socrates about the task, to this chat’s agent</span>`;
+  return html`<section class="ds-card so-peer" data-ds-key="${key}" data-dir="from"><div class="ds-card__row"><h3 class="ds-card__title so-peer__title">${raw(icon('repeat', 18))}<span class="so-peer__who">From the recurring task <button class="ds-btn ds-btn--text ds-sm so-peer__task" type="button" data-action="task" data-task="${sender.task}">${sender.title || 'a task'}</button></span></h3></div><p class="so-peer__meta ds-meta">${raw(icon('chat', 16))}${meta}</p>${
+    text ? html`<div class="so-md so-peer__text">${markdown(text)}</div>` : ''
+  }</section>`;
 }
 
 // peerQueue is where a card's message is while it is not the agent's yet,
@@ -1279,6 +1300,7 @@ const SOCRATES_WHY = {
   switch: 'after the account switch',
   limit: 'after the limit renewed',
   retry: 'after the turn failed',
+  task: 'to start this run of a recurring task',
 };
 
 /**
@@ -1687,6 +1709,55 @@ export function schedulesFold(list, { open = false, now = Date.now() } = {}) {
       }${sc.reason && sc.reason !== sc.prompt ? html`<span class="so-job__note">${sc.reason}</span>` : ''}</span>${
         left ? html`<span class="so-job__state">${'in ' + left}</span>` : ''
       }</li>`;
+    })}</ul></div>`,
+  });
+}
+
+/**
+ * taskStanding is how a recurring task (the server's tasks.go) stands, in a
+ * few words and a tone: running now, its next run in so long, paused, done
+ * or stopped.
+ */
+export function taskStanding(task, now = Date.now()) {
+  if (task.run && (task.state === 'active' || task.state === 'paused' || task.state === 'done')) {
+    return { words: 'Running now', tone: 'running' };
+  }
+  switch (task.state) {
+    case 'active': {
+      const at = Number(task.next_run_at) || 0;
+      return { words: at > now ? 'Next in ' + renewsIn(at / 1000, now) : 'Starting', tone: '' };
+    }
+    case 'paused': return { words: 'Paused', tone: 'warning' };
+    case 'done': return { words: 'Done', tone: 'success' };
+    case 'stopped': return { words: 'Stopped', tone: '' };
+  }
+  return { words: String(task.state || ''), tone: '' };
+}
+
+/**
+ * recurringFold is the recurring tasks this chat's agent made (the row's
+ * `recurring`), folded over the composer like what runs beside the chat:
+ * shut, the one task and how it stands, or how many and which runs next;
+ * opened, a row each - its title, how often, how many runs and updates, and
+ * how it stands - that opens the task (data-action="task").
+ */
+export function recurringFold(tasks, { open = false, now = Date.now() } = {}) {
+  const live = tasks.filter((t) => t.state === 'active' || t.state === 'paused' || t.run);
+  const counted = count(tasks.length, 'recurring task', 'recurring tasks');
+  const next = [...live].filter((t) => t.state === 'active').sort((a, b) => (a.run ? 0 : a.next_run_at || Infinity) - (b.run ? 0 : b.next_run_at || Infinity))[0];
+  const words = tasks.length === 1
+    ? tasks[0].title + ' · ' + taskStanding(tasks[0], now).words
+    : counted + (next ? ' · ' + next.title + ': ' + taskStanding(next, now).words.toLowerCase() : '');
+  const since = live.map((t) => (t.run ? t.run.started_at : 0)).filter(Boolean);
+  return footFold({
+    kind: 'recurring', glyph: 'repeat', words, counted, open, now, since: since.length ? Math.min(...since) : 0,
+    body: () => html`<div class="so-foldbox__body so-jobs-foot"><ul class="so-jobs">${tasks.map((t) => {
+      const standing = taskStanding(t, now);
+      const facts = [t.every ? t.every.charAt(0).toUpperCase() + t.every.slice(1) : '', count(t.runs || 0, 'run', 'runs'),
+        count(t.posted || 0, 'update', 'updates')].filter(Boolean).join(' · ');
+      return html`<li class="so-job" data-ds-key="${'task:' + t.id}"><button class="ds-pressable ds-pressable--inset so-job__open" type="button" data-action="task" data-task="${t.id}" aria-label="${'Show the recurring task ' + t.title}"><span class="so-job__icon" aria-hidden="true">${raw(icon('repeat', 18))}</span><span class="so-job__main"><span class="so-job__name">${t.title}</span><span class="so-job__summary">${facts}</span>${
+        t.end_reason && t.state !== 'active' ? html`<span class="so-job__note">${t.end_reason}</span>` : ''
+      }</span><span class="so-job__state"><span class="${'ds-status ds-sm' + tone(standing.tone)}">${standing.words}</span></span>${raw(icon('chevronRight', 18, 'so-job__go'))}</button></li>`;
     })}</ul></div>`,
   });
 }

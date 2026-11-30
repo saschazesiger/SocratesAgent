@@ -1,0 +1,143 @@
+// tasks: a chat's recurring tasks (docs/design/TASKS.md). The scripted agent
+// makes one with its tool (`/calltool create_recurring_task …`); its first run
+// starts at once in a chat of its own that the sidebar does not list, and the
+// update that run posts arrives in the chat as a card from the task, which the
+// chat's agent answers. The chat shows its task in a fold over the composer;
+// opened, the task says how it stands, its instructions, its updates and its
+// runs, and Pause, Resume, Run now and Delete act on it. A run opened from
+// the task says what it is; deleting the task takes its runs along.
+
+import { start, setup, ok, wait, shot } from './harness.mjs';
+import { tell } from './chattests.mjs';
+
+const FAKE_AGENT = { SOCRATES_FAKE_AGENT: '1' };
+
+async function tasksOf(s, chat) {
+  return (await (await s.context.request.get(s.url + '/api/tasks?chat=' + encodeURIComponent(chat))).json()).tasks || [];
+}
+
+async function taskOf(s, id) {
+  const res = await s.context.request.get(s.url + '/api/tasks/' + encodeURIComponent(id));
+  return res.ok() ? (await res.json()).task : null;
+}
+
+// until polls fn until it answers something true, and answers the last.
+async function until(fn, timeout = 30000) {
+  const end = Date.now() + timeout;
+  let last = await fn();
+  while (!last && Date.now() < end) {
+    await wait(250);
+    last = await fn();
+  }
+  return last;
+}
+
+const logText = (page) => page.$eval('#chat .so-chat__log', (n) => n.innerText).catch(() => '');
+const foldText = (page) => page.$eval('#chat .so-footfold[data-kind="recurring"]', (n) => n.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
+
+export async function tasks() {
+  const s = await start({ viewport: { width: 1280, height: 860 }, env: FAKE_AGENT });
+  try {
+    const { page } = s;
+    await setup(page, s.url);
+    const res = await s.context.request.post(s.url + '/api/chats', {
+      data: { client_id: 'e2e-tasks', harness: 'fake', workdir_mode: 'dynamic', title: 'Model news' },
+    });
+    if (res.status() !== 201) throw new Error('could not make the chat: ' + res.status() + ' ' + await res.text());
+    const chat = (await res.json()).session.id;
+    await page.waitForSelector(`#sessionList .so-row[data-id="${chat}"] .so-row__open`, { timeout: 20000 });
+    await page.click(`#sessionList .so-row[data-id="${chat}"] .so-row__open`);
+
+    const instructions = 'Check whether Qwen 4 is out.\n/calltool post_task_update {"text": "**Qwen 4** is out: https://example.com/qwen4"}';
+    await tell(s, chat, '/calltool create_recurring_task ' + JSON.stringify({ title: 'Qwen watch', every: '6h', instructions }));
+    const made = await page.waitForFunction(() => /Made the recurring task “Qwen watch”/.test(document.querySelector('#chat .so-chat__log')?.innerText || ''),
+      null, { timeout: 20000 }).then(() => true, () => false);
+    ok(made, 'the agent makes the task with its tool', (await logText(page)).slice(-200));
+
+    const fold = await page.waitForSelector('#chat .so-footfold[data-kind="recurring"]', { timeout: 15000 }).then(() => true, () => false);
+    ok(fold, 'the chat shows its task in a fold over the composer', await foldText(page));
+
+    // The first run starts at once; its update comes as the task's card.
+    const card = await page.waitForFunction(() => {
+      const n = document.querySelector('#chat .so-msg[data-from="task"]');
+      return n ? n.innerText.replace(/\s+/g, ' ').trim() : null;
+    }, null, { timeout: 40000 }).then((h) => h.jsonValue(), () => '');
+    ok(/From the recurring task Qwen watch/.test(card) && /Run 1/.test(card) && /Qwen 4 is out/.test(card),
+      'the run’s update arrives as a card from the task, with its run', card);
+    const bold = await page.$eval('#chat .so-msg[data-from="task"] .so-peer__text strong', (n) => n.textContent).catch(() => '');
+    ok(bold === 'Qwen 4', 'the update is Markdown', bold);
+    const answered = await page.waitForFunction(() => /you said: Qwen 4 is out/.test(document.querySelector('#chat .so-chat__log')?.innerText || ''),
+      null, { timeout: 30000 }).then(() => true, () => false);
+    ok(answered, 'and the chat’s agent takes it up', (await logText(page)).slice(-160));
+
+    const [listed] = await tasksOf(s, chat);
+    const task = await until(async () => {
+      const t = await taskOf(s, listed.id);
+      return t && !t.run && t.history && t.history.length ? t : null;
+    });
+    ok(!!task && task.history[0].outcome === 'completed' && task.history[0].posted === 1 && task.state === 'active',
+      'the run ends completed, with one update, and the task stays active', JSON.stringify(task && { state: task.state, run: task.history[0] }));
+    const run = task ? task.history[0].chat : '';
+    const sidebar = await page.$(`#sessionList .so-row[data-id="${run}"]`);
+    ok(!!run && !sidebar, 'the run’s chat is no row in the sidebar', run);
+
+    // The fold, opened, lists the task; its row opens the task.
+    await page.click('#chat .so-footfold[data-kind="recurring"] > summary');
+    await page.waitForSelector('#chat .so-footfold[data-kind="recurring"] [data-action="task"]', { timeout: 10000 });
+    const row = await foldText(page);
+    ok(/Qwen watch/.test(row) && /Every 6 hours/.test(row) && /1 run/.test(row) && /1 update/.test(row) && /Next in/.test(row),
+      'opened, the fold says how often it runs, its runs and updates, and when it runs next', row);
+    await page.click('#chat .so-footfold[data-kind="recurring"] [data-action="task"]');
+    await page.waitForSelector('.so-task-dialog[open] .so-task', { timeout: 10000 });
+    const dialog = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ').trim());
+    ok(/Instructions/.test(dialog) && /Check whether Qwen 4 is out/.test(dialog) && /Last updates/.test(dialog) && /Run 1/.test(dialog) && /Completed/.test(dialog),
+      'the task, opened: its instructions, its last update and its run', dialog.slice(0, 300));
+    await wait(600);
+    await shot(page, 'tasks-dialog');
+
+    await page.click('.so-task-dialog [data-task-act="pause"]');
+    const paused = await page.waitForFunction(() => !!document.querySelector('.so-task-dialog [data-task-act="resume"]'), null, { timeout: 10000 })
+      .then(() => true, () => false);
+    const pausedTask = await taskOf(s, task.id);
+    ok(paused && pausedTask.state === 'paused' && !pausedTask.next_run_at, 'Pause pauses it, and Resume is offered', pausedTask.state);
+    await page.click('.so-task-dialog [data-task-act="resume"]');
+    const second = await until(async () => {
+      const t = await taskOf(s, task.id);
+      return t && t.runs >= 2 && !t.run ? t : null;
+    }, 40000);
+    ok(!!second && second.state === 'active', 'Resume runs it again at once', JSON.stringify(second && { runs: second.runs, state: second.state }));
+
+    // A run opens from the task, and says what it is.
+    await page.waitForFunction(() => !!document.querySelector('.so-task-dialog [data-run-open]'), null, { timeout: 10000 });
+    await page.click('.so-task-dialog [data-run-open]');
+    const banner = await page.waitForFunction(() => {
+      const n = document.querySelector('#chat .ds-alert[data-ds-key="taskrun"]');
+      return n ? n.innerText.replace(/\s+/g, ' ').trim() : null;
+    }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
+    ok(/Run 2 of a recurring task, started by Socrates/.test(banner) && /“Model news”/.test(banner), 'a run opened from its task says what it is', banner);
+    const runLog = await page.waitForFunction(() => {
+      const text = document.querySelector('#chat .so-chat__log')?.innerText || '';
+      return /From Socrates/.test(text) ? text : null;
+    }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => logText(page));
+    ok(/From Socrates/.test(runLog) && /Run 2 of the recurring task “Qwen watch”/.test(runLog), 'its instructions are Socrates’ card, not the person’s', runLog.slice(0, 200));
+    await shot(page, 'tasks-run');
+
+    // Back in the chat, Delete takes the task and its runs.
+    await page.evaluate((id) => { location.hash = '#' + id; }, chat);
+    await page.waitForSelector('#chat .so-footfold[data-kind="recurring"]', { timeout: 15000 });
+    await shot(page, 'tasks-chat');
+    if (!(await page.$('#chat .so-footfold[data-kind="recurring"][open]'))) await page.click('#chat .so-footfold[data-kind="recurring"] > summary');
+    await page.click('#chat .so-footfold[data-kind="recurring"] [data-action="task"]');
+    await page.waitForSelector('.so-task-dialog[open] .so-task', { timeout: 10000 });
+    await page.click('.so-task-dialog [data-task-act="delete"]');
+    await page.waitForSelector('.ds-dialog[open] [data-ds-accept], .ds-dialog[open] .ds-btn--filled', { timeout: 10000 });
+    await page.click('.ds-dialog[open] [data-ds-accept], .ds-dialog[open] .ds-btn--filled');
+    const gone = await page.waitForFunction(() => !document.querySelector('#chat .so-footfold[data-kind="recurring"]'), null, { timeout: 15000 })
+      .then(() => true, () => false);
+    const left = await tasksOf(s, chat);
+    const runRow = await s.context.request.get(s.url + '/api/sessions/' + encodeURIComponent(run));
+    ok(gone && left.length === 0 && runRow.status() === 404, 'Delete takes the task, its fold and its runs’ chats', JSON.stringify({ gone, left: left.length, run: runRow.status() }));
+  } finally {
+    await s.stop();
+  }
+}

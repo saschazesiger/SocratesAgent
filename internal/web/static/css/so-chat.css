@@ -553,6 +553,55 @@
   --ds-dialog-width: var(--so-jobs-width);
 }
 
+/* A recurring task, opened (tasks.js): its facts, its instructions, its last
+   updates and its runs, one group under the other, scrolled inside the
+   dialog; its buttons in a row of their own above Close. */
+.so-task-dialog {
+  --ds-dialog-width: var(--so-jobs-width);
+}
+
+.so-task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-5);
+  max-height: min(60vh, calc(var(--ds-viewport-height, 100dvh) * 0.6));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.so-task__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.so-task__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.so-task .so-jobs {
+  max-height: none;
+  overflow: visible;
+}
+
+.so-task__said {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+
+.so-task__actions {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: var(--ds-space-2);
+}
+
 .so-jobs__body-in {
   display: flex;
   flex-direction: column;

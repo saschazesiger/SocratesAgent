@@ -1060,14 +1060,21 @@ function refreshAsking() {
   refreshAskDialog({ sessions: asking, view: state.chat }).catch(() => { /* the walk goes on as it was */ });
 }
 
+// listed is the sessions the sidebar and Home list: all but the runs of the
+// recurring tasks (the server's tasks.go), whose options name their task.
+function listed(rows) {
+  return rows.filter((row) => !(row.options && row.options.task));
+}
+
 function drawList() {
   // The empty editor goes where VS Code is switched off, like a folder's mark.
   dom.blankIDE.hidden = !harnesses.ideAvailable();
   const host = dom.sessionList;
-  const wanted = state.sessions;
+  // The runs of recurring tasks are no rows: each is opened from its task.
+  const wanted = listed(state.sessions);
   const glide = glideList;
   glideList = false;
-  if (state.chat) state.chat.sessionsChanged(wanted);
+  if (state.chat) state.chat.sessionsChanged(state.sessions);
   if (!wanted.length) {
     let empty = 'No sessions yet.';
     if (state.loading) empty = 'Loading…';
@@ -2015,7 +2022,7 @@ function streamConnection() {
 // than with copies of them.
 function homeCtx() {
   return {
-    sessions: () => state.sessions,
+    sessions: () => listed(state.sessions),
     activityOf,
     statusOf,
     digestOf: (id) => state.digests.get(id) || null,
@@ -4706,6 +4713,7 @@ async function boot() {
   state.chat = mountChat({
     host: dom.chat,
     sessionOf: (id) => sessionOf(id),
+    sessions: () => state.sessions,
     status: () => updateStale(),
     openAsk: (chatId, askId) => showChatQuestions(chatId, { askId, only: true }),
     questions: (chatId, count) => drawQuestionsBtn(chatId, count),
