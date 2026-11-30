@@ -543,3 +543,95 @@ func TestATasksModelIsChosenFromTheListAndThePersonEditsIt(t *testing.T) {
 		t.Fatalf("a task that is not there: %d", code.StatusCode)
 	}
 }
+
+// A task ends by itself: 30 days when nobody said, or the span or the day it
+// was given, within a year. On that day the clock ends it - after a run
+// going on - and its chat is told; a new end runs it again. A task of the
+// first builds, without an end, is given one.
+func TestATaskEndsOnItsEndDate(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	call := func(tool string, args any) chattools.Response {
+		raw, _ := json.Marshal(args)
+		return ep.Call(context.Background(), tool, raw)
+	}
+	for _, bad := range []string{"400d", "yesterday", "2020-01-01", "0m"} {
+		if res := call(chattools.CreateTask, map[string]any{"title": "x", "instructions": "y", "every": "1h", "ends": bad}); !res.Error ||
+			!strings.Contains(res.Text, "ends:") {
+			t.Fatalf("ends %q was taken: %+v", bad, res)
+		}
+	}
+	if res := call(chattools.CreateTask, map[string]any{"title": "x", "instructions": "y", "every": "1d", "first_run_in": "3d", "ends": "2d"}); !res.Error ||
+		!strings.Contains(res.Text, "before its first run") {
+		t.Fatalf("an end before the first run: %+v", res)
+	}
+	day := time.Now().AddDate(0, 2, 0).Format("2006-01-02")
+	res := call(chattools.CreateTask, map[string]any{"title": "By day", "instructions": "y", "every": "1d", "ends": day, "first_run_in": "1d"})
+	if res.Error || !strings.Contains(res.Text, "until "+day+" 23:59") {
+		t.Fatalf("an end by its day: %+v", res)
+	}
+	task := c.makeTask(t, parent, "Default end", "/calltool "+chattools.PostUpdate+` {"text": "seen"}`)
+	if left := time.Until(time.UnixMilli(task.EndsAt)); left < 29*24*time.Hour || left > 30*24*time.Hour {
+		t.Fatalf("the default end is in %s", left)
+	}
+	// Its first run is going on when the end comes: it finishes first.
+	c.srv.tasks.pass(context.Background())
+	c.srv.tasks.now = func() time.Time { return time.Now().Add(31 * 24 * time.Hour) }
+	c.srv.tasks.runLimit = 1000 * time.Hour
+	task = c.runEnded(t, task.ID)
+	if task.State != store.TaskActive || len(task.History) != 1 || task.History[0].Outcome != store.RunCompleted {
+		t.Fatalf("the run going on did not finish first: %+v", task)
+	}
+	c.srv.tasks.pass(context.Background())
+	task, _ = c.srv.store.GetTask(task.ID)
+	if task.State != store.TaskExpired || task.NextRunAt != 0 || !strings.Contains(task.EndReason, "Ended on its end date") {
+		t.Fatalf("after its end date: %+v", task)
+	}
+	evs := c.waitJournal(t, parent, 15*time.Second, "the end told", func(evs []agent.Event) bool {
+		for _, ev := range evs {
+			if ev.Type == agent.TypeMessage && ev.Sender != nil && ev.Sender.Task == task.ID && strings.Contains(ev.Text, "reached its end date") {
+				return true
+			}
+		}
+		return false
+	})
+	_ = evs
+	if res := call(chattools.ChangeTask, map[string]any{"task": task.ID, "title": "again"}); !res.Error || !strings.Contains(res.Text, "new end") {
+		t.Fatalf("a change without a new end: %+v", res)
+	}
+	if res := call(chattools.ChangeTask, map[string]any{"task": task.ID, "ends": "1w"}); res.Error || !strings.Contains(res.Text, "active") {
+		t.Fatalf("a new end: %+v", res)
+	}
+	task, _ = c.srv.store.GetTask(task.ID)
+	if task.State != store.TaskActive || time.UnixMilli(task.EndsAt).Sub(time.Now().Add(31*24*time.Hour)) < 6*24*time.Hour {
+		t.Fatalf("after a new end: %+v", task)
+	}
+	// A task without an end is given one.
+	if _, err := c.srv.store.UpdateTask(task.ID, func(t *store.Task) error { t.EndsAt, t.NextRunAt = 0, time.Now().Add(1000*time.Hour).UnixMilli(); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	c.srv.tasks.pass(context.Background())
+	if task, _ = c.srv.store.GetTask(task.ID); task.EndsAt == 0 || task.State != store.TaskActive {
+		t.Fatalf("a task without an end: %+v", task)
+	}
+}
+
+// A run that ended while the server was down is put down by the next one:
+// the task's document says which run goes on, the run's journal how it
+// ended.
+func TestARunIsFollowedAcrossARestart(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	task := c.makeTask(t, parent, "Across", "/calltool "+chattools.PostUpdate+` {"text": "before the restart"}`)
+	c.srv.tasks.pass(context.Background())
+	task, _ = c.srv.store.GetTask(task.ID)
+	if task.Run == nil {
+		t.Fatal("no run")
+	}
+	runChat := task.Run.Chat
+	c.waitJournal(t, runChat, 15*time.Second, "the run's turn", turnsEnded(1))
+	c.restart(t, 0, nil)
+	task = c.runEnded(t, task.ID)
+	if len(task.History) != 1 || task.History[0].Outcome != store.RunCompleted || task.History[0].Posted != 1 || task.History[0].Chat != runChat {
+		t.Fatalf("after the restart: %+v", task)
+	}
+}

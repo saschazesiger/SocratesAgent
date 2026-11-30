@@ -33,6 +33,10 @@ const (
 	// MinEvery and MaxEvery bound the interval, in minutes.
 	MinEveryMinutes = 5
 	MaxEveryMinutes = 30 * 24 * 60
+	// DefaultEndsDays is how long a task runs when nobody said, and
+	// MaxEndsDays the longest it may: no task runs for ever.
+	DefaultEndsDays = 30
+	MaxEndsDays     = 365
 	// MaxInstructions is how long a task's instructions may be.
 	MaxInstructions = 20000
 	// MaxUpdate is how long an update may be.
@@ -99,6 +103,10 @@ func taskTools(models []TaskModel) []Def {
 	model := map[string]any{"type": "string", "description": ModelChoice(models)}
 	effort := map[string]any{"type": "string", "description": "The reasoning effort for the model, one of the efforts the list " +
 		"gives it; the model's own default when left out."}
+	ends := map[string]any{"type": "string", "description": fmt.Sprintf("When the task ends by itself: a span from now "+
+		"(\"2w\", \"10d\", \"48h\") or a date (\"2026-12-31\"), at most %d days. %d days when left out. Set it when the "+
+		"person says how long (\"for the next two weeks\", \"until Friday\"); the task stops then even if its job is "+
+		"not done, and this chat is told.", MaxEndsDays, DefaultEndsDays)}
 	return []Def{
 		{
 			Name:  CreateTask,
@@ -121,6 +129,7 @@ func taskTools(models []TaskModel) []Def {
 				"first_run_in": map[string]any{"type": "string", "description": "How long to wait before the first run, as every; at once when left out."},
 				"model":        model,
 				"effort":       effort,
+				"ends":         ends,
 			}, "required": []string{"title", "instructions", "every", "model"}},
 		},
 		{
@@ -133,8 +142,8 @@ func taskTools(models []TaskModel) []Def {
 		{
 			Name:  ChangeTask,
 			Title: "Change a recurring task",
-			Description: "Changes one of this chat's recurring tasks: its title, description (instructions), interval, model " +
-				"or effort, or pauses or resumes it. Only what you pass changes. A run going on keeps what it started with.",
+			Description: "Changes one of this chat's recurring tasks: its title, description (instructions), interval, model, " +
+				"effort or end, or pauses or resumes it. Only what you pass changes. A run going on keeps what it started with.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"task":         task,
 				"title":        map[string]any{"type": "string", "description": "The new title."},
@@ -142,6 +151,7 @@ func taskTools(models []TaskModel) []Def {
 				"every":        every,
 				"model":        model,
 				"effort":       effort,
+				"ends":         map[string]any{"type": "string", "description": "A new end, as create_recurring_task takes it (a span from now or a date). A task that ended on its end date runs again with a new one: only when the person wants it to go on."},
 				"paused":       map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
 			}, "required": []string{"task"}},
 		},
@@ -219,8 +229,10 @@ type RunBrief struct {
 	// Parent names the chat that made the task ("the chat “…”").
 	Parent        string
 	Made, Started string
-	Instructions  string
-	Workdir       string
+	// Ends is the day the task ends by itself.
+	Ends         string
+	Instructions string
+	Workdir      string
 	// Ran says a run went before; Posts are the updates posted so far and
 	// Runs the last runs, each a line, oldest first.
 	Ran   bool
@@ -233,9 +245,12 @@ type RunBrief struct {
 func RunPrompt(r RunBrief) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Run %d of the recurring task “%s” (id %s).\n\n", r.N, r.Title, r.Task)
-	fmt.Fprintf(&b, "Socrates runs this task %s. It was made on %s by the agent of %s, and this run started at %s. "+
-		"Nobody watches this chat: the person hears only what you post with %s, in that chat.\n\n",
-		r.Every, r.Made, r.Parent, r.Started, PostUpdate)
+	fmt.Fprintf(&b, "Socrates runs this task %s. It was made on %s by the agent of %s, and this run started at %s. ",
+		r.Every, r.Made, r.Parent, r.Started)
+	if r.Ends != "" {
+		fmt.Fprintf(&b, "It ends by itself on %s. ", r.Ends)
+	}
+	fmt.Fprintf(&b, "Nobody watches this chat: the person hears only what you post with %s, in that chat.\n\n", PostUpdate)
 	b.WriteString("## The task's instructions\n\n")
 	b.WriteString(strings.TrimSpace(r.Instructions))
 	b.WriteString("\n\n## What the runs before did\n\n")

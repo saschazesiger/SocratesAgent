@@ -33,6 +33,8 @@ const (
 	TaskDone = "done"
 	// TaskStopped ended because the person or the agent of its chat stopped it.
 	TaskStopped = "stopped"
+	// TaskExpired ended on its end date (EndsAt): a new end runs it again.
+	TaskExpired = "expired"
 )
 
 // How a run ended.
@@ -98,6 +100,9 @@ type Task struct {
 	// and Posted how many there were in all.
 	Posts  []TaskPost `json:"posts,omitempty"`
 	Posted int        `json:"posted,omitempty"`
+	// EndsAt is when the task ends by itself (Unix ms): no task runs for
+	// ever. 0 only in a task of the first builds, which the clock gives one.
+	EndsAt int64 `json:"ends_at,omitempty"`
 	// EndedAt and EndReason say when and why the task stopped running:
 	// done, stopped or paused.
 	EndedAt   int64  `json:"ended_at,omitempty"`
