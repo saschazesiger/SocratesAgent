@@ -173,6 +173,10 @@ func (t *chatToolServer) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var res chattools.Response
+	if taskOfRow(row) != nil && req.Tool != chattools.PostUpdate && req.Tool != chattools.FinishTask && req.Tool != chattools.Credential {
+		answer(http.StatusOK, "A run of a recurring task has only "+chattools.PostUpdate+" and "+chattools.FinishTask+".", true)
+		return
+	}
 	switch req.Tool {
 	case chattools.List:
 		res = t.list(row)

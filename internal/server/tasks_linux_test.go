@@ -193,6 +193,14 @@ func TestARecurringTaskRunsAndPostsIntoItsChat(t *testing.T) {
 	if res := ep.Call(context.Background(), chattools.CreateTask, json.RawMessage(`{"title":"x","instructions":"y","every":"1h"}`)); !res.Error {
 		t.Fatalf("a run made a task: %+v", res)
 	}
+	if res := ep.Call(context.Background(), chattools.List, nil); !res.Error || !strings.Contains(res.Text, "has only") {
+		t.Fatalf("a run listed the chats: %+v", res)
+	}
+	// A message to a run's chat files it back in the background.
+	c.send(t, runChat, "poke-run", "hello")
+	if row, _ := c.srv.store.GetSession(runChat); row.Status != store.StatusBackground {
+		t.Fatalf("a run's chat written to is %s", row.Status)
+	}
 	// The second run is told what the first posted.
 	c.srv.tasks.now = func() time.Time { return time.Now().Add(7 * time.Hour) }
 	if _, err := c.srv.store.UpdateTask(task.ID, func(t *store.Task) error {
@@ -292,12 +300,45 @@ func TestFailingRunsPauseTheTask(t *testing.T) {
 	if again, _ := c.srv.store.GetTask(task.ID); again.Runs != taskMaxFailures {
 		t.Fatal("a paused task ran")
 	}
+	// The parent's agent cannot resume it as it was; the person can.
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	if res := ep.Call(context.Background(), chattools.ChangeTask, json.RawMessage(`{"task":"`+task.ID+`","paused":false}`)); !res.Error ||
+		!strings.Contains(res.Text, "new instructions") {
+		t.Fatalf("the agent resumed a task Socrates paused: %+v", res)
+	}
+	// While it is paused, the sweep keeps its chat, filed done long ago.
+	if err := c.srv.store.SetSessionStatus(parent, store.StatusDone); err != nil {
+		t.Fatal(err)
+	}
+	c.srv.sweep(context.Background(), time.Now().Add(365*24*time.Hour))
+	if _, err := c.srv.store.GetSession(parent); err != nil {
+		t.Fatalf("the sweep deleted the chat of a paused task: %v", err)
+	}
 	if code, body := c.post(t, "/api/tasks/"+task.ID+"/resume", map[string]any{}); code != http.StatusOK {
 		t.Fatalf("resume: %d %v", code, body)
 	}
 	task, _ = c.srv.store.GetTask(task.ID)
-	if task.State != store.TaskActive || task.Failures != 0 || task.NextRunAt > clock.UnixMilli() {
+	if task.State != store.TaskActive || task.Failures != 0 || task.NextRunAt > clock.UnixMilli() || task.AutoPaused {
 		t.Fatalf("after resume: %+v", task)
+	}
+	// Paused a third time, it stops for good.
+	for pause := 2; pause <= taskMaxAutoPauses; pause++ {
+		for i := 0; i < taskMaxFailures; i++ {
+			c.srv.tasks.pass(context.Background())
+			clock = clock.Add(7 * time.Hour)
+		}
+		task, _ = c.srv.store.GetTask(task.ID)
+		if pause < taskMaxAutoPauses {
+			if task.State != store.TaskPaused {
+				t.Fatalf("pause %d: %+v", pause, task)
+			}
+			if _, err := c.srv.store.UpdateTask(task.ID, func(t *store.Task) error { c.srv.tasks.setPaused(t, false, ""); return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if task.State != store.TaskStopped || !strings.Contains(task.EndReason, "Stopped after 5 failed runs") {
+		t.Fatalf("after the third pause: %+v", task)
 	}
 }
 
@@ -394,7 +435,7 @@ func TestIntervalsAreReadAndWorded(t *testing.T) {
 			t.Errorf("%q: %s %v", text, got, err)
 		}
 	}
-	for _, bad := range []string{"", "soon", "1 month", "h"} {
+	for _, bad := range []string{"", "soon", "1 month", "h", "nan", "inf", "1e30", "-5", "99999999d"} {
 		if _, err := parseEvery(bad); err == nil {
 			t.Errorf("%q was taken", bad)
 		}

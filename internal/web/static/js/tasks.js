@@ -91,10 +91,15 @@ export async function taskDialog(id, opener) {
       live ? html`<button class="ds-btn ds-btn--text" type="button" data-task-act="stop"${busy === 'stop' ? html` aria-busy="true"` : ''}>${raw(icon('stopCircle', 18))}<span>Stop</span></button>` : ''
     }<button class="ds-btn ds-btn--text" type="button" data-task-act="delete"${busy === 'delete' ? html` aria-busy="true"` : ''}>${raw(icon('trash', 18))}<span>Delete</span></button>`);
   };
+  // seq numbers the readings: an older one that answers after an action's
+  // newer one is dropped.
+  let seq = 0;
   const reload = async () => {
+    if (busy) return;
+    const mine = ++seq;
     try {
-      task = (await api('/api/tasks/' + encodeURIComponent(id))).task;
-      draw();
+      const fresh = (await api('/api/tasks/' + encodeURIComponent(id))).task;
+      if (mine === seq) { task = fresh; draw(); }
     } catch { /* gone or offline: the dialog keeps what it showed */ }
   };
   const close = document.createElement('button');
@@ -115,6 +120,7 @@ export async function taskDialog(id, opener) {
       title: 'Delete this task?', body: 'The task, the chats of its runs and its folder are deleted.', confirmLabel: 'Delete the task', danger: true, opener: button,
     })) return;
     busy = action;
+    seq += 1;
     draw();
     try {
       if (action === 'delete') {

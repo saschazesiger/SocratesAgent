@@ -157,6 +157,10 @@ function writePlanNote(askId, text) {
  *   toastRoom(px)      the room the snackbars need at the bottom of the
  *                      app while the chat shows (0 when it does not)
  */
+// TASK_ENDED_SHOWN is how long a recurring task that ended stays in its
+// chat's fold.
+const TASK_ENDED_SHOWN = 3 * 24 * 3600 * 1000;
+
 export function mountChat(ctx) {
   const host = ctx.host;
   const chats = new Map();
@@ -961,7 +965,9 @@ export function mountChat(ctx) {
     const agents = jobs.filter((job) => job.kind && chat.parts.get(job.id));
     const rest = jobs.filter((job) => !agents.includes(job));
     const schedules = chat.schedules || [];
-    const recurring = (session && session.recurring) || [];
+    // A task that ended stays in the fold for three days, to be read.
+    const recurring = ((session && session.recurring) || []).filter((t) => t.state === 'active' || t.state === 'paused' || t.run
+      || !t.ended_at || Date.now() - t.ended_at < TASK_ENDED_SHOWN);
     jobsSlot.hidden = !rest.length && !others && !agents.length && !schedules.length && !recurring.length;
     if (jobsSlot.hidden) { morph(jobsSlot, ''); return; }
     const now = Date.now();

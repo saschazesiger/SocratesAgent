@@ -1215,7 +1215,12 @@ func (s *Server) sendMessage(ctx context.Context, p *chatPeer, m *chatMessageBod
 	s.manager.MarkRead(p.id)
 	if row, err := s.store.GetSession(p.id); err == nil {
 		if row.Status == store.StatusDone {
-			if err := s.store.SetSessionStatus(p.id, store.StatusInProgress); err != nil {
+			// A run of a recurring task stays out of everyone's way.
+			status := store.StatusInProgress
+			if taskOfRow(row) != nil {
+				status = store.StatusBackground
+			}
+			if err := s.store.SetSessionStatus(p.id, status); err != nil {
 				log.Printf("chat %s: could not pick it up again: %v", p.id, err)
 			} else {
 				s.events.poke()

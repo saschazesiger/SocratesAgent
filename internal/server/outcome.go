@@ -199,7 +199,7 @@ func (d *digester) outcomeEdge(id string, a termux.Activity) (judge func()) {
 		// (chatHub.judgeable), nor a failed one the clock will try again
 		// (Server.willRetry).
 		row, err := d.srv.store.GetSession(id)
-		starts = err == nil && row.IsChat() && row.State == store.StateRunning &&
+		starts = err == nil && row.IsChat() && row.State == store.StateRunning && taskOfRow(row) == nil &&
 			(d.srv.chats == nil || d.srv.chats.judgeable(id)) && !d.srv.willRetry(id)
 	}
 

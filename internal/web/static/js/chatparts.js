@@ -1744,7 +1744,8 @@ export function taskStanding(task, now = Date.now()) {
 export function recurringFold(tasks, { open = false, now = Date.now() } = {}) {
   const live = tasks.filter((t) => t.state === 'active' || t.state === 'paused' || t.run);
   const counted = count(tasks.length, 'recurring task', 'recurring tasks');
-  const next = [...live].filter((t) => t.state === 'active').sort((a, b) => (a.run ? 0 : a.next_run_at || Infinity) - (b.run ? 0 : b.next_run_at || Infinity))[0];
+  const due = (t) => (t.run ? 0 : Number(t.next_run_at) || Number.MAX_SAFE_INTEGER);
+  const next = [...live].filter((t) => t.state === 'active').sort((a, b) => due(a) - due(b))[0];
   const words = tasks.length === 1
     ? tasks[0].title + ' · ' + taskStanding(tasks[0], now).words
     : counted + (next ? ' · ' + next.title + ': ' + taskStanding(next, now).words.toLowerCase() : '');

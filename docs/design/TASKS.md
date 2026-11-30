@@ -40,9 +40,18 @@ when a task is made or changed. Every pass reads the tasks again; nothing it act
 - **After a run** its chat is filed done (so nothing continues it, and the Done sweep deletes it once its day
   is up), its host is parked, the run goes into the task's history (the last 30), and the chats of runs
   older than the last 5 are deleted.
-- **Failures**: `failed`, `timed_out` and `not_started` count; a completed run sets the count back. After
-  **5 in a row** the task pauses and the parent chat is told (a message from Socrates about the task), so
-  its agent can say why and resume it with new instructions.
+- **Failures**: `failed` (a limit with no account left included), `timed_out` and `not_started` count; a
+  completed run sets the count back. After **5 in a row** the task pauses and the parent chat is told (a
+  message from Socrates about the task), so its agent can say why. The person resumes it (the task's
+  **Resume**), or the agent does with new instructions; the agent cannot resume it as it was. The third
+  such pause stops the task for good: a task that keeps failing never keeps costing.
+- **A run's chat that the clock ends** (stopped, timed out) has its outbox cleared and its agent stopped
+  at once; one whose agent never took the instructions up is deleted. An agent whose process failed after
+  it took them up ends the run as failed 15 minutes later rather than at the 3-hour limit. A run whose
+  turn completed while background work of its agent (a shell, a subagent) goes on waits for that work.
+- **The parent chat** stays while its tasks run: the Done sweep does not delete a chat filed done whose
+  tasks are active or paused. A message sent to a run's chat files it back in the background, never in
+  progress; a run's turn gets no verdict (outcome.go); and the server answers a run only its own two tools.
 - **Bounds**: 10 live tasks per chat, 50 in all, 5 updates per run.
 - A run's chat whose task is gone (deleted in the moment it started) is deleted at the next pass.
 
@@ -110,5 +119,5 @@ DELETE /api/tasks/{id}             204
   what it needs itself, without the chat's GitHub credentials.
 - The model a task names is not checked against the harness's list: a wrong one fails its runs, and after
   five the task pauses and its chat is told.
-- A run that asks the person anyway (ask_user) puts the question into Questions; the run has ended by
-  then, and the answer starts a turn in the run's chat that nobody reads.
+- A run that asks the person anyway (ask_user) asks nobody: a chat filed in the background or done puts no
+  question in the person's way. Its turn ends, and the run with it.

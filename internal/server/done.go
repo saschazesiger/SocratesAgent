@@ -123,7 +123,9 @@ func (s *Server) sweep(ctx context.Context, now time.Time) {
 			continue
 		}
 		one, cancel := context.WithTimeout(ctx, 30*time.Second)
-		if now.UnixMilli() >= row.StatusAt+retention {
+		// A chat whose recurring tasks still run is where their updates go:
+		// it stays until they end (tasks.go).
+		if now.UnixMilli() >= row.StatusAt+retention && !(row.IsChat() && s.hasLiveTasks(row.ID)) {
 			if err := s.deleteSession(one, row.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 				log.Printf("sweep: could not delete done session %s: %v", row.ID, err)
 			} else {
