@@ -404,18 +404,14 @@ func (a *adapter) startThread(ctx context.Context, instructions string) error {
 	}
 	tools := dynamicToolSpecs()
 	developer := askGuidance
-	run := endpoint.Usable() && endpoint.Run != nil
 	if endpoint.Usable() {
 		tools = append(tools, chatToolSpecs(endpoint)...)
 		developer += "\n\n" + endpoint.Guidance("", false)
 	}
-	if run {
-		// A run of a recurring task asks nobody and nobody reads it
-		// (agent.RunOfTask).
-		developer = endpoint.Guidance("", false) + "\n\n" + todoGuidance
-	} else {
-		developer = agent.WithPagesGuidance(developer+"\n\n"+todoGuidance+"\n\n"+agent.DocsGuidance, pages)
-	}
+	// A run of a recurring task keeps all of it here, unlike in Claude Code
+	// and OpenCode (agent.RunOfTask): without it, gpt-5.4-nano ended or
+	// posted to a task with nothing new in 3 of 3 live runs, with it in none.
+	developer = agent.WithPagesGuidance(developer+"\n\n"+todoGuidance+"\n\n"+agent.DocsGuidance, pages)
 	if len(tools) > 0 {
 		params["dynamicTools"] = tools
 	}

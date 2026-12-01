@@ -36,5 +36,6 @@ const DocsGuidance = "Linking Markdown files: every time you mention a Markdown 
 // RunOfTask is whether the chat is a run of a recurring task
 // (chattools.Endpoint.Run): it asks nobody and nobody reads it, so its
 // instructions leave out how to ask the person, the pages folder and how to
-// link a file, which only a person reading the chat needs.
+// link a file, which only a person reading the chat needs. Claude Code and
+// OpenCode leave them out; Codex keeps them (codex/adapter.go startThread).
 func RunOfTask(spec StartSpec) bool { return spec.ChatTools.Usable() && spec.ChatTools.Run != nil }
