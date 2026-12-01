@@ -146,8 +146,21 @@ func openSSE(ctx context.Context, s Server) (*sseTransport, error) {
 		t.errMu.Unlock()
 	}()
 
+	// A stream that named its endpoint and ended at once has both ready:
+	// the endpoint counts, whichever the select would pick.
+	var raw string
+	var named bool
 	select {
-	case raw := <-endpoint:
+	case raw, named = <-endpoint:
+	case <-t.done:
+		select {
+		case raw, named = <-endpoint:
+		default:
+		}
+	case <-ctx.Done():
+	}
+	switch {
+	case named:
 		ref, err := url.Parse(strings.TrimSpace(raw))
 		if err != nil {
 			t.close()
@@ -160,15 +173,12 @@ func openSSE(ctx context.Context, s Server) (*sseTransport, error) {
 		}
 		t.endpoint = ep.String()
 		return t, nil
-	case <-t.done:
-		t.close()
-		if ctx.Err() != nil {
-			return nil, explain(ctx, "the endpoint event", ctx.Err())
-		}
-		return nil, errors.New("the server at " + u.String() + " closed the event stream before it named its message endpoint")
-	case <-ctx.Done():
+	case ctx.Err() != nil:
 		t.close()
 		return nil, explain(ctx, "the endpoint event", ctx.Err())
+	default:
+		t.close()
+		return nil, errors.New("the server at " + u.String() + " closed the event stream before it named its message endpoint")
 	}
 }
 

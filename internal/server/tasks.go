@@ -45,6 +45,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
@@ -90,9 +91,11 @@ const (
 
 // taskClock runs the recurring tasks.
 type taskClock struct {
-	srv  *Server
-	now  func() time.Time
-	wake chan struct{}
+	srv *Server
+	// clock is the time a test set (setNow), read while tool calls and
+	// passes run on other goroutines; time.Now without one.
+	clock atomic.Value
+	wake  chan struct{}
 	// runLimit, startLimit and limitGrace are the rules above, fields so
 	// that a test can run them fast.
 	runLimit   time.Duration
@@ -104,9 +107,20 @@ type taskClock struct {
 }
 
 func newTaskClock(s *Server) *taskClock {
-	return &taskClock{srv: s, now: time.Now, wake: make(chan struct{}, 1),
+	return &taskClock{srv: s, wake: make(chan struct{}, 1),
 		runLimit: taskRunLimit, startLimit: taskStartLimit, limitGrace: taskLimitGrace}
 }
+
+// now is the clock's time.
+func (tc *taskClock) now() time.Time {
+	if f, ok := tc.clock.Load().(func() time.Time); ok {
+		return f()
+	}
+	return time.Now()
+}
+
+// setNow sets the clock a test runs the tasks on.
+func (tc *taskClock) setNow(f func() time.Time) { tc.clock.Store(f) }
 
 // poke makes the clock look again now.
 func (tc *taskClock) poke() {

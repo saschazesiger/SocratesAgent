@@ -205,7 +205,7 @@ func TestARecurringTaskRunsAndPostsIntoItsChat(t *testing.T) {
 		t.Fatalf("a run's chat written to is %s", row.Status)
 	}
 	// The second run is told what the first posted.
-	c.srv.tasks.now = func() time.Time { return time.Now().Add(7 * time.Hour) }
+	c.srv.tasks.setNow(func() time.Time { return time.Now().Add(7 * time.Hour) })
 	if _, err := c.srv.store.UpdateTask(task.ID, func(t *store.Task) error {
 		t.Instructions = "Check again."
 		return nil
@@ -251,7 +251,7 @@ func TestARunFinishesItsTask(t *testing.T) {
 	if !found {
 		t.Fatal("the parent did not hear that the task is done")
 	}
-	c.srv.tasks.now = func() time.Time { return time.Now().Add(100 * time.Hour) }
+	c.srv.tasks.setNow(func() time.Time { return time.Now().Add(100 * time.Hour) })
 	c.srv.tasks.pass(context.Background())
 	if again, _ := c.srv.store.GetTask(task.ID); again.Runs != 1 || again.Run != nil {
 		t.Fatalf("a done task ran again: %+v", again)
@@ -272,7 +272,7 @@ func TestFailingRunsPauseTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	clock := time.Now()
-	c.srv.tasks.now = func() time.Time { return clock }
+	c.srv.tasks.setNow(func() time.Time { return clock })
 	for i := 0; i < taskMaxFailures; i++ {
 		c.srv.tasks.pass(context.Background())
 		clock = clock.Add(7 * time.Hour)
@@ -578,7 +578,7 @@ func TestATaskEndsOnItsEndDate(t *testing.T) {
 	}
 	// Its first run is going on when the end comes: it finishes first.
 	c.srv.tasks.pass(context.Background())
-	c.srv.tasks.now = func() time.Time { return time.Now().Add(31 * 24 * time.Hour) }
+	c.srv.tasks.setNow(func() time.Time { return time.Now().Add(31 * 24 * time.Hour) })
 	c.srv.tasks.runLimit = 1000 * time.Hour
 	task = c.runEnded(t, task.ID)
 	if task.State != store.TaskActive || len(task.History) != 1 || task.History[0].Outcome != store.RunCompleted {
