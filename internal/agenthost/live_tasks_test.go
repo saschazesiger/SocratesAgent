@@ -51,8 +51,10 @@ type toolCall struct {
 type toolStandIn struct {
 	t        *testing.T
 	finishes int
-	mu       sync.Mutex
-	calls    []toolCall
+	// list is what list_chats answers, when not that nobody else is here.
+	list  string
+	mu    sync.Mutex
+	calls []toolCall
 }
 
 func (s *toolStandIn) serve(t *testing.T, sock string) {
@@ -105,6 +107,9 @@ func (s *toolStandIn) serve(t *testing.T, sock string) {
 			}
 		case chattools.List:
 			text = "No other chat works in this repository."
+			if s.list != "" {
+				text = s.list
+			}
 		}
 		_ = json.NewEncoder(w).Encode(chattools.Response{Text: text})
 	})}

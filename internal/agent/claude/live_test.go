@@ -175,9 +175,9 @@ func TestLivePlanModeAndASubagent(t *testing.T) {
 	if err := a.Answer(context.Background(), ask.AskID, json.RawMessage(`{"decision":"approve"}`)); err != nil {
 		t.Fatal(err)
 	}
-	liveWait(t, r, 1, 3*time.Minute)
+	planned := liveWait(t, r, 1, 3*time.Minute)
 	if _, err := os.Stat(filepath.Join(e.work, "hi.txt")); err != nil {
-		t.Fatalf("the approved plan was not carried out: %v", err)
+		t.Fatalf("the approved plan was not carried out: %v\n%s", err, dump(planned))
 	}
 	send(t, a, "m2", "Use the Agent tool (subagent_type general-purpose, model haiku) with the prompt "+
 		"'Run the Bash command `echo sub-live` and reply with its output only.', wait for it, then reply DONE.")
