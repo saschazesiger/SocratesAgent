@@ -45,6 +45,90 @@ type liveChatCase struct {
 
 var liveChatCases = []liveChatCase{
 	{
+		// Two messages the moment the chat starts, before the CLI is up:
+		// both are taken up, in order.
+		name: "burst",
+		run: func(c *liveChat) {
+			at := c.send("m1", "Write the word ONE into one.txt.")
+			c.send("m2", "Then append the word TWO as a second line of one.txt.")
+			c.until("both done", 5*time.Minute, func() bool { return c.turnsAfter(at) >= 1 && c.idle() && c.fileHas("one.txt", "TWO") })
+			if lines := strings.Fields(c.file("one.txt")); len(lines) != 2 || lines[0] != "ONE" || lines[1] != "TWO" {
+				c.t.Errorf("one.txt is %q", c.file("one.txt"))
+			}
+		},
+	},
+	{
+		// The effort changed between turns: the CLI takes it, the next turn
+		// runs.
+		name: "effort",
+		run: func(c *liveChat) {
+			at := c.send("m1", "Reply with the word LOW.")
+			c.turnEnd(at, 3*time.Minute)
+			if ack := c.do(Command{Op: OpSetModel, ClientID: "e1", Model: "sonnet", Effort: "high"}); ack.ClientID == "" {
+				c.t.Errorf("the switch was refused")
+			}
+			at = c.send("m2", "Reply with the word HIGH.")
+			end := c.turnEnd(at, 3*time.Minute)
+			if end.Outcome != agent.OutcomeCompleted || !strings.Contains(c.said(at), "HIGH") {
+				c.t.Errorf("after the effort: %s %q", end.Outcome, c.said(at))
+			}
+			var model string
+			for _, ev := range c.evs {
+				if ev.Type == agent.TypeModelChanged {
+					model = ev.Model + "/" + ev.Effort
+				}
+			}
+			if !strings.Contains(model, "sonnet") || !strings.HasSuffix(model, "/high") {
+				c.t.Errorf("the chat says it runs on %q", model)
+			}
+		},
+	},
+	{
+		// Umlauts and an emoji in the message, a file name and its content.
+		name: "unicode",
+		run: func(c *liveChat) {
+			at := c.send("m1", "Schreibe genau den Text „Grüße aus Zürich 👋“ in die Datei grüße.txt und antworte mit „fertig“.")
+			c.turnEnd(at, 3*time.Minute)
+			if got := c.file("grüße.txt"); !strings.Contains(got, "Grüße aus Zürich 👋") {
+				c.t.Errorf("grüße.txt is %q", got)
+			}
+			if said := c.said(at); !strings.Contains(strings.ToLower(said), "fertig") {
+				c.t.Errorf("said %q", said)
+			}
+		},
+	},
+	{
+		// A long pasted text in one message reaches the model whole.
+		name: "big-input",
+		run: func(c *liveChat) {
+			var b strings.Builder
+			for i := 1; i <= 3000; i++ {
+				fmt.Fprintf(&b, "Line %d: the quick brown fox jumps over the lazy dog.\n", i)
+			}
+			b.WriteString("Line 3001: the secret word is TAMARIND.\n")
+			at := c.send("m1", "Here is a log. What is the secret word in its last line? Reply with the word only.\n\n"+b.String())
+			c.turnEnd(at, 4*time.Minute)
+			if said := c.said(at); !strings.Contains(said, "TAMARIND") {
+				c.t.Errorf("said %q", said)
+			}
+		},
+	},
+	{
+		// A withdraw that comes too late says so, and the message stands.
+		name: "withdraw-late",
+		run: func(c *liveChat) {
+			at := c.send("m1", "Write the word PLUM into plum.txt.")
+			c.turnEnd(at, 3*time.Minute)
+			ack := c.do(Command{Op: OpWithdraw, ClientID: "w1", Message: c.messageID("m1")})
+			if ack.Withdrawn {
+				c.t.Errorf("a message the agent already acted on was withdrawn")
+			}
+			if !c.fileHas("plum.txt", "PLUM") {
+				c.t.Errorf("plum.txt is %q", c.file("plum.txt"))
+			}
+		},
+	},
+	{
 		// A tool of an MCP server the folder names (.mcp.json) is there
 		// and called.
 		name: "mcp-tool",
