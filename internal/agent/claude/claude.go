@@ -301,12 +301,18 @@ func (a *Adapter) Start(ctx context.Context, spec agent.StartSpec, out agent.Emi
 // and the system prompt pointing at ask_user instead, the user's settings and
 // connectors left out, the replay echo on as the delivery receipt.
 func cliArgs(spec agent.StartSpec, opts Options, ultracode bool) []string {
-	settings, _ := json.Marshal(map[string]any{
+	policy := map[string]any{
 		"skipDangerousModePermissionPrompt": true,
 		"disableRemoteControl":              true,
 		"cleanupPeriodDays":                 transcriptDays,
 		"ultracode":                         ultracode,
-	})
+	}
+	// Short replies are the CLI's own built-in style (agent/concise.go);
+	// off, the folder's own settings choose.
+	if spec.Concise {
+		policy["outputStyle"] = conciseStyle
+	}
+	settings, _ := json.Marshal(policy)
 	args := []string{
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--include-partial-messages", "--replay-user-messages", "--forward-subagent-text",
@@ -331,6 +337,9 @@ func cliArgs(spec agent.StartSpec, opts Options, ultracode bool) []string {
 		prompt = askGuidance + "\n\n" + todoGuidance
 	}
 	prompt = agent.WithPagesGuidance(prompt+"\n\n"+agent.DocsGuidance, spec.PagesDir())
+	if spec.Concise {
+		prompt += "\n\n" + agent.ConciseScope
+	}
 	if p := strings.TrimSpace(opts.AppendSystemPrompt); p != "" {
 		prompt += "\n\n" + p
 	}
@@ -346,6 +355,12 @@ func cliArgs(spec agent.StartSpec, opts Options, ultracode bool) []string {
 	}
 	return args
 }
+
+// conciseStyle is Claude Code's built-in output style for short replies, by
+// the name its settings take (case-sensitive: "concise" falls back to the
+// default style). Verified against 2.1.333 in print mode: the system prompt
+// then carries "# Concise Style Active".
+const conciseStyle = "Concise"
 
 // effortLevel passes a level --effort takes and drops any other.
 func effortLevel(e string) string {

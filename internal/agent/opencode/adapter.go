@@ -1047,8 +1047,9 @@ func (a *Adapter) bodyLocked(j job, oc string) (any, error) {
 		}
 		// OpenCode adds a prompt's system to its own for that prompt's
 		// turn, so every prompt carries the instructions of the model it
-		// runs on, and a switch needs nothing more.
-		system := agent.ModelPrompt(a.model, a.spec.InstructionsFor(a.model))
+		// runs on, and a switch needs nothing more; so does the rule for
+		// short replies.
+		system := agent.WithConcise(agent.ModelPrompt(a.model, a.spec.InstructionsFor(a.model)), a.spec.Concise)
 		if system != "" {
 			body["system"] = system
 		}

@@ -487,6 +487,35 @@ The note before a message says which model the chat now runs on, that the
 earlier model's instructions no longer apply, and the new ones. A transcript
 read back (a rebuilt journal) shows the person's message without it.
 
+## Short replies
+
+**Admin → Workspace → Short replies** (`chats.concise` in the settings document, off by default) has every
+chat's agent answer tersely: the result first, no preamble, no narration of each step, the work as thorough as
+ever (`agent.StartSpec.Concise`, `internal/agent/concise.go`). Like the instructions per model, the server hands
+it to the host when it launches it, so a change counts from a chat's next start.
+
+| | How |
+|---|---|
+| Claude Code | its built-in **Concise** output style: `"outputStyle": "Concise"` in `--settings` (the name is case-sensitive; verified with 2.1.333 in print mode, where the system prompt then carries `# Concise Style Active` and every turn a reminder), and `agent.ConciseScope` after the ask_user guidance in `--append-system-prompt`. Off, Socrates sets no style, and a folder's own `.claude/settings.local.json` chooses |
+| Codex | `agent.ConciseGuidance` in the developer instructions of a new thread. A resumed thread keeps the ones it was started with, so `model-instructions.json` also keeps whether it was told, and the next message after a change carries the change in `<model-instructions>`, once |
+| OpenCode | `agent.ConciseGuidance` in the `system` of every prompt, after the model's instructions |
+
+`agent.ConciseScope` keeps the rule to the chat's messages: a question through ask_user (its context, steps and
+options), the summary that ends a turn, and the files and pages the agent writes stay complete.
+
+What it saves, measured with `TestLiveShortReplies` (`internal/agent/claude/live_concise_test.go`, Sonnet,
+2026-12-01, each pair twice):
+
+| Task | Text the agent wrote | Output tokens | Cost |
+|---|---|---|---|
+| a small one (two files, one test run) | ~350 → ~170 characters | ~710 → ~660 | $0.051 → $0.053 |
+| several steps (find and fix three bugs) | ~570 → ~290 characters | ~690 → ~470 | $0.058 → $0.056 |
+
+The text halves; the money hardly moves. Most of a turn's cost is what the agent reads (context, files, output
+of commands, the cache), and the style adds its own instructions to every request, so a short turn costs a little
+more and a turn of many steps a little less. The first turn after the switch also writes the prompt cache anew.
+The point of the setting is replies that are quicker to read, on a phone above all.
+
 ## Task lists
 
 Every chat is told how to keep its task list

@@ -79,3 +79,45 @@ func TestStripModelNote(t *testing.T) {
 		}
 	}
 }
+
+// Short replies reach a conversation that keeps its instructions (Codex) in
+// a new one's instructions, and a resumed one in a note on its next message,
+// once, when the setting changed since it was told.
+func TestShortRepliesAreKeptAcrossStarts(t *testing.T) {
+	dir := t.TempDir()
+	all := map[string]string{"a": "NOTE-A"}
+	n := LoadModelNotes(StartSpec{StateDir: dir, Instructions: all, Concise: true})
+	if got := n.Fresh("a"); !strings.Contains(got, "NOTE-A") || !strings.HasSuffix(got, ConciseGuidance) {
+		t.Fatalf("fresh = %q", got)
+	}
+	if got := n.Switch("a"); got != "" {
+		t.Fatalf("nothing changed = %q", got)
+	}
+	resumed := func(concise bool) *ModelNotes {
+		return LoadModelNotes(StartSpec{StateDir: dir, ResumeID: "t1", Instructions: all, Concise: concise})
+	}
+	if got := resumed(true).Switch("a"); got != "" {
+		t.Fatalf("a resume with what it was told = %q", got)
+	}
+	off := resumed(false)
+	if got := off.Switch(""); !strings.Contains(got, conciseOff) || strings.Contains(got, "NOTE-A") {
+		t.Fatalf("turned off = %q", got)
+	}
+	if got := off.Switch("a"); got != "" {
+		t.Fatalf("told twice: %q", got)
+	}
+	if got := resumed(false).Switch("a"); got != "" {
+		t.Fatalf("a resume after it was told = %q", got)
+	}
+	if got := resumed(true).Switch("b"); !strings.Contains(got, "This chat now runs on b.") || !strings.Contains(got, conciseOn) {
+		t.Fatalf("a switch of model and short replies on = %q", got)
+	}
+	if got := LoadModelNotes(StartSpec{StateDir: dir, Instructions: all}).Fresh("a"); strings.Contains(got, ConciseGuidance) {
+		t.Fatalf("a new conversation with short replies off got them: %q", got)
+	}
+	// A CLI that takes its instructions anew at every start (Claude Code)
+	// never needs a note for them.
+	if got := NewModelNotes(StartSpec{Model: "a", Concise: true}).Switch("a"); got != "" {
+		t.Fatalf("claude = %q", got)
+	}
+}

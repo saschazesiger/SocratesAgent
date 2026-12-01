@@ -319,3 +319,18 @@ func TestAnElicitationIsAskedAndAnsweredAsAForm(t *testing.T) {
 		t.Fatal("no notice for the declined elicitation")
 	}
 }
+
+// Short replies are Claude Code's own Concise output style, with what they do
+// not cut after the ask_user guidance; off, the folder's settings choose.
+func TestShortRepliesAreTheConciseStyle(t *testing.T) {
+	join := func(concise bool) string {
+		return strings.Join(cliArgs(agent.StartSpec{Concise: concise}, Options{}, false), "\n")
+	}
+	on := join(true)
+	if !strings.Contains(on, `"outputStyle":"Concise"`) || !strings.Contains(on, agent.ConciseScope) {
+		t.Fatalf("on: %s", on)
+	}
+	if off := join(false); strings.Contains(off, "outputStyle") || strings.Contains(off, agent.ConciseScope) {
+		t.Fatalf("off: %s", off)
+	}
+}

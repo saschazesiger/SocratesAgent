@@ -68,6 +68,7 @@ const FIELDS = [
   ['orOutcomes', 'openrouter.outcomes', 'bool'],
   ['workspaceRoot', 'workspace.root'],
   ['doneDays', 'workspace.done_days', 'int'],
+  ['chatsConcise', 'chats.concise', 'bool'],
   ['windowSize', 'terminal.window_size'],
   ['historyLimit', 'terminal.history_limit', 'int'],
   ['scrollback', 'terminal.scrollback', 'int'],

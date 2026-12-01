@@ -1170,3 +1170,21 @@ func withoutBuiltinMCP(list any) []any {
 	}
 	return out
 }
+
+// Short replies in the dashboard reach a chat's host in its spec, as they are
+// when the host is launched.
+func TestAChatsHostIsToldShortReplies(t *testing.T) {
+	c := newChatEnv(t, time.Hour)
+	next := c.srv.Settings()
+	next.Chats.Concise = true
+	if err := c.srv.saveSettings(next); err != nil {
+		t.Fatal(err)
+	}
+	id := c.create(t)
+	c.waitJournal(t, id, 10*time.Second, "the agent up", func(evs []agent.Event) bool {
+		return count(evs, func(ev agent.Event) bool { return ev.Type == agent.TypeProcess && ev.State == agent.ProcessReady }) > 0
+	})
+	if spec, err := agenthost.ReadSpec(c.data, id); err != nil || !spec.Concise {
+		t.Fatalf("the host's spec: %+v %v", spec.Concise, err)
+	}
+}

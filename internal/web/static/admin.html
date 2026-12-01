@@ -179,6 +179,10 @@
                 </select>
                 <small class="ds-field__hint" id="doneDaysHint">A session filed under Done stops its program at once and costs only its files on disk. After this long it is deleted; a repository chat's work is on its branch on GitHub.</small>
               </div>
+              <div class="ds-field">
+                <label class="ds-check"><input type="checkbox" id="chatsConcise" aria-describedby="chatsConciseHint"><span>Short replies</span></label>
+                <small class="ds-field__hint" id="chatsConciseHint">Every chat's agent leads with the result and leaves out the preamble and the narration of each step; the work stays as thorough. Claude Code gets its own Concise style, Codex and OpenCode the same rule in their instructions. It saves only the text the agent writes, not what it reads. Questions, the summary at the end of a turn, files and pages stay complete. New chats start with it; a running chat takes a change up when its agent next starts, after it was parked.</small>
+              </div>
             </div>
           </section>
 

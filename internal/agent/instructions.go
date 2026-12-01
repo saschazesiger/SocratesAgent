@@ -52,6 +52,10 @@ type ModelNotes struct {
 	// instructions, "" for none.
 	Model string `json:"model"`
 	Text  string `json:"text"`
+	// Concise is whether the agent was told to keep its replies short
+	// (concise.go), and wantConcise whether the setting asks for that now.
+	Concise     bool `json:"concise,omitempty"`
+	wantConcise bool
 }
 
 // NewModelNotes is the instructions of a CLI that takes its own anew at
@@ -59,15 +63,16 @@ type ModelNotes struct {
 // adapter put into the system prompt.
 func NewModelNotes(spec StartSpec) *ModelNotes {
 	m := strings.TrimSpace(spec.Model)
-	return &ModelNotes{all: spec.Instructions, Model: m, Text: spec.InstructionsFor(m)}
+	return &ModelNotes{all: spec.Instructions, Model: m, Text: spec.InstructionsFor(m), Concise: spec.Concise, wantConcise: spec.Concise}
 }
 
 // LoadModelNotes is the instructions of a CLI whose conversation keeps the
 // ones it was started with (Codex), kept in spec.StateDir across starts. A
 // resumed conversation has what was kept, none when nothing was (a chat from
-// before there were any); a new one gets its own with Fresh.
+// before there were any); a new one gets its own with Fresh. The same holds
+// for short replies: a resumed conversation is told of a change in a note.
 func LoadModelNotes(spec StartSpec) *ModelNotes {
-	n := &ModelNotes{all: spec.Instructions}
+	n := &ModelNotes{all: spec.Instructions, wantConcise: spec.Concise}
 	if spec.StateDir != "" {
 		n.path = filepath.Join(spec.StateDir, modelNotesFile)
 	}
@@ -80,62 +85,75 @@ func LoadModelNotes(spec StartSpec) *ModelNotes {
 }
 
 // Fresh is the part of a new conversation's own instructions the
-// instructions of model are, "" for none; the agent has them from here on.
+// instructions of model and the rule for short replies are, "" for none; the
+// agent has them from here on.
 func (n *ModelNotes) Fresh(model string) string {
 	if n == nil {
 		return ""
 	}
 	model = strings.TrimSpace(model)
-	n.set(model, strings.TrimSpace(n.all[model]))
-	return ModelPrompt(n.Model, n.Text)
+	n.set(model, strings.TrimSpace(n.all[model]), n.wantConcise)
+	return WithConcise(ModelPrompt(n.Model, n.Text), n.Concise)
 }
 
 // Switch is the note the next message carries when the chat runs on model:
-// the model's instructions, or that the ones the agent has no longer apply.
-// It is "" when model's instructions are the ones the agent already has; a
-// model "" (the CLI's own choice) is no change. The agent counts as told
-// from here on.
+// the model's instructions, or that the ones the agent has no longer apply,
+// and a change to short replies. It is "" when the agent already has what
+// applies; a model "" (the CLI's own choice) is no change of model. The agent
+// counts as told from here on.
 func (n *ModelNotes) Switch(model string) string {
+	if n == nil {
+		return ""
+	}
 	model = strings.TrimSpace(model)
-	if n == nil || model == "" {
-		return ""
-	}
-	text := strings.TrimSpace(n.all[model])
 	old, oldText := n.Model, n.Text
-	if model == old && text == oldText {
+	text := oldText
+	if model != "" {
+		text = strings.TrimSpace(n.all[model])
+	} else {
+		model = old
+	}
+	concise := n.Concise != n.wantConcise
+	n.set(model, text, n.wantConcise)
+	var parts []string
+	if text != oldText {
+		var b strings.Builder
+		switch {
+		case model != old:
+			b.WriteString("This chat now runs on " + model + ".")
+			if oldText != "" {
+				b.WriteString(" The person's instructions for " + old + " no longer apply.")
+			}
+			if text != "" {
+				b.WriteString(" The person's instructions for " + model + ":\n\n" + text)
+			}
+		case text != "":
+			b.WriteString("The person changed their instructions for " + model + ", the model this chat runs on. " +
+				"They are now:\n\n" + text)
+		default:
+			b.WriteString("The person withdrew their instructions for " + model + ", the model this chat runs on: " +
+				"they no longer apply.")
+		}
+		parts = append(parts, b.String())
+	}
+	if concise {
+		if n.Concise {
+			parts = append(parts, conciseOn)
+		} else {
+			parts = append(parts, conciseOff)
+		}
+	}
+	if len(parts) == 0 {
 		return ""
 	}
-	n.set(model, text)
-	if text == oldText {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(modelNoteOpen + "\n")
-	switch {
-	case model != old:
-		b.WriteString("This chat now runs on " + model + ".")
-		if oldText != "" {
-			b.WriteString(" The person's instructions for " + old + " no longer apply.")
-		}
-		if text != "" {
-			b.WriteString(" The person's instructions for " + model + ":\n\n" + text)
-		}
-	case text != "":
-		b.WriteString("The person changed their instructions for " + model + ", the model this chat runs on. " +
-			"They are now:\n\n" + text)
-	default:
-		b.WriteString("The person withdrew their instructions for " + model + ", the model this chat runs on: " +
-			"they no longer apply.")
-	}
-	b.WriteString("\n" + modelNoteClose)
-	return b.String()
+	return modelNoteOpen + "\n" + strings.Join(parts, "\n\n") + "\n" + modelNoteClose
 }
 
-func (n *ModelNotes) set(model, text string) {
-	if n.Model == model && n.Text == text {
+func (n *ModelNotes) set(model, text string, concise bool) {
+	if n.Model == model && n.Text == text && n.Concise == concise {
 		return
 	}
-	n.Model, n.Text = model, text
+	n.Model, n.Text, n.Concise = model, text, concise
 	if n.path == "" {
 		return
 	}

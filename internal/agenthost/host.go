@@ -467,7 +467,7 @@ func (h *host) boot() {
 	spec := agent.StartSpec{
 		ChatID: h.opts.ChatID, Workdir: h.spec.Workdir, StateDir: filepath.Join(h.dir, stateDir),
 		DataDir: h.opts.DataDir, Env: env, Account: h.spec.Account, Model: h.spec.Model, Effort: h.spec.Effort,
-		ResumeID: resume, Rebuild: rebuild, Held: held, Spawn: h.spawn, Binary: h.spec.Binary, AskCommand: h.askCommand(), Questions: hostQuestions{h}, Instructions: h.spec.Instructions,
+		ResumeID: resume, Rebuild: rebuild, Held: held, Spawn: h.spawn, Binary: h.spec.Binary, AskCommand: h.askCommand(), Questions: hostQuestions{h}, Instructions: h.spec.Instructions, Concise: h.spec.Concise,
 		MCPServers: h.chatMCP(env), ChatTools: h.spec.ChatTools,
 	}
 	if resume == "" && len(pending) > 0 {

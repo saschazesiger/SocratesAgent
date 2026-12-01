@@ -67,6 +67,12 @@ type ChatSettings struct {
 	// TestEvidenceMB is how many megabytes of evidence (screenshots, logs,
 	// output) a chat's tests may keep in all.
 	TestEvidenceMB int `json:"test_evidence_mb"`
+	// Concise has every chat's agent answer tersely: the result first, no
+	// preamble, no narration of each step, the work as thorough as ever.
+	// Claude Code gets its own "Concise" output style, Codex and OpenCode
+	// the same rule in their instructions (agent.ConciseGuidance). Off by
+	// default; a chat takes a change up when its agent next starts.
+	Concise bool `json:"concise"`
 }
 
 // OpenRouterSettings configures access to the OpenRouter API. Since Socrates

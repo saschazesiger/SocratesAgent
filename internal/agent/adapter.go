@@ -159,6 +159,9 @@ type StartSpec struct {
 	// harness's favourites that have any (instructions.go): the adapter
 	// gives the agent the ones of the model the chat runs on.
 	Instructions map[string]string
+	// Concise asks for short replies (config.ChatSettings.Concise): Claude
+	// Code's own Concise output style, ConciseGuidance for the others.
+	Concise bool
 	// ResumeID is the CLI conversation to continue, empty for a new one.
 	ResumeID string
 	// Binary is the CLI program the dashboard configured for the harness:

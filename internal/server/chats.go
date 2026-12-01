@@ -586,6 +586,7 @@ func (p *chatPeer) launch(ctx context.Context) error {
 	entry, _ := p.hub.srv.Settings().Harnesses.Entry(row.Harness)
 	spec.Binary = strings.TrimSpace(entry.Binary)
 	spec.Instructions = p.hub.srv.Settings().Harnesses.ModelInstructions(row.Harness)
+	spec.Concise = p.hub.srv.Settings().Chats.Concise
 	return p.hub.launcher.Launch(lctx, spec)
 }
 

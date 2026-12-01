@@ -1335,6 +1335,9 @@ async function adminoptions() {
     const doneDefault = await s.page.$eval('#doneDays', (n) => n.value);
     ok(doneDefault === '14', 'a done session is kept 14 days unless Admin says otherwise', doneDefault);
     await s.page.selectOption('#doneDays', '3');
+    const conciseDefault = await s.page.$eval('#chatsConcise', (n) => n.checked);
+    ok(!conciseDefault, 'short replies are off unless Admin says otherwise', String(conciseDefault));
+    await s.page.check('#chatsConcise');
 
     // Nothing the owner took out of the dashboard may still be in it: the page
     // is the promise, and a leftover control is a promise the app breaks.
@@ -1396,6 +1399,9 @@ async function adminoptions() {
     const doneDays = await s.page.$eval('#doneDays', (n) => n.value);
     ok(doneDays === '3' && saved.settings.workspace.done_days === 3, 'how long done sessions are kept is saved',
       doneDays + ' / ' + saved.settings.workspace.done_days);
+    const concise = await s.page.$eval('#chatsConcise', (n) => n.checked);
+    ok(concise && saved.settings.chats.concise === true, 'short replies are saved',
+      concise + ' / ' + saved.settings.chats.concise);
 
     // A program's note says what it is; whether it is here, and how to get
     // it, is the card's: VS Code's says to install code-server only while
