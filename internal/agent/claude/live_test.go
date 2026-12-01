@@ -156,7 +156,7 @@ func TestLivePlanModeAndASubagent(t *testing.T) {
 	if err := a.Command(context.Background(), "plan", ""); err != nil {
 		t.Fatal(err)
 	}
-	send(t, a, "m1", "Plan (do not execute) creating hi.txt with the word hi, in two lines, then call ExitPlanMode.")
+	send(t, a, "m1", "Create hi.txt with the word hi. Plan it first, in two lines, and call ExitPlanMode for my approval; once approved, do it.")
 	deadline := time.Now().Add(3 * time.Minute)
 	var ask agent.Event
 	for time.Now().Before(deadline) && ask.AskID == "" {
