@@ -334,3 +334,19 @@ func TestShortRepliesAreTheConciseStyle(t *testing.T) {
 		t.Fatalf("off: %s", off)
 	}
 }
+
+// A run of a recurring task asks nobody and nobody reads it: its system
+// prompt has its run and its task list, and nothing about asking, pages or
+// links.
+func TestARunIsToldOnlyItsRun(t *testing.T) {
+	run := &chattools.Run{Task: "t1", Title: "Watch", N: 2, Every: "every day"}
+	spec := agent.StartSpec{ChatID: "c1", DataDir: "/data",
+		ChatTools: chattools.Endpoint{Socket: "/x.sock", Token: "c.x", Run: run}}
+	argv := strings.Join(cliArgs(spec, Options{}, false), "\n")
+	if !strings.Contains(argv, chattools.RunGuidance(chatsPrefix, *run)) || !strings.Contains(argv, todoGuidance) {
+		t.Fatalf("a run's prompt lacks its run:\n%s", argv)
+	}
+	if strings.Contains(argv, askGuidance) || strings.Contains(argv, agent.DocsGuidance) || strings.Contains(argv, "pages folder") {
+		t.Fatalf("a run's prompt has what only a person reading needs:\n%s", argv)
+	}
+}

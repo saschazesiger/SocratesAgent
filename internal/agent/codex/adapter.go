@@ -404,11 +404,18 @@ func (a *adapter) startThread(ctx context.Context, instructions string) error {
 	}
 	tools := dynamicToolSpecs()
 	developer := askGuidance
+	run := endpoint.Usable() && endpoint.Run != nil
 	if endpoint.Usable() {
 		tools = append(tools, chatToolSpecs(endpoint)...)
 		developer += "\n\n" + endpoint.Guidance("", false)
 	}
-	developer = agent.WithPagesGuidance(developer+"\n\n"+todoGuidance+"\n\n"+agent.DocsGuidance, pages)
+	if run {
+		// A run of a recurring task asks nobody and nobody reads it
+		// (agent.RunOfTask).
+		developer = endpoint.Guidance("", false) + "\n\n" + todoGuidance
+	} else {
+		developer = agent.WithPagesGuidance(developer+"\n\n"+todoGuidance+"\n\n"+agent.DocsGuidance, pages)
+	}
 	if len(tools) > 0 {
 		params["dynamicTools"] = tools
 	}

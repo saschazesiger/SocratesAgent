@@ -70,6 +70,10 @@ func ServeMCPAsk(ctx context.Context, sock, version string, chats chattools.Endp
 	}
 	var instructions string
 	switch {
+	case chats.Usable() && chats.Run != nil:
+		// A run of a recurring task asks nobody and nobody reads it
+		// (agent.RunOfTask).
+		instructions = chats.Guidance(askuser.ServerName+"_", false) + "\n\n" + agent.TodoGuidance("todowrite")
 	case chats.Usable():
 		instructions = askuser.Guidance(MCPAskTool, askuser.ServerName+"_") + "\n\n" + chats.Guidance(askuser.ServerName+"_", false) +
 			"\n\n" + agent.TodoGuidance("todowrite")
@@ -78,7 +82,9 @@ func ServeMCPAsk(ctx context.Context, sock, version string, chats chattools.Endp
 	}
 	// How to link a Markdown file so that it opens beside the chat (DOCS.md
 	// §3), and the chat's pages folder.
-	instructions = agent.WithPagesGuidance(instructions+"\n\n"+agent.DocsGuidance, pages)
+	if chats.Run == nil {
+		instructions = agent.WithPagesGuidance(instructions+"\n\n"+agent.DocsGuidance, pages)
+	}
 	m := &askuser.MCP{
 		Version:      version,
 		Instructions: instructions,

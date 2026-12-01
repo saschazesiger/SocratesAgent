@@ -747,10 +747,7 @@ func (t *turnRun) script() {
 		sort.Strings(vars)
 		t.say(strings.Join(vars, "\n"))
 	case "/argv":
-		// The system prompt's example of an image (agent.DocsGuidance) is
-		// said as text: rendered, the chat would load an image that is not
-		// there.
-		t.say(strings.ReplaceAll(strings.Join(t.f.args, " "), "![", `!\[`))
+		t.say(strings.Join(t.f.args, " "))
 	case "/mcp":
 		t.f.mu.Lock()
 		configs, _ := json.Marshal(t.f.mcpConfigs)

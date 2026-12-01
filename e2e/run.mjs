@@ -38,7 +38,11 @@ const OFFLINE_NOISE = /ERR_INTERNET_DISCONNECTED|ERR_NETWORK_CHANGED|ERR_FAILED|
 const RESTART_NOISE = new RegExp(OFFLINE_NOISE.source
   + '|ERR_INCOMPLETE_CHUNKED_ENCODING|ERR_CONNECTION_REFUSED|ERR_EMPTY_RESPONSE|ERR_CONNECTION_RESET'
   + '|WebSocket');
-const unexpected = (errors, extra) => errors.filter((e) => !(extra && extra.test(e)));
+// fakeclaude's /argv says its command line, whose system prompt shows an
+// image as an example (agent.DocsGuidance): the chat draws it and asks for a
+// file that is not there. Not a defect of the page.
+const ARGV_EXAMPLE = /image\?path=%2Ftmp%2Flogin\.png/;
+const unexpected = (errors, extra) => errors.filter((e) => !ARGV_EXAMPLE.test(e) && !(extra && extra.test(e)));
 
 const WHITE = 'rgb(255, 255, 255)';
 

@@ -329,14 +329,21 @@ func cliArgs(spec agent.StartSpec, opts Options, ultracode bool) []string {
 	args = append(args, "--settings", string(settings))
 	// The chat tools are reached this way only: the CLI's own messaging
 	// between sessions is off (cliEnv).
+	// A run of a recurring task asks nobody and nobody reads it: it is told
+	// its run and its task list, and nothing about asking, pages or links
+	// (agent.RunOfTask).
 	var prompt string
 	switch {
+	case agent.RunOfTask(spec):
+		prompt = spec.ChatTools.Guidance(chatsPrefix, true) + "\n\n" + todoGuidance
 	case spec.ChatTools.Usable():
 		prompt = askGuidance + "\n\n" + spec.ChatTools.Guidance(chatsPrefix, true) + "\n\n" + todoGuidance
 	default:
 		prompt = askGuidance + "\n\n" + todoGuidance
 	}
-	prompt = agent.WithPagesGuidance(prompt+"\n\n"+agent.DocsGuidance, spec.PagesDir())
+	if !agent.RunOfTask(spec) {
+		prompt = agent.WithPagesGuidance(prompt+"\n\n"+agent.DocsGuidance, spec.PagesDir())
+	}
 	if spec.Concise {
 		prompt += "\n\n" + agent.ConciseScope
 	}
