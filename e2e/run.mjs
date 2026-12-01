@@ -1211,6 +1211,117 @@ async function livesession() {
 }
 
 
+// livechats is the server with real agents on a cheap model: two Claude
+// Code chats in one folder, the first asked to have the second do something
+// through the real chat tools; a recurring task made by the first, run by the
+// task clock on a real agent, once with nothing new and once with news; and
+// the chat view drawn from what really happened. SOCRATES_LIVE_AGENTS=1 only,
+// on haiku.
+async function livechats() {
+  const s = await start({ viewport: { width: 1280, height: 800 }, live: true });
+  const dir = scratchDir('livechats-');
+  execFileSync('sh', ['-c', 'git init -q -b main && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m init'], { cwd: dir });
+  const post = (path, data) => s.context.request.post(s.url + path, { data, headers: { 'X-Z-Dash': '1' } });
+  const message = async (id, text) => {
+    const res = await post('/api/chats/' + id + '/messages', { client_id: 'live-' + Math.random().toString(36).slice(2), text });
+    if (res.status() >= 300) throw new Error('send: ' + res.status() + ' ' + await res.text());
+  };
+  const settled = (id, timeout = 240000) => awaitChat(s, id, (b) => idle(b) && !(b.chat.tasks > 0), timeout);
+  try {
+    await setup(s.page, s.url);
+    // The server's own Claude account is a folder of its data that nobody
+    // signed in: it becomes a link to a signed-in account's folder
+    // (SOCRATES_LIVE_CLAUDE_CONFIG), shared as two chats of one account share
+    // it - never a copy, whose token refresh would sign the original out.
+    const conf = process.env.SOCRATES_LIVE_CLAUDE_CONFIG;
+    if (!conf) throw new Error('set SOCRATES_LIVE_CLAUDE_CONFIG to a signed-in CLAUDE_CONFIG_DIR');
+    // The account comes with the first chat that needs it.
+    await makeChat(s, 'claude', { title: 'Account', model: 'haiku' });
+    let claude = null;
+    for (let i = 0; i < 100 && !claude; i++) {
+      const accounts = (await (await s.context.request.get(s.url + '/api/accounts')).json()).accounts || [];
+      claude = accounts.find((acct) => acct.agent === 'claude');
+      if (!claude) await wait(200);
+    }
+    if (!claude) throw new Error('no Claude account');
+    const own = join(s.data, 'accounts', claude.id);
+    rmSync(own, { recursive: true, force: true });
+    execFileSync('ln', ['-s', conf, own]);
+    const a = await makeChat(s, 'claude', { title: 'Front', model: 'haiku', workdir_mode: 'custom', workdir: dir });
+    const b = await makeChat(s, 'claude', { title: 'Docs', model: 'haiku', workdir_mode: 'custom', workdir: dir });
+
+    // The second chat is somebody's work in progress, and knows something
+    // the first does not.
+    await message(b, 'You are the docs chat of this folder. Our handbook goes into the folder manual-7/. Reply OK.');
+    const first = await settled(b);
+    ok(idle(first) && first.chat.last_outcome !== 'failed', 'the second chat answered its first message',
+      JSON.stringify((await historyOf(s, b)).last_turn || {}));
+    // The first asks it, through the real chat tools, and gets the answer as
+    // a message of its own.
+    await message(a, 'Ask the docs chat of this folder which folder our handbook goes into (list_chats, then '
+      + 'send_to_chat), and once it has answered, tell me the folder.');
+    const until = Date.now() + 300000;
+    let answered = null;
+    while (!answered && Date.now() < until) {
+      const msgs = (await historyOf(s, a)).messages || [];
+      answered = msgs.find((m) => m.role === 'user' && m.sender && m.sender.chat === b) || null;
+      if (!answered) await wait(1000);
+    }
+    const asked = ((await historyOf(s, b)).messages || []).find((m) => m.role === 'user' && m.sender && m.sender.chat === a);
+    ok(!!asked, 'the question reached the second chat as the first chat\u2019s', JSON.stringify(asked ? asked.sender : null));
+    ok(!!answered && /manual-7/.test(answered.text || ''), 'and its answer came back to the first as the second chat\u2019s',
+      JSON.stringify(answered ? answered.text.slice(0, 200) : null));
+    await settled(a);
+    await settled(b);
+    const said = await awaitChat(s, a, idle, 60000);
+    const lastA = ((await historyOf(s, a)).messages || []).filter((m) => m.role === 'assistant').map((m) =>
+      (m.parts || []).filter((p) => p.kind === 'text').map((p) => p.text).join(' ')).join(' ');
+    ok(/manual-7/.test(lastA), 'the first chat told its person', JSON.stringify(lastA.slice(-300)) + ' ' + said.chat.last_outcome);
+
+    // A recurring task: made by the first chat's agent, run by the clock.
+    await message(a, 'Check every 6 hours whether the file done.flag exists in this folder (' + dir + '). '
+      + 'When it does, tell me and the task is done. It ends in 3 days; its runs use the model haiku.');
+    await settled(a);
+    const listed = await (await s.context.request.get(s.url + '/api/tasks')).json();
+    const task = (listed.tasks || []).find((t) => t.chat === a);
+    ok(!!task, 'the agent handed the job to Socrates as a recurring task', JSON.stringify((listed.tasks || []).map((t) => t.title))
+      + (task ? ' ' + JSON.stringify(((await (await s.context.request.get(s.url + '/api/tasks/' + task.id)).json()).task || {}).instructions) : ''));
+    if (task) {
+      const runOnce = async () => {
+        const before = (await (await s.context.request.get(s.url + '/api/tasks/' + task.id)).json()).task || {};
+        const n = (before.history || []).length;
+        if (!before.run) await post('/api/tasks/' + task.id + '/run', {});
+        const stop = Date.now() + 300000;
+        let now = before;
+        while (Date.now() < stop) {
+          now = (await (await s.context.request.get(s.url + '/api/tasks/' + task.id)).json()).task || {};
+          if ((now.history || []).length > n && !now.run) break;
+          await wait(1000);
+        }
+        return now;
+      };
+      const quiet = await runOnce();
+      ok(quiet.state === 'active' && (quiet.posted || 0) === 0, 'a run that finds nothing new posts nothing and the task goes on',
+        JSON.stringify({ state: quiet.state, posted: quiet.posted, last: (quiet.history || []).slice(-1) }));
+      writeFileSync(join(dir, 'done.flag'), 'x');
+      const news = await runOnce();
+      ok(['done', 'finished'].includes(news.state) || news.state !== 'active', 'a run that finds it tells the chat and ends the task',
+        JSON.stringify({ state: news.state, posted: news.posted, reason: news.end_reason }));
+      await settled(a);
+      const fromTask = ((await historyOf(s, a)).messages || []).find((m) => m.role === 'user' && m.sender && m.sender.task);
+      ok(!!fromTask, 'its update reached the chat that made it', JSON.stringify(fromTask ? fromTask.text.slice(0, 120) : null));
+    }
+
+    await openChat(s.page, a);
+    await wait(1500);
+    await shot(s.page, 'livechats');
+    ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
+  } finally {
+    await s.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /* ------------------------------------------------------- 10. adminoptions */
 
 // The whole of what a harness card offers: the binary path, the model short
@@ -16793,6 +16904,7 @@ const ALL = [
   ['ask-withdrawn', 'questions counted on the top bar\u2019s Questions as they come and go, one with what waits for it withdrawn by the agent while the dialog shows it: the dialog says why, and nothing offers an answer', askwithdrawn],
   ['chat-tasks', 'a recurring task: made by the agent\u2019s tool, its run\u2019s update a line in the chat, the fold and the task opened, Pause, Resume, a run opened, Delete', chatTasks],
   ['livesession', 'one real chat against the real Claude Code CLI, with no model turn', livesession, { live: true }],
+  ['livechats', 'two real Claude Code chats on haiku: the chat tools, a recurring task, the chat view', livechats, { live: true }],
 ];
 
 const wanted = process.argv.slice(2);

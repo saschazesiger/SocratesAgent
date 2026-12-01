@@ -124,7 +124,9 @@ func taskTools(models []TaskModel) []Def {
 				"instructions": map[string]any{"type": "string", "description": "The task's description: what every run does, " +
 					"complete and on its own - a run knows nothing of this chat. Say what to check and where (URLs, names, " +
 					"versions; when the person named no source, pick good ones yourself rather than ask), what counts as news worth posting and what the update should say, and when the job is done " +
-					"(then the run ends the task). The person reads and may edit it."},
+					"(then the run ends the task). Updates are for news only: never have a run report that nothing " +
+					"changed or that something is not there yet - a run with nothing new posts nothing - unless the " +
+					"person asked for a report every time. The person reads and may edit it."},
 				"every":        every,
 				"first_run_in": map[string]any{"type": "string", "description": "How long to wait before the first run, as every; at once when left out."},
 				"model":        model,

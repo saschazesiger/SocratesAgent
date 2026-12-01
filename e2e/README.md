@@ -182,6 +182,19 @@ SOCRATES_LIVE_AGENTS=1 node e2e/run.mjs livesession
 
 — and skipped, loudly, otherwise.
 
+`livechats` spends tokens, on haiku: two Claude Code chats in one folder,
+the first asking the second something through the real chat tools and
+passing the answer on; a recurring task the first makes, run by the task
+clock on a real agent once with nothing new (it must post nothing) and once
+with news (it must tell the chat and end the task); and the chat view drawn
+from all of it. The server's Claude account becomes a link to a signed-in
+account's folder, shared as two chats of one account share it (never a copy:
+its token refresh would sign the original out):
+
+```
+SOCRATES_LIVE_AGENTS=1 SOCRATES_LIVE_CLAUDE_CONFIG=/var/lib/socrates/accounts/<id> node e2e/run.mjs livechats
+```
+
 ## Artefacts
 
 Screenshots and anything else the run writes go to `e2e/out/`, which is
