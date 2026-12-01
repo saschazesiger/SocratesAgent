@@ -183,6 +183,33 @@
                 <label class="ds-check"><input type="checkbox" id="chatsConcise" aria-describedby="chatsConciseHint"><span>Short replies</span></label>
                 <small class="ds-field__hint" id="chatsConciseHint">Every chat's agent leads with the result and leaves out the preamble and the narration of each step; the work stays as thorough. Claude Code gets its own Concise style, Codex and OpenCode the same rule in their instructions. It saves only the text the agent writes, not what it reads. Questions, the summary at the end of a turn, files and pages stay complete. New chats start with it; a running chat takes a change up when its agent next starts, after it was parked.</small>
               </div>
+              <div class="ds-form-grid ds-form-grid--2">
+                <div class="ds-field">
+                  <label class="ds-field__label" for="compactAt">Compact Claude Code chats at</label>
+                  <select class="ds-input" id="compactAt" aria-describedby="compactAtHint">
+                    <option value="0">Claude Code’s own (about 967,000 tokens)</option>
+                    <option value="800000">800,000 tokens</option>
+                    <option value="600000">600,000 tokens</option>
+                    <option value="500000">500,000 tokens</option>
+                    <option value="400000">400,000 tokens</option>
+                    <option value="300000">300,000 tokens</option>
+                    <option value="200000">200,000 tokens</option>
+                  </select>
+                  <small class="ds-field__hint" id="compactAtHint">Every request reads the whole conversation again, so a long chat costs more with each step. Claude Code summarizes a chat a little before its context reaches this size (it keeps about 33,000 tokens free): earlier means fewer tokens, but details of what came before are lost.</small>
+                </div>
+                <div class="ds-field">
+                  <label class="ds-field__label" for="idleCompactAt">After a pause of over an hour</label>
+                  <select class="ds-input" id="idleCompactAt" aria-describedby="idleCompactAtHint">
+                    <option value="0">Never compact</option>
+                    <option value="100000">Compact from 100,000 tokens</option>
+                    <option value="200000">Compact from 200,000 tokens</option>
+                    <option value="300000">Compact from 300,000 tokens</option>
+                    <option value="400000">Compact from 400,000 tokens</option>
+                    <option value="500000">Compact from 500,000 tokens</option>
+                  </select>
+                  <small class="ds-field__hint" id="idleCompactAtHint">The prompt cache lasts an hour. After a longer pause, the whole context would be written to it anew at twice the price, so a long Claude Code chat is summarized first and your message comes right after, as Claude Code does in a terminal.</small>
+                </div>
+              </div>
             </div>
           </section>
 

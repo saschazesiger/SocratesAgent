@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -348,5 +349,73 @@ func TestARunIsToldOnlyItsRun(t *testing.T) {
 	}
 	if strings.Contains(argv, askGuidance) || strings.Contains(argv, agent.DocsGuidance) || strings.Contains(argv, "pages folder") {
 		t.Fatalf("a run's prompt has what only a person reading needs:\n%s", argv)
+	}
+}
+
+// A long conversation back after the prompt cache expired is compacted
+// before the message, once; a recent or short one is not. The dashboard's
+// auto-compact window reaches the CLI's environment.
+func TestALongPauseCompactsFirst(t *testing.T) {
+	run := func(idle agent.IdleCompact, texts ...string) (compacted []string, said []string) {
+		e := newEnv(t)
+		spec := e.spec("")
+		spec.IdleCompact, spec.CompactAt = idle, 300000
+		a := New(Options{})
+		r := newRec()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := a.Start(ctx, spec, r); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = a.Stop() })
+		for i, text := range texts {
+			id := "m" + strconv.Itoa(i)
+			send(t, a, id, text)
+			// The message's own turn ended (a compaction is a turn before it).
+			r.waitFor(t, "the turn of "+id, func(evs []agent.Event) bool {
+				started := ""
+				for _, ev := range evs {
+					if ev.Type == agent.TypeTurnStarted && ev.MessageID == id {
+						started = ev.TurnID
+					}
+					if started != "" && ev.Type == agent.TypeTurnEnded && ev.TurnID == started {
+						return true
+					}
+				}
+				return false
+			})
+		}
+		r.mu.Lock()
+		for _, ev := range r.events {
+			if ev.Type == agent.TypeNotice && ev.Code == "compacted" {
+				compacted = append(compacted, ev.Text)
+			}
+		}
+		r.mu.Unlock()
+		r.view(func(p *agent.Projection) {
+			for _, m := range p.Messages {
+				for _, part := range partsOf(m, agent.PartText) {
+					said = append(said, part.Text)
+				}
+			}
+		})
+		return compacted, said
+	}
+	long := agent.IdleCompact{At: 200000, Last: time.Now().Add(-2 * time.Hour), Context: 250000}
+	compacted, said := run(long, "/env", "hello")
+	if len(compacted) != 1 || !strings.Contains(compacted[0], "compacted after a long pause") {
+		t.Fatalf("compactions: %q", compacted)
+	}
+	if !strings.Contains(strings.Join(said, "\n"), compactWindowEnv+"=300000") {
+		t.Fatalf("the env: %q", said)
+	}
+	recent := long
+	recent.Last = time.Now().Add(-10 * time.Minute)
+	short := long
+	short.Context = 50000
+	for name, c := range map[string]agent.IdleCompact{"recent": recent, "short": short, "off": {Last: long.Last, Context: long.Context}} {
+		if compacted, _ := run(c, "hello"); len(compacted) != 0 {
+			t.Errorf("%s: compacted %q", name, compacted)
+		}
 	}
 }

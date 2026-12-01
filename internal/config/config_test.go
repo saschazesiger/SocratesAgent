@@ -415,3 +415,17 @@ func TestHarnessDefaultsAreEachAgentsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A compaction threshold is Claude Code's own (0) or at least its smallest
+// window; idle compaction is on from 200,000 tokens unless switched off.
+func TestCompactionThresholds(t *testing.T) {
+	if d := Default(); d.Chats.CompactAt != 0 || d.Chats.IdleCompactAt != DefaultIdleCompactAt {
+		t.Fatalf("defaults: %+v", d.Chats)
+	}
+	s := Default()
+	s.Chats.CompactAt, s.Chats.IdleCompactAt = 5000, -1
+	s.Normalize()
+	if s.Chats.CompactAt != MinCompactTokens || s.Chats.IdleCompactAt != 0 {
+		t.Fatalf("normalized: %+v", s.Chats)
+	}
+}

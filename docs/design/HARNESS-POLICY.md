@@ -516,6 +516,24 @@ of commands, the cache), and the style adds its own instructions to every reques
 more and a turn of many steps a little less. The first turn after the switch also writes the prompt cache anew.
 The point of the setting is replies that are quicker to read, on a phone above all.
 
+## Compaction
+
+Every request of a turn reads the whole conversation again, from the prompt cache. What a Claude Code chat costs
+is therefore its context more than anything Socrates adds: in the week to 2026-12-01, 54% of this server's
+Claude turns ran with more than 400,000 tokens of context (about 670,000 on average) and made 60% of the cost,
+while Socrates' own instructions are about 3,200 tokens per request. Two settings in **Admin → Workspace**
+(`chats.compact_at`, `chats.idle_compact_at`) keep long chats shorter; Codex and OpenCode have nothing Socrates
+could set and stay as they are.
+
+| | What | How |
+|---|---|---|
+| **Compact at** | how full the context gets before Claude Code compacts the chat. Off (0) is the CLI's own window, about 967,000 tokens for a 1M model; at least 100,000 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the CLI's environment (`withCompactWindow`), which wins over any settings file. Claude Code keeps about 33,000 tokens free below it (`/context`, 2.1.333): 500,000 compacts at about 467,000 |
+| **After a pause** | a conversation whose context is at least this many tokens (default 200,000, Claude Code's own) is compacted before the first message after an hour without a request; 0 is off | the prompt cache lives an hour; after it, the whole context would be written anew at twice the price of input. Claude Code compacts an idle conversation by itself in a terminal, but a chat's CLI is parked after 20 minutes and never sees the hour. So the adapter writes `/compact`, then the message, which the CLI takes up as a turn of its own once the compaction is done (verified with 2.1.333). The host gives the adapter when the journal's last turn ended and the context then (`agent.IdleCompact`); the adapter keeps both current from the CLI's frames. The chat shows "The conversation was compacted after a long pause (612k → 18k tokens)." |
+
+Measured before (`/var/lib/socrates/chats/*/events.jsonl`, 2026-12-01): 132 times a Claude chat with more than
+200,000 tokens went on after more than an hour, and those wakes wrote 36% of all cache writes; no chat had
+compacted below about 967,000 tokens.
+
 ## Task lists
 
 Every chat is told how to keep its task list

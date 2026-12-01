@@ -69,6 +69,8 @@ const FIELDS = [
   ['workspaceRoot', 'workspace.root'],
   ['doneDays', 'workspace.done_days', 'int'],
   ['chatsConcise', 'chats.concise', 'bool'],
+  ['compactAt', 'chats.compact_at', 'int'],
+  ['idleCompactAt', 'chats.idle_compact_at', 'int'],
   ['windowSize', 'terminal.window_size'],
   ['historyLimit', 'terminal.history_limit', 'int'],
   ['scrollback', 'terminal.scrollback', 'int'],

@@ -162,6 +162,12 @@ type StartSpec struct {
 	// Concise asks for short replies (config.ChatSettings.Concise): Claude
 	// Code's own Concise output style, ConciseGuidance for the others.
 	Concise bool
+	// CompactAt is the context, in tokens, at which Claude Code compacts the
+	// conversation (its auto-compact window), 0 for the CLI's own.
+	CompactAt int64
+	// IdleCompact has a long conversation compacted before the first
+	// message after a long pause (idlecompact.go).
+	IdleCompact IdleCompact
 	// ResumeID is the CLI conversation to continue, empty for a new one.
 	ResumeID string
 	// Binary is the CLI program the dashboard configured for the harness:

@@ -108,6 +108,10 @@ type Spec struct {
 	// Concise asks the agent for short replies (agent.StartSpec.Concise),
 	// as the dashboard had it when the server launched the host.
 	Concise bool `json:"concise,omitempty"`
+	// CompactAt and IdleCompactAt are the compaction thresholds
+	// (agent.StartSpec.CompactAt, agent.IdleCompact.At).
+	CompactAt     int64 `json:"compact_at,omitempty"`
+	IdleCompactAt int64 `json:"idle_compact_at,omitempty"`
 	// Account and Env are the chat's account and the CLI environment built
 	// for it (internal/accounts). Env empty is the host's own environment,
 	// scrubbed. An API-key account's key is never in Env: SecretEnv carries

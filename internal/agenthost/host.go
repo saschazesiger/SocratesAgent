@@ -467,7 +467,7 @@ func (h *host) boot() {
 	spec := agent.StartSpec{
 		ChatID: h.opts.ChatID, Workdir: h.spec.Workdir, StateDir: filepath.Join(h.dir, stateDir),
 		DataDir: h.opts.DataDir, Env: env, Account: h.spec.Account, Model: h.spec.Model, Effort: h.spec.Effort,
-		ResumeID: resume, Rebuild: rebuild, Held: held, Spawn: h.spawn, Binary: h.spec.Binary, AskCommand: h.askCommand(), Questions: hostQuestions{h}, Instructions: h.spec.Instructions, Concise: h.spec.Concise,
+		ResumeID: resume, Rebuild: rebuild, Held: held, Spawn: h.spawn, Binary: h.spec.Binary, AskCommand: h.askCommand(), Questions: hostQuestions{h}, Instructions: h.spec.Instructions, Concise: h.spec.Concise, CompactAt: h.spec.CompactAt, IdleCompact: h.idleCompact(),
 		MCPServers: h.chatMCP(env), ChatTools: h.spec.ChatTools,
 	}
 	if resume == "" && len(pending) > 0 {
@@ -1593,4 +1593,18 @@ func (q hostQuestions) List(context.Context) ([]askuser.Asked, error) { return q
 
 func (q hostQuestions) Withdraw(_ context.Context, id, reason string) (bool, error) {
 	return q.h.withdrawQuestion(id, reason)
+}
+
+// idleCompact is when the adapter compacts the conversation before a message
+// (agent.IdleCompact): the dashboard's threshold, and when the journal's last
+// turn ended with how much context in use.
+func (h *host) idleCompact() agent.IdleCompact {
+	c := agent.IdleCompact{At: h.spec.IdleCompactAt}
+	h.rec.View(func(p *agent.Projection) {
+		if t := p.LastTurn; t != nil && t.EndedAt > 0 {
+			c.Last = time.UnixMilli(t.EndedAt)
+		}
+		c.Context = p.Usage.Context
+	})
+	return c
 }

@@ -48,6 +48,11 @@ type state struct {
 	// said (contextOf), and window the model's context window as the last
 	// result said it.
 	context, window int64
+	// lastActive is when the CLI last said anything, a request's frames
+	// above all (agent.IdleCompact), and idleCompacting that the /compact
+	// going on is the one sent for a pause.
+	lastActive     time.Time
+	idleCompacting bool
 	// seen is the uuids of assistant and user frames already mapped: after
 	// a compaction the CLI repeats the preserved ones.
 	seen  map[string]bool
@@ -116,6 +121,7 @@ func newState(spec agent.StartSpec, configDir string) *state {
 		wfAgents: map[string]string{}, tails: map[string]*tail{}, homes: map[string]home{}, wfDone: map[string]bool{},
 		terminalOnly: map[string]bool{"doctor": true, "color": true, "focus": true, "heapdump": true},
 		tail:         -1,
+		lastActive:   spec.IdleCompact.Last, context: spec.IdleCompact.Context,
 	}
 }
 
@@ -296,6 +302,7 @@ func (s *state) emitPart(p *part) {
 }
 
 func (s *state) frame(f *frame) {
+	s.lastActive = time.Now()
 	switch f.Type {
 	case "system":
 		s.system(f)
@@ -539,6 +546,11 @@ func (s *state) system(f *frame) {
 		text := "The conversation was compacted."
 		if m := f.CompactMetadata; m != nil && m.PreTokens > 0 {
 			text = fmt.Sprintf("The conversation was compacted (%s → %s tokens).", kilo(m.PreTokens), kilo(m.PostTokens))
+			s.context = m.PostTokens
+		}
+		if s.idleCompacting {
+			s.idleCompacting = false
+			text = strings.Replace(text, "compacted", "compacted after a long pause", 1)
 		}
 		s.emit(agent.Event{Type: agent.TypeNotice, Code: "compacted", Text: text})
 	case "api_retry":

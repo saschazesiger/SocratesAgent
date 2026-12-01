@@ -73,7 +73,24 @@ type ChatSettings struct {
 	// the same rule in their instructions (agent.ConciseGuidance). Off by
 	// default; a chat takes a change up when its agent next starts.
 	Concise bool `json:"concise"`
+	// CompactAt is how full a Claude Code chat's context gets before Claude
+	// Code compacts it, in tokens (autoCompactWindow); 0 is Claude Code's
+	// own window for the model (about 967,000 for a 1M one). At least
+	// MinCompactTokens.
+	CompactAt int64 `json:"compact_at"`
+	// IdleCompactAt has a Claude Code chat whose context is at least this
+	// many tokens compacted before the first message after IdleCompactAfter
+	// without a request, when the prompt cache has expired and the whole
+	// context would be written anew (agent.IdleCompact); 0 is off.
+	IdleCompactAt int64 `json:"idle_compact_at"`
 }
+
+// MinCompactTokens is the smallest window Claude Code compacts at.
+const MinCompactTokens = 100000
+
+// DefaultIdleCompactAt is Claude Code's own threshold for compacting a
+// conversation that sat idle past the prompt cache's hour.
+const DefaultIdleCompactAt = 200000
 
 // OpenRouterSettings configures access to the OpenRouter API. Since Socrates
 // became a harness, OpenRouter answers nothing: it transcribes what was spoken
@@ -332,7 +349,8 @@ func Default() Settings {
 			WebGL:        true,
 		},
 		Harnesses: DefaultHarnesses(),
-		Chats:     ChatSettings{ParkAfterMinutes: DefaultParkAfterMinutes, TestEvidenceMB: DefaultTestEvidenceMB},
+		Chats: ChatSettings{ParkAfterMinutes: DefaultParkAfterMinutes, TestEvidenceMB: DefaultTestEvidenceMB,
+			IdleCompactAt: DefaultIdleCompactAt},
 	}
 }
 
@@ -379,6 +397,8 @@ func (s *Settings) Normalize() {
 	if s.Chats.TestEvidenceMB <= 0 {
 		s.Chats.TestEvidenceMB = DefaultTestEvidenceMB
 	}
+	s.Chats.CompactAt = compactTokens(s.Chats.CompactAt)
+	s.Chats.IdleCompactAt = compactTokens(s.Chats.IdleCompactAt)
 	s.Voice.Language = NormalizeLanguage(s.Voice.Language)
 	if strings.TrimSpace(s.Voice.STTPrompt) == "" {
 		s.Voice.STTPrompt = d.Voice.STTPrompt
@@ -514,4 +534,13 @@ func DefaultWorkspaceRoot() string {
 		return v
 	}
 	return filepath.Join(DataDir(), "workspaces")
+}
+
+// compactTokens is a compaction threshold as Claude Code takes it: 0 for
+// none, else at least MinCompactTokens.
+func compactTokens(n int64) int64 {
+	if n <= 0 {
+		return 0
+	}
+	return max(n, MinCompactTokens)
 }

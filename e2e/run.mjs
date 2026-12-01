@@ -1342,6 +1342,13 @@ async function adminoptions() {
     const conciseDefault = await s.page.$eval('#chatsConcise', (n) => n.checked);
     ok(!conciseDefault, 'short replies are off unless Admin says otherwise', String(conciseDefault));
     await s.page.check('#chatsConcise');
+    const compactDefaults = await s.page.evaluate(() => [document.getElementById('compactAt').value,
+      document.getElementById('idleCompactAt').value]);
+    ok(compactDefaults[0] === '0' && compactDefaults[1] === '200000',
+      'Claude Code compacts at its own window, and after a pause from 200,000 tokens, unless Admin says otherwise',
+      compactDefaults.join(' / '));
+    await s.page.selectOption('#compactAt', '500000');
+    await s.page.selectOption('#idleCompactAt', '0');
 
     // Nothing the owner took out of the dashboard may still be in it: the page
     // is the promise, and a leftover control is a promise the app breaks.
@@ -1406,6 +1413,10 @@ async function adminoptions() {
     const concise = await s.page.$eval('#chatsConcise', (n) => n.checked);
     ok(concise && saved.settings.chats.concise === true, 'short replies are saved',
       concise + ' / ' + saved.settings.chats.concise);
+    const compact = await s.page.evaluate(() => [document.getElementById('compactAt').value,
+      document.getElementById('idleCompactAt').value]);
+    ok(compact.join() === '500000,0' && saved.settings.chats.compact_at === 500000 && saved.settings.chats.idle_compact_at === 0,
+      'the compaction thresholds are saved', compact.join(' / ') + ' · ' + saved.settings.chats.compact_at + ' / ' + saved.settings.chats.idle_compact_at);
 
     // A program's note says what it is; whether it is here, and how to get
     // it, is the card's: VS Code's says to install code-server only while

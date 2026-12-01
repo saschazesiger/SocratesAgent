@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -165,7 +166,7 @@ func New(opts Options) *Adapter {
 // once it answered: the CLI writes nothing on its own before the first turn,
 // so the initialize answer is the readiness signal.
 func (a *Adapter) Start(ctx context.Context, spec agent.StartSpec, out agent.Emitter) error {
-	env := cliEnv(spec.Env)
+	env := withCompactWindow(cliEnv(spec.Env), spec.CompactAt)
 	configDir := configDirOf(env)
 	st := newState(spec, configDir)
 	args := cliArgs(spec, a.opts, hasValue(spec.Env, UltracodeEnv, "1"))
@@ -368,6 +369,19 @@ func cliArgs(spec agent.StartSpec, opts Options, ultracode bool) []string {
 // default style). Verified against 2.1.333 in print mode: the system prompt
 // then carries "# Concise Style Active".
 const conciseStyle = "Concise"
+
+// compactWindowEnv sets Claude Code's auto-compact window, in tokens; it
+// wins over the window any settings file names (verified against 2.1.333).
+const compactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+// withCompactWindow is env with the auto-compact window the dashboard set,
+// as it is without one (tokens <= 0: the CLI's own window for the model).
+func withCompactWindow(env []string, tokens int64) []string {
+	if tokens <= 0 {
+		return env
+	}
+	return append(env, compactWindowEnv+"="+strconv.FormatInt(tokens, 10))
+}
 
 // effortLevel passes a level --effort takes and drops any other.
 func effortLevel(e string) string {
@@ -781,7 +795,20 @@ func (a *Adapter) Send(_ context.Context, msg agent.Outgoing) error {
 	if a.st.turn != nil {
 		a.out.Emit(agent.Event{Type: agent.TypeMessageState, MessageID: msg.MessageID, State: agent.MessageQueued})
 	}
+	// A long conversation back after the prompt cache expired is compacted
+	// first (agent.IdleCompact): the CLI runs the /compact, then takes the
+	// message up as a turn of its own.
+	compact := a.st.turn == nil && a.spec.IdleCompact.Due(time.Now(), a.st.lastActive, a.st.context)
+	if compact {
+		a.st.idleCompacting, a.st.lastActive = true, time.Now()
+	}
 	a.mu.Unlock()
+	if compact {
+		if err := a.write(map[string]any{"type": "user", "uuid": uuid.NewString(),
+			"message": map[string]any{"role": "user", "content": []map[string]any{{"type": "text", "text": "/compact"}}}}); err != nil {
+			return err
+		}
+	}
 	return a.write(map[string]any{"type": "user", "uuid": id,
 		"message": map[string]any{"role": "user", "content": content}})
 }
