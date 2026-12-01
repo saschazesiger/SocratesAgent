@@ -117,7 +117,8 @@ func OpenNote(list []Asked, except, what string) string {
 	}
 	return "Your open questions to the person (" + Name + "), still waiting for their answer:\n" + open +
 		"Withdraw a question (" + WithdrawName + ") only when " + what + " settles it - it gives the answer, decides " +
-		"the same thing, or drops the work the question was for - with a reason that says what settled it. " +
+		"the same thing, shows that the question no longer fits (its premise is wrong), or drops the work the question " +
+		"was for - with a reason that says what settled it. " +
 		"Something else asked or said settles nothing: leave those questions open, do not ask them again, and go on; " +
 		"their answers will come."
 }

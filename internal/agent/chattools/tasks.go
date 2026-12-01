@@ -123,7 +123,7 @@ func taskTools(models []TaskModel) []Def {
 				"title": map[string]any{"type": "string", "description": "A short name for the task, as the person sees it in the chat."},
 				"instructions": map[string]any{"type": "string", "description": "The task's description: what every run does, " +
 					"complete and on its own - a run knows nothing of this chat. Say what to check and where (URLs, names, " +
-					"versions), what counts as news worth posting and what the update should say, and when the job is done " +
+					"versions; when the person named no source, pick good ones yourself rather than ask), what counts as news worth posting and what the update should say, and when the job is done " +
 					"(then the run ends the task). The person reads and may edit it."},
 				"every":        every,
 				"first_run_in": map[string]any{"type": "string", "description": "How long to wait before the first run, as every; at once when left out."},
@@ -149,10 +149,11 @@ func taskTools(models []TaskModel) []Def {
 				"title":        map[string]any{"type": "string", "description": "The new title."},
 				"instructions": map[string]any{"type": "string", "description": "The new description, complete: it replaces the old one."},
 				"every":        every,
-				"model":        model,
-				"effort":       effort,
-				"ends":         map[string]any{"type": "string", "description": "A new end, as create_recurring_task takes it (a span from now or a date). A task that ended on its end date runs again with a new one: only when the person wants it to go on."},
-				"paused":       map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
+				"model": map[string]any{"type": "string", "description": "A new model, one of those " + CreateTask +
+					"'s model lists (the one the person names, else the one that suits the job best)."},
+				"effort": effort,
+				"ends":   map[string]any{"type": "string", "description": "A new end, as create_recurring_task takes it (a span from now or a date). A task that ended on its end date runs again with a new one: only when the person wants it to go on."},
+				"paused": map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
 			}, "required": []string{"task"}},
 		},
 		{

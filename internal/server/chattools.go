@@ -50,13 +50,16 @@ type chatToolServer struct {
 
 	mu    sync.Mutex
 	sends map[string][]time.Time
+	// told is, per chat, which active chats the last note on a message of
+	// its person's named (peersNote): the same chats again go without one.
+	told map[string]string
 }
 
 // startChatTools listens on the socket and serves the calls until close. A
 // server that cannot listen goes on without the tools: the chats work, and
 // a call says the other chats cannot be reached.
 func (s *Server) startChatTools() *chatToolServer {
-	t := &chatToolServer{srv: s, path: agenthost.ToolsSocketPath(s.dataDir), sends: map[string][]time.Time{}}
+	t := &chatToolServer{srv: s, path: agenthost.ToolsSocketPath(s.dataDir), sends: map[string][]time.Time{}, told: map[string]string{}}
 	if err := os.MkdirAll(filepath.Dir(t.path), 0o700); err != nil {
 		log.Printf("chat tools: %v", err)
 		return t
@@ -614,7 +617,25 @@ func (s *Server) messageNote(chatID string, m *chatMessageBody) string {
 	if err != nil || !row.IsChat() {
 		return ""
 	}
-	return s.chats.tools.peersNote(row)
+	return s.chats.tools.newPeersNote(row)
+}
+
+// newPeersNote is peersNote when the chats it names are not the ones the
+// last note on this chat's messages named: an agent is told who is active
+// beside it when that changes, not with every message, where each copy would
+// stay in its context. A restart of the server tells it once more.
+func (t *chatToolServer) newPeersNote(row *store.Session) string {
+	note, who := t.peersNoteOf(row)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.told == nil {
+		t.told = map[string]string{}
+	}
+	if t.told[row.ID] == who {
+		return ""
+	}
+	t.told[row.ID] = who
+	return note
 }
 
 // activePeer says whether a chat the others can reach (awake) is active, for
@@ -645,10 +666,17 @@ func peerState(sum agent.Summary) string {
 // peersNote names the other chats active in a chat's repository
 // (activePeer), "" when there are none.
 func (t *chatToolServer) peersNote(row *store.Session) string {
+	note, _ := t.peersNoteOf(row)
+	return note
+}
+
+// peersNoteOf is peersNote, and who it names: the chats' ids, "" for none.
+func (t *chatToolServer) peersNoteOf(row *store.Session) (string, string) {
 	list, _, err := t.peers(row)
 	if err != nil {
-		return ""
+		return "", ""
 	}
+	var who []string
 	var b strings.Builder
 	for _, other := range list {
 		p, err := t.srv.chats.peer(other.ID)
@@ -659,6 +687,7 @@ func (t *chatToolServer) peersNote(row *store.Session) string {
 		if !activePeer(other, sum) {
 			continue
 		}
+		who = append(who, other.ID)
 		if b.Len() == 0 {
 			b.WriteString("Other chats are active in this repository, each with an agent of its own:\n")
 		}
@@ -669,16 +698,16 @@ func (t *chatToolServer) peersNote(row *store.Session) string {
 		fmt.Fprintf(&b, "- %s, id %s, %s\n", chatName(other), other.ID, peerState(sum))
 	}
 	if b.Len() == 0 {
-		return ""
+		return "", ""
 	}
 	if row.Repo != "" {
 		b.WriteString("They work on their own branches in their own worktrees. When you change something one of them " +
 			"relies on - " + row.Base + " under its branch, an interface, the build, a shared service - tell it once, briefly (" +
 			chattools.Send + "). Anything else needs no message.")
-		return b.String()
+		return b.String(), strings.Join(who, ",")
 	}
 	b.WriteString("Changes in the working tree that you did not make may be theirs: before you discard, overwrite or " +
 		"commit them, ask that chat (" + chattools.Send + "). When you change something one of them relies on - a " +
 		"file it works on, a name it uses - tell it once, briefly. Anything else needs no message.")
-	return b.String()
+	return b.String(), strings.Join(who, ",")
 }

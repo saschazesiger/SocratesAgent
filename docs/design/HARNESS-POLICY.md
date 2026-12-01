@@ -393,8 +393,10 @@ Socrates' own MCP server (`internal/agent/chattools`).
   message costs the receiving chat's account.
 - **Who else is here.** A message of the person's own (and any other
   without a note, but not a `!` shell line or a `/` command) carries a note
-  naming the other chats active in the repository, when there are any
-  (`peersNote`): "Other chats are active in this repository, each with an
+  naming the other chats active in the repository, when there are any and
+  they are not the ones the chat's last such note named (`newPeersNote`:
+  each copy stays in the agent's context, ~270 tokens; a restart of the
+  server names them once more) (`peersNote`): "Other chats are active in this repository, each with an
   agent of its own:", each with its id and what it is doing (as
   `list_chats` says it). An agent that knows they are there thinks of them
   before it discards, overwrites or commits changes that may be theirs, and

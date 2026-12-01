@@ -225,4 +225,22 @@ func TestTheChatsOfARepositoryReachEachOther(t *testing.T) {
 			}
 		}
 	}
+	// The same chats active again: the next message goes without the note,
+	// which the agent already has.
+	if code, res := c.srv.sendMessage(context.Background(), self, &chatMessageBody{ClientID: "own-3", Text: "and on"}); code >= 300 {
+		t.Fatalf("a second message of the person's: %d %v", code, res)
+	}
+	evs = c.waitJournal(t, api, 15*time.Second, "the second message", func(evs []agent.Event) bool {
+		for _, ev := range evs {
+			if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser && ev.Text == "and on" {
+				return true
+			}
+		}
+		return false
+	})
+	for _, ev := range evs {
+		if ev.Type == agent.TypeMessage && ev.Text == "and on" && ev.Note != "" {
+			t.Fatalf("the same chats were named again: %q", ev.Note)
+		}
+	}
 }
