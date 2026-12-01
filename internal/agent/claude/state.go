@@ -542,6 +542,8 @@ func (s *state) system(f *frame) {
 			s.info.Mode = f.Mode
 			s.emitInfo()
 		}
+	case "commands_changed":
+		s.commandsChanged(f)
 	case "compact_boundary":
 		text := "The conversation was compacted."
 		if m := f.CompactMetadata; m != nil && m.PreTokens > 0 {
@@ -602,6 +604,36 @@ func (s *state) system(f *frame) {
 			s.background, s.agents = n, agents
 			s.emit(agent.Event{Type: agent.TypeTasks, Count: n, Agents: agents})
 		}
+	}
+}
+
+// commandsChanged takes the CLI's commands as system/commands_changed lists
+// them (2.1.333 sends it when skills or plugins load during a session): the
+// picker offers a new one with its description at once, not only by its name
+// from the next turn's init.
+func (s *state) commandsChanged(f *frame) {
+	at := map[string]int{}
+	for i, c := range s.info.Commands {
+		at[c.Name] = i
+	}
+	changed := false
+	for _, c := range f.Commands {
+		if c.Name == "" || s.terminalOnly[c.Name] {
+			continue
+		}
+		i, ok := at[c.Name]
+		switch {
+		case !ok:
+			s.info.Commands = append(s.info.Commands, agent.CommandInfo{Name: c.Name, Description: c.Description, Args: c.ArgumentHint})
+			at[c.Name] = len(s.info.Commands) - 1
+			changed = true
+		case s.info.Commands[i].Description == "" && c.Description != "":
+			s.info.Commands[i].Description, s.info.Commands[i].Args = c.Description, c.ArgumentHint
+			changed = true
+		}
+	}
+	if changed {
+		s.emitInfo()
 	}
 }
 

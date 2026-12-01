@@ -48,9 +48,16 @@ type frame struct {
 	Model         string   `json:"model"`
 	Tools         []string `json:"tools"`
 	SlashCommands []string `json:"slash_commands"`
-	TermCommands  []string `json:"terminal_slash_commands"`
-	Version       string   `json:"claude_code_version"`
-	Mode          string   `json:"permissionMode"`
+	// Commands is system/commands_changed's whole list, when the CLI's
+	// commands change in a session (skills or plugins loaded).
+	Commands []struct {
+		Name         string `json:"name"`
+		Description  string `json:"description"`
+		ArgumentHint string `json:"argumentHint"`
+	} `json:"commands"`
+	TermCommands []string `json:"terminal_slash_commands"`
+	Version      string   `json:"claude_code_version"`
+	Mode         string   `json:"permissionMode"`
 
 	// system/status
 	Status        *string `json:"status"`

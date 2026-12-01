@@ -235,9 +235,15 @@ func (a *adapter) closeTurnLocked(t *turn, outcome, why string) {
 	}
 	// What the turn left running in the background is the chat's tasks
 	// until it ends.
-	if a.thread != "" && !a.watching && !a.ending {
-		a.watching = true
-		go a.watchTerminals(a.thread)
+	// A watcher still on its last look, from the turn before, looks once
+	// more: what it saw may be from before this turn started its terminal.
+	if a.thread != "" && !a.ending {
+		if a.watching {
+			a.rewatch = true
+		} else {
+			a.watching = true
+			go a.watchTerminals(a.thread)
+		}
 	}
 }
 

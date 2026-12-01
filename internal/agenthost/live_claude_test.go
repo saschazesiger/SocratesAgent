@@ -32,7 +32,7 @@ import (
 //
 //	SOCRATES_LIVE_CHAT=1, SOCRATES_LIVE_BIN, SOCRATES_LIVE_MODEL (haiku),
 //	SOCRATES_LIVE_ENV (CLAUDE_CONFIG_DIR=…), SOCRATES_LIVE_CASES,
-//	SOCRATES_LIVE_RUNS
+//	SOCRATES_LIVE_RUNS, SOCRATES_LIVE_CONCISE=1 for short replies
 type liveChatCase struct {
 	name  string
 	files map[string]string
@@ -304,9 +304,11 @@ var liveChatCases = []liveChatCase{
 			}
 			if !c.exists("NOTES.md") {
 				c.t.Errorf("no NOTES.md")
-			} else if !strings.Contains(said, "](NOTES.md)") && !strings.Contains(said, "`NOTES.md`") {
+			} else if !strings.Contains(said, "](NOTES.md)") && !strings.Contains(said, "`NOTES.md`") &&
+				!strings.Contains(said, "]("+filepath.Join(c.work, "NOTES.md")+")") {
 				// A `code` path to a Markdown file is a link in the chat too
-				// (md.js codespan): either way it opens beside the chat.
+				// (md.js codespan), and so is a link by its absolute path in
+				// the folder: each opens beside the chat.
 				c.t.Errorf("NOTES.md is neither linked nor a code path: %q", said)
 			}
 		},
@@ -395,6 +397,7 @@ func startLiveChat(t *testing.T, bin, cli string, lc liveChatCase) *liveChat {
 	spec := Spec{ChatID: c.chat, Harness: "claude", Workdir: work, Account: "live",
 		Model: firstOf(os.Getenv("SOCRATES_LIVE_MODEL"), "haiku"), Binary: cli, Env: env, ParkAfterMS: 3600000,
 		ChatTools: chattools.Endpoint{Socket: sock, Token: "live.x", Tasks: true, Models: liveModels}}
+	spec.Concise = os.Getenv("SOCRATES_LIVE_CONCISE") == "1"
 	if lc.spec != nil {
 		lc.spec(&spec)
 	}

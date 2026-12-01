@@ -1270,3 +1270,29 @@ func TestACallShowsItsInputWhileItIsWritten(t *testing.T) {
 		t.Fatalf("the streamed draft = %q (%v)", draft.String(), err)
 	}
 }
+
+// system/commands_changed adds a command the CLI loaded during the session,
+// with its description, and fills in one known only by name; a terminal-only
+// one stays out.
+func TestCommandsChangedReachThePicker(t *testing.T) {
+	s := newState(agent.StartSpec{}, "")
+	r := newRec()
+	s.a = &Adapter{out: r}
+	s.terminalOnly["doctor"] = true
+	s.info.Commands = []agent.CommandInfo{{Name: "compact", Description: "Compact"}, {Name: "review"}}
+	var f frame
+	_ = json.Unmarshal([]byte(`{"type":"system","subtype":"commands_changed","commands":[
+		{"name":"compact","description":"Compact"},{"name":"review","description":"Review a PR","argumentHint":"<pr>"},
+		{"name":"dataviz","description":"Charts"},{"name":"doctor","description":"Check"}]}`), &f)
+	s.frame(&f)
+	got := map[string]string{}
+	for _, c := range s.info.Commands {
+		got[c.Name] = c.Description + "|" + c.Args
+	}
+	if len(got) != 3 || got["review"] != "Review a PR|<pr>" || got["dataviz"] != "Charts|" {
+		t.Fatalf("commands = %+v", s.info.Commands)
+	}
+	if count(r.events, agent.TypeAgentInfo) != 1 {
+		t.Fatalf("agent.info events: %d", count(r.events, agent.TypeAgentInfo))
+	}
+}

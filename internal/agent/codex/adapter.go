@@ -148,12 +148,15 @@ type adapter struct {
 	// terminals is the background terminals last counted after a turn, and
 	// watching whether they are being counted now (watchTerminals).
 	terminals int
-	watching  bool
-	waits     agent.Waits
-	calls     map[string]*call
-	limits    map[string]agent.Event
-	context   int64
-	window    int64
+	// rewatch is a turn that ended while the watcher was still looking:
+	// it looks once more before it stops.
+	rewatch  bool
+	watching bool
+	waits    agent.Waits
+	calls    map[string]*call
+	limits   map[string]agent.Event
+	context  int64
+	window   int64
 	// recovered is how far the invalid_encrypted_content fallback chain got
 	// in this process (§4.3): 0 none, 1 stripped, 2 handed off.
 	recovered int
@@ -1048,10 +1051,16 @@ func (a *adapter) watchTerminals(thread string) {
 			a.terminals = n
 			a.out.Emit(agent.Event{Type: agent.TypeTasks, Count: a.running + n, Agents: a.running})
 		}
-		if n == 0 {
+		if n == 0 && !a.rewatch {
 			a.watching = false
 			a.mu.Unlock()
 			return
+		}
+		again := a.rewatch
+		a.rewatch = false
+		if again {
+			a.mu.Unlock()
+			continue
 		}
 		a.mu.Unlock()
 		select {
