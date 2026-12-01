@@ -18,7 +18,7 @@ reusing as much as there is, and reliable for a long time.
 | Interval | 5 minutes to 30 days, written as "30m", "6h", "1d", "1h30m", "2 days" or minutes |
 | End date (third round) | No task runs for ever: every task ends by itself, **30 days** after it was made unless the agent gave it another end (`ends`: a span from now such as "2w", or a day, "2026-12-31", at most a year). The agent sets it when the person says how long ("for the next two weeks"). On that day the clock ends the task (`expired`, after a run going on) and tells its chat; a new end runs it again - the person's **Extend**, or the agent's `ends` when the person wants it to go on. A task of the first builds is given 30 days from when it was made, a day at least |
 | The chat's mark (third round) | A chat at rest whose task runs on is not done: in the sidebar and on Home it wears the task's mark (`repeat`, blue) instead of the done check, its line says the task and when it runs next ("Recurring task “Qwen watch” · next in 5 h", "running now"), and Home counts it under **Background tasks**. A verdict that asks something of the person (work left, a question, stuck) still wins; a paused task is no work going on |
-| Model (2026-11-30, second round) | The agent chooses it: the tool lists the models of the chat's agent (the person's favourites first, then what the CLI reported: id, name, what it is for, its efforts) and says to take the one the person names ("Sonnet"), else the one that suits the job best. The server takes a model by its id or its name (or a word only one model has), with an effort it offers, and refuses another with the list. A harness that lists no models (Codex) takes any id |
+| Model (2026-11-30, second round) | The agent chooses it: the tool lists the models of the chat's agent (the person's favourites first, then what the CLI reported: id, name, what it is for, its efforts) and says to take the one the person names ("Sonnet"), else the one that suits the job best. The server takes a model by its id or its name (or a word only one model has, or a full id whose words contain exactly one listed id: `claude-haiku-5-5` is `haiku`), with an effort it offers, and refuses another with the list. A harness that lists no models (Codex) takes any id |
 | Description and the rest | The task's description is its instructions: what every run does. The agent writes it; the person edits it, the title, how often, the model and the effort in the task's dialog (**Edit**), checked as the tool's are. A run going on keeps what it started with |
 
 ## The task clock (`internal/server/tasks.go`)
@@ -79,7 +79,7 @@ ScheduleWakeup, /loop), which die with the CLI.
 | `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `effort`, `ends`, `paused` |
 | `stop_recurring_task` | a chat | `task`, `reason`?: for good; a run going on is stopped |
 | `post_task_update` | a run | `text`: into the parent chat |
-| `finish_recurring_task` | a run | `reason`, `update`?: the task is done, the parent is told. A run's first call ends nothing and asks whether the whole job is really done; its second ends the task |
+| `finish_recurring_task` | a run | `reason`, `update`?: the task is done, the parent is told. A run's first call ends nothing and asks whether the whole job is really done; its second ends the task. The news that ends the task goes in `update`, not first through `post_task_update`: finishing always tells the parent, and a post before it would wake the parent's agent twice |
 
 ## The page
 
