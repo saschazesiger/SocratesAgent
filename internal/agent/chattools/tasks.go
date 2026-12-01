@@ -192,7 +192,8 @@ func runTools() []Def {
 			Description: "Ends the whole recurring task for good: no run follows, ever. Call it only when its job is done - " +
 				"what the task watches for has happened, or the instructions say it ends now - or when it can no longer " +
 				"be done at all. Never call it to end this run: a run ends by ending your turn, and the next run follows " +
-				"by itself. Post the news first (post_task_update) or pass it as update. The first call only asks you to " +
+				"by itself. Pass the news that ends it as update rather than posting it with post_task_update first: the " +
+				"chat gets one message, not two. The first call only asks you to " +
 				"make sure; calling it again ends the task.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"reason": map[string]any{"type": "string", "description": "Why the task is done, in a sentence."},
@@ -322,7 +323,8 @@ func RunPrompt(r RunBrief) string {
 		"to be told and what is new since the updates above. When "+
 		"nothing is, call no tool of the task at all: no \"nothing changed\" update.\n"+
 		"- Only when the whole job is done for good - what the task watches for has happened, or the instructions say "+
-		"it ends - call %s with the reason (and the last update, if you have not posted it). No run follows, ever. "+
+		"it ends - call %[3]s with the reason, and the news that ends it as its update rather than posting it with %[2]s "+
+		"first: the chat gets one message, not two. No run follows, ever. "+
 		"Never call it just because this run is over.\n"+
 		"- Then end your turn: that ends this run, and the next one starts %[5]s by itself. If you posted, end with a "+
 		"line on what you posted. If you posted nothing, end with one line that starts with \"%[4]s\" and says what "+

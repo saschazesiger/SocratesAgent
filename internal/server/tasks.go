@@ -47,6 +47,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
@@ -1401,6 +1402,25 @@ func (s *Server) taskModel(harness, want, effort string) (string, string, error)
 		var hits []*harnesses.Model
 		for i := range models {
 			if lower != "" && (strings.Contains(strings.ToLower(models[i].ID), lower) || strings.Contains(strings.ToLower(models[i].Label), lower)) {
+				hits = append(hits, &models[i])
+			}
+		}
+		if len(hits) == 1 {
+			found = hits[0]
+		}
+	}
+	if found == nil {
+		// A full id that names exactly one model's id among its words: the
+		// claude-haiku-5-5 an agent knows its models by is the list's haiku.
+		dashed := func(v string) string {
+			return "-" + strings.Join(strings.FieldsFunc(strings.ToLower(v), func(r rune) bool {
+				return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+			}), "-") + "-"
+		}
+		in := dashed(want)
+		var hits []*harnesses.Model
+		for i := range models {
+			if id := dashed(models[i].ID); len(id) >= 5 && strings.Contains(in, id) {
 				hits = append(hits, &models[i])
 			}
 		}

@@ -504,6 +504,15 @@ func TestATasksModelIsChosenFromTheListAndThePersonEditsIt(t *testing.T) {
 		!strings.Contains(res.Text, "takes low, medium, high") {
 		t.Fatalf("an effort the model does not take: %+v", res)
 	}
+	// A full id that names one of them among its words, as an agent knows
+	// its models (claude-haiku-5-5 for haiku).
+	if res := call(map[string]any{"title": "Full", "instructions": "x", "every": "1h", "model": "vendor-small-model-5-5", "first_run_in": "1d"}); res.Error ||
+		!strings.Contains(res.Text, "on small-model") {
+		t.Fatalf("a full id: %+v", res)
+	}
+	if tasks, _ := c.srv.store.ListTasks(); len(tasks) == 1 {
+		_ = c.srv.store.DeleteTask(tasks[0].ID)
+	}
 	res := call(map[string]any{"title": "Watch", "instructions": "Look.", "every": "1h", "model": "sonnet", "first_run_in": "1d"})
 	if res.Error || !strings.Contains(res.Text, "on mid-model") {
 		t.Fatalf("Sonnet by its name: %+v", res)

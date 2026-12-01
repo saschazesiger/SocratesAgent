@@ -1305,7 +1305,7 @@ async function livechats() {
         JSON.stringify({ state: quiet.state, posted: quiet.posted, last: (quiet.history || []).slice(-1) }));
       writeFileSync(join(dir, 'done.flag'), 'x');
       const news = await runOnce();
-      ok(['done', 'finished'].includes(news.state) || news.state !== 'active', 'a run that finds it tells the chat and ends the task',
+      ok(news.state === 'done' && (news.posted || 0) - (quiet.posted || 0) === 1, 'a run that finds it tells the chat once and ends the task',
         JSON.stringify({ state: news.state, posted: news.posted, reason: news.end_reason }));
       await settled(a);
       const fromTask = ((await historyOf(s, a)).messages || []).find((m) => m.role === 'user' && m.sender && m.sender.task);
