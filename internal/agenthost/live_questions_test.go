@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -371,7 +372,7 @@ func runLiveQuestionCase(t *testing.T, c liveQuestionCase, bin, harness, cli, mo
 		Effort: os.Getenv("SOCRATES_LIVE_EFFORT"), Binary: cli, Env: env, ParkAfterMS: 3600000}); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	t.Cleanup(func() { l.Stop(context.Background(), chat) })
+	t.Cleanup(func() { stopLiveHost(l, data, chat) })
 	conn, err := Dial(context.Background(), SocketPath(data, chat), 0)
 	if err != nil {
 		t.Fatal(err)
@@ -433,4 +434,27 @@ func runLiveQuestionCase(t *testing.T, c liveQuestionCase, bin, harness, cli, mo
 	for _, problem := range c.check(r) {
 		t.Errorf("%s", problem)
 	}
+}
+
+// stopLiveHost ends a live test's host and its CLI. Launcher.Stop alone
+// does nothing without systemd scopes: a host parked for an hour would live
+// on with its CLI (an opencode serve of half a gigabyte) after the test.
+func stopLiveHost(l *Launcher, data, chat string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if c, err := Dial(ctx, SocketPath(data, chat), 0); err == nil {
+		pid := c.Hello.HostPID
+		_ = c.Send(Command{Op: OpStop, ClientID: "cleanup"})
+		deadline := time.Now().Add(20 * time.Second)
+		alive, _ := l.Alive(chat)
+		for alive && time.Now().Before(deadline) {
+			time.Sleep(200 * time.Millisecond)
+			alive, _ = l.Alive(chat)
+		}
+		if alive && pid > 0 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+		c.Close()
+	}
+	l.Stop(ctx, chat)
 }

@@ -105,7 +105,7 @@ func TestLiveTokens(t *testing.T) {
 		t.Cleanup(func() { conn.Close() })
 		return &liveQuestionRun{t: t, work: work, c: conn}
 	}
-	t.Cleanup(func() { l.Stop(context.Background(), chat) })
+	t.Cleanup(func() { stopLiveHost(l, data, chat) })
 
 	type row struct {
 		turn  string

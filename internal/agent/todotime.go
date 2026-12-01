@@ -204,6 +204,16 @@ func TimeTodos(content, prev json.RawMessage, now time.Time) json.RawMessage {
 				t.key = "title:" + title
 			}
 		}
+		// A model that put the estimate at the end of the description
+		// instead (haiku did) has it read from there.
+		if estimate == 0 {
+			if s, ok := jsonString(t.fields["description"]); ok {
+				if bare, n := splitEstimate(s); n > 0 {
+					t.estimate = n
+					t.fields["description"], _ = json.Marshal(bare)
+				}
+			}
+		}
 		for _, k := range todoActive {
 			if s, ok := jsonString(t.fields[k]); ok {
 				if bare, n := splitEstimate(s); n > 0 {

@@ -397,7 +397,7 @@ func runLiveTaskCase(t *testing.T, c liveTaskCase, bin, harness, cli, model stri
 		Effort: os.Getenv("SOCRATES_LIVE_EFFORT"), Binary: cli, Env: env, ParkAfterMS: 3600000, ChatTools: tools}); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	t.Cleanup(func() { l.Stop(context.Background(), chat) })
+	t.Cleanup(func() { stopLiveHost(l, data, chat) })
 	conn, err := Dial(context.Background(), SocketPath(data, chat), 0)
 	if err != nil {
 		t.Fatal(err)

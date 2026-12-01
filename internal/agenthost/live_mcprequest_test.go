@@ -163,7 +163,7 @@ func runLiveMCPCase(t *testing.T, c liveMCPCase, bin, harness, cli, model string
 		ChatTools: chattools.Endpoint{Socket: sock, Token: chat + ".x", MCP: liveMCPOffers}}); err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	t.Cleanup(func() { l.Stop(context.Background(), chat) })
+	t.Cleanup(func() { stopLiveHost(l, data, chat) })
 	conn, err := Dial(context.Background(), SocketPath(data, chat), 0)
 	if err != nil {
 		t.Fatal(err)

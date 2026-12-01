@@ -26,8 +26,11 @@ var askGuidance = askuser.Guidance(AskTool, chatsPrefix) +
 	"," + chatsPrefix + askuser.WithdrawName + ") first."
 
 // todoGuidance is how a chat keeps its task list (agent.TodoGuidance): the
-// TaskCreate calls of a new list go out in one message.
-var todoGuidance = agent.TodoGuidance("TaskCreate (all entries in one message) and TaskUpdate")
+// TaskCreate calls of a new list go out in one message. Claude Code 2.1.333
+// defers the task tools behind ToolSearch too: a model that did not load
+// them called TaskCreate without its schema (no subject), or kept no list.
+var todoGuidance = agent.TodoGuidance("TaskCreate (all entries in one message) and TaskUpdate") +
+	" If they are not loaded yet, load them with ToolSearch (select:TaskCreate,TaskUpdate) first."
 
 // askServerConfig is the server's sdkMcpServerConfigs entry. ask_user
 // returns at once, but an elicitation the server forwards waits for the

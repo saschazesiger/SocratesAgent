@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -170,4 +171,17 @@ func TestRecorderTimesTodos(t *testing.T) {
 			t.Fatalf("second = %+v, started %d", got, started)
 		}
 	})
+}
+
+// An estimate at the end of the description, where a model put it instead
+// of the title, counts and comes off the description.
+func TestTimeTodosEstimateInTheDescription(t *testing.T) {
+	raw, _ := json.Marshal(map[string]any{"items": []map[string]any{
+		{"id": "1", "subject": "Build the package", "description": "Parse and count words (~4m)", "status": "pending"},
+	}})
+	out := TimeTodos(raw, nil, time.UnixMilli(1_000_000))
+	got := timed(t, out, "items")
+	if got[0].Estimate != 240 || strings.Contains(string(out), "(~4m)") {
+		t.Fatalf("got %+v in %s", got, out)
+	}
 }
