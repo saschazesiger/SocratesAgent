@@ -3774,7 +3774,7 @@ async function chatpeers() {
         const messages = (await historyOf(s, id)).messages || [];
         const at = messages.findIndex((m) => m.role === 'user' && (m.text || '').includes(needle));
         const reply = at >= 0 ? messages.slice(at + 1).find((m) => m.role === 'assistant' && textOf(m)) : null;
-        if (reply) return { message: messages[at].text, reply: textOf(reply) };
+        if (reply) return { message: messages[at].text, note: messages[at].note || '', reply: textOf(reply) };
         await wait(250);
       }
       return null;
@@ -3803,8 +3803,11 @@ async function chatpeers() {
     const sent = await answerTo(s, claude, '/mcptool send_to_chat {"chat":"' + codex + '","text":"Please check the **login** form."}');
     ok(/^send_to_chat returned: Delivered to “Web work” \(Codex\)\./.test(sent), 'Claude Code sends the Codex chat a message', sent);
     const got = await received(codex, 'Please check the **login** form.');
+    // The fake Codex echoes the words without Socrates' note around them;
+    // the note the agent was given is kept on the message.
     ok(!!got && got.message === 'Please check the **login** form.'
-      && got.reply.startsWith('you said: <socrates-note>\nThis message is from another agent, not from your person: the agent of the chat “API work” (Claude Code), id ' + claude),
+      && got.note.startsWith('This message is from another agent, not from your person: the agent of the chat “API work” (Claude Code), id ' + claude)
+      && got.reply.replace(/\s+/g, ' ').trim() === 'you said: Please check the **login** form.',
       'it arrives in the Codex chat as written, its agent told in a note that Claude Code’s agent sent it, and Codex answers it at once', JSON.stringify(got));
 
     await openChat(s.page, codex);
@@ -3812,12 +3815,12 @@ async function chatpeers() {
     await s.page.waitForSelector(card, { timeout: 15000 });
     const from = await s.page.$eval(card, (n) => ({
       who: n.querySelector('.so-peer__who').textContent.trim(), href: n.querySelector('a.so-peer__chat')?.getAttribute('href'),
-      mark: n.querySelector('.so-peer__head .so-agent')?.dataset.agent, line: n.querySelector('.so-peer__head').classList.contains('ds-divider'),
+      mark: n.querySelector('.so-peer__head .so-agent')?.dataset.agent, line: !n.querySelector('.ds-divider') && getComputedStyle(n).borderLeftStyle === 'solid',
       card: !!n.closest('.ds-card'), bold: n.querySelector('.so-peer__text strong')?.textContent, text: n.querySelector('.so-peer__text').textContent.trim(),
     }));
     ok(from.who === 'From the agent of API work · Claude Code' && from.href === '#' + claude && from.mark === 'claude' && from.bold === 'login'
       && from.text === 'Please check the login form.' && from.line && !from.card,
-      'it shows as a line from the agent of the Claude Code chat, linked to that chat, its words in Markdown under it, not a card', JSON.stringify(from));
+      'it shows as a quote from the agent of the Claude Code chat behind one rule, no divider, linked to that chat, its words in Markdown under it, not a card', JSON.stringify(from));
     const asOwn = await s.page.$$eval('#chat .so-msg[data-role="user"] .so-msg__text', (ns) => ns.some((n) => n.textContent.includes('Please check')));
     const lines = await s.page.$$eval('#chat .so-line[data-code="chat_message"]', (ns) => ns.length);
     ok(!asOwn && lines === 0, 'not as a bubble of the person’s, and with no line over it', JSON.stringify({ asOwn, lines }));

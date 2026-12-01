@@ -179,7 +179,7 @@ export async function tasks() {
       return /Run 2 of “Qwen 4 watch” started/.test(text) ? text : null;
     }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => logText(page));
     const start = await page.$eval('#chat .so-msg[data-from="socrates"][data-why="task"]', (n) => ({
-      line: n.querySelector('.so-peer__head')?.classList.contains('ds-divider'),
+      line: !!n.querySelector('.so-peer__head') && !n.querySelector('.ds-divider') && getComputedStyle(n.querySelector('.so-peer')).borderLeftStyle === 'solid',
       state: n.querySelector('.ds-expandable')?.getAttribute('data-state'),
       toggle: !!n.querySelector('.ds-expandable__toggle:not([hidden])'),
       mine: !!document.querySelector('#chat .so-msg[data-role="user"]'),

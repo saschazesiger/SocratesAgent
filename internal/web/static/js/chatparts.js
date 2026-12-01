@@ -1229,19 +1229,18 @@ const SENT_CHIP = {
  * start of a task's run - as the chat shows it: not a card but a quiet line
  * that says who (`glyph`, `who`, a chip of how it went), and under it the
  * words as Markdown, shut to their first lines until opened (DS's
- * expandable text, `fold` the key its open state is kept under). Between
- * messages the line is a divider; in an answer (`inAnswer`) it is a row, as
- * the agent's notices there are.
+ * expandable text, `fold` the key its open state is kept under). The whole
+ * message, who and words, stands behind one rule at its start, a quote of
+ * someone else's; never a divider across the chat.
  */
-function peerLine({ key, dir, glyph, who, chip = '', text = '', error = '', fold, view, inAnswer = false }) {
+function peerLine({ key, dir, glyph, who, chip = '', text = '', error = '', fold, view }) {
   // The expandable's toggle and its state are the system's, which a morph
   // would strip: chatview.js makes it once the entry is drawn and lets it
   // go before the entry is drawn anew (foldTexts), and it starts as the
   // person left it (kept on ds:change). Without that (a job's dialog) the
   // whole text shows.
   const open = !!(fold && view && view.isOpen && view.isOpen(fold, false));
-  const head = inAnswer || chip ? 'so-line so-peer__row so-peer__head' : 'ds-divider ds-divider--label so-line so-peer__head';
-  return html`<section class="so-peer" data-ds-key="${key}" data-dir="${dir}"><div class="${head}">${glyph}<span class="so-line__text so-peer__who">${who}</span>${chip}</div>${
+  return html`<section class="so-peer" data-ds-key="${key}" data-dir="${dir}"><div class="so-peer__head">${glyph}<span class="so-line__text so-peer__who">${who}</span>${chip}</div>${
     text ? html`<div class="ds-expandable so-peer__body" data-ds-key="body" data-ds-expandable="${open ? 'open' : ''}" data-peer-fold="${fold || ''}"><div class="ds-expandable__text so-md so-peer__text">${markdown(text)}</div></div>` : ''
   }${error ? html`<p class="so-peer__error ds-meta">${error}</p>` : ''}</section>`;
 }
@@ -1253,7 +1252,7 @@ function peerLine({ key, dir, glyph, who, chip = '', text = '', error = '', fold
  * wrote it. `dir` is 'from' (it came to this chat) or 'to' (this chat's
  * agent sent it).
  */
-function peerCard({ key, dir, chat, title, harness, harnessLabel, text, chip = '', error = '', view, fold, inAnswer = false }) {
+function peerCard({ key, dir, chat, title, harness, harnessLabel, text, chip = '', error = '', view, fold }) {
   const other = chat && view && view.peerChat ? view.peerChat(chat) : null;
   const name = (other && other.title) || title || 'another chat';
   const agentId = (other && other.harness) || harness || '';
@@ -1263,7 +1262,7 @@ function peerCard({ key, dir, chat, title, harness, harnessLabel, text, chip = '
     : html`<span class="so-peer__chat">${name}</span>`;
   const who = html`${dir === 'from' ? 'From the agent of ' : 'To the agent of '}${where}${agentName ? ' · ' + agentName : ''}`;
   return peerLine({
-    key, dir, glyph: agentId ? raw(agentMarkHtml(agentId, 16)) : raw(icon('users', 16)), who, chip, text, error, fold, view, inAnswer,
+    key, dir, glyph: agentId ? raw(agentMarkHtml(agentId, 16)) : raw(icon('users', 16)), who, chip, text, error, fold, view,
   });
 }
 
@@ -1359,7 +1358,7 @@ function sentMessage(part, view) {
   const sent = sentOf(part);
   return html`<div class="so-part" data-ds-key="${'p:' + part.id}" data-kind="sent">${peerCard({
     key: 'card', dir: 'to', chat: sent.chat, title: sent.title, harnessLabel: sent.harnessLabel,
-    text: sent.text, chip: SENT_CHIP[sent.state] || '', error: sent.error, view, fold: 'sent:' + part.id, inAnswer: true,
+    text: sent.text, chip: SENT_CHIP[sent.state] || '', error: sent.error, view, fold: 'sent:' + part.id,
   })}</div>`;
 }
 

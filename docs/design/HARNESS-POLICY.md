@@ -421,12 +421,13 @@ Socrates' own MCP server (`internal/agent/chattools`).
   started, and that the answer comes as the next message: end the turn,
   never poll.
 - **In the chat** a message from another chat's agent is a quiet line, not
-  a card (`chatparts.js` `peerMessage`, `peerLine`): the divider says from
-  the agent of which chat (a link to it) and which agent, and under it the
-  text as Markdown, shut to its first three lines with Show more (DS's
-  expandable text) - never the person's bubble. What this chat's agent sent
-  is the same line, "To the agent of", a row in the answer that carries a
-  chip only while it is not delivered (Sending, Not delivered), standing
+  a card (`chatparts.js` `peerMessage`, `peerLine`): set off as a quote,
+  all of it behind one rule at its start and no divider across the chat, a
+  row says from the agent of which chat (a link to it) and which agent, and
+  under it the text as Markdown, shut to its first three lines with Show
+  more (DS's expandable text) - never the person's bubble. What this chat's
+  agent sent is the same quote, "To the agent of", in the answer, its row
+  carrying a chip only while it is not delivered (Sending, Not delivered), standing
   outside the folded work; `list_chats` and `read_chat` are rows named for what they
   did. A journal from before the sender was kept apart is read from the
   line it opens with.

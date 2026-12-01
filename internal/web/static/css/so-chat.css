@@ -36,9 +36,10 @@
  *                          "i" (.so-msg__foot); a peer's is another chat's
  *                          agent's, a task's or Socrates', a .so-peer line
  *   .so-peer               a message between the agents of two chats, a
- *                          task's update or a run's start: a line that says
- *                          from or to whom (.so-peer__head, a link to that
- *                          chat) and the words under it, shut to their first
+ *                          task's update or a run's start, all of it behind
+ *                          one rule at its start: a row that says from or
+ *                          to whom (.so-peer__head, a link to that chat)
+ *                          and the words under it, shut to their first
  *                          lines (.so-peer__body, DS's expandable text)
  *   .so-live               a running answer's live line, the column's whole
  *                          width: what it does now (a wheel of shimmering
@@ -932,11 +933,12 @@
 
 /* A message between the agents of two chats, the one another chat's agent
    sent here or the one this chat's agent sent there, an update of a
-   recurring task and the start of a task's run: a quiet line that says who
-   (.so-peer__head: DS's labelled divider between messages, a row in an
-   answer or with a chip), and under it the words, shut to their first lines
-   (DS's expandable text) and set off by a rule at their start - never the
-   person's bubble, so that nobody takes it for their own. */
+   recurring task and the start of a task's run: a quote of someone else's,
+   the whole of it behind one rule at its start - a quiet row that says who
+   (.so-peer__head, with a chip while it is not delivered) and under it the
+   words, shut to their first lines (DS's expandable text). Never a divider
+   across the chat, and never the person's bubble, so that nobody takes it
+   for their own. */
 .so-msg[data-role="peer"] {
   align-items: stretch;
   gap: var(--ds-space-1);
@@ -947,9 +949,12 @@
   flex-direction: column;
   gap: var(--ds-space-1);
   min-width: 0;
+  max-width: var(--so-chat-bubble-max);
+  padding-inline-start: var(--ds-space-3);
+  border-left: 2px solid var(--ds-line);
 }
 
-.so-peer__row {
+.so-peer__head {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
@@ -966,12 +971,6 @@
 .so-peer__who {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.so-peer__body {
-  max-width: var(--so-chat-bubble-max);
-  padding-inline-start: var(--ds-space-3);
-  border-left: 2px solid var(--ds-line);
 }
 
 .so-peer__text {
