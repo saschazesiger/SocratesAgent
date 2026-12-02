@@ -9,17 +9,25 @@
 // The shapes are the products' own marks, each in the colour it is published
 // in (theme.css holds the colours, so-shared.css applies them by data-agent):
 // Claude's starburst (Anthropic), the OpenAI knot that Codex ships under, and
-// OpenCode's bracketed square. Shell has no product behind it, so it gets
-// the oldest mark there is - a prompt and a cursor. Antigravity gets a glyph
-// of Socrates' own rather than Google's artwork: two chevrons rising off a
-// point, in the text's colour. An id this file has not heard of gets a
-// neutral tile with its initial, so a new one never renders as a broken
-// image.
+// OpenCode's bracketed square, and Google Antigravity's arch. Shell has no
+// product behind it, so it gets the oldest mark there is - a prompt and a
+// cursor. An id this file has not heard of gets a neutral tile with its
+// initial, so a new one never renders as a broken image.
+//
+// Antigravity's mark is the one exception to inline paths: it is painted with
+// blurred colour fields under a mask, whose ids would collide between the
+// marks on a page. It is the published file itself (img/antigravity.svg, from
+// antigravity.google), shown as an image; the service worker keeps it for
+// offline use, and an SVG is as crisp as a path at every size.
 
 import { el } from './api.js';
 import { esc } from './ui.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+
+// The build's stamp (?v=…), which this module was imported with: an image
+// asked for with it is the one the service worker keeps for offline use.
+const STAMP = new URL(import.meta.url).search;
 
 // Each mark is a 24-unit viewBox and the paths as published; a tile marks the
 // ones published on a dark rounded square.
@@ -72,14 +80,8 @@ const MARKS = {
   },
   antigravity: {
     name: 'Antigravity',
-    viewBox: '0 0 24 24',
-    // Not Google's mark: two chevrons rising off a point, drawn here, in
-    // the colour of the text around it.
-    paths: [
-      'M12 2.6 19.8 10.4 17.9 12.3 12 6.4 6.1 12.3 4.2 10.4z',
-      'M12 8.6 19.8 16.4 17.9 18.3 12 12.4 6.1 18.3 4.2 16.4z',
-      'M12 19.4a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
-    ],
+    // Google's arch in its own colours, as antigravity.google publishes it.
+    image: '/static/img/antigravity.svg',
   },
 };
 
@@ -130,6 +132,10 @@ export function agentMark(id, size = 20) {
     wrap.textContent = initial(id);
     return wrap;
   }
+  if (mark.image) {
+    wrap.append(el('img', { src: mark.image + STAMP, alt: '', draggable: 'false' }));
+    return wrap;
+  }
   const image = svg('svg', { viewBox: mark.viewBox });
   for (const [tag, attrs] of parts(mark)) image.append(svg(tag, attrs));
   wrap.append(image);
@@ -143,6 +149,9 @@ export function agentMarkHtml(id, size = 20) {
   const style = `--so-agent-size: ${snap(size)}px`;
   if (!mark) {
     return `<span class="so-agent so-agent--generic" data-agent="${agent}" aria-hidden="true" style="${style}">${esc(initial(id))}</span>`;
+  }
+  if (mark.image) {
+    return `<span class="so-agent" data-agent="${agent}" aria-hidden="true" style="${style}"><img src="${esc(mark.image + STAMP)}" alt="" draggable="false"></span>`;
   }
   const inner = parts(mark).map(([tag, attrs]) => `<${tag}${Object.entries(attrs)
     .map(([key, value]) => ` ${key}="${esc(value)}"`).join('')}/>`).join('');

@@ -58,7 +58,8 @@ html.ds-theme body {
   block-size: var(--so-agent-size);
 }
 
-.so-agent svg {
+.so-agent svg,
+.so-agent img {
   display: block;
   inline-size: 100%;
   block-size: 100%;

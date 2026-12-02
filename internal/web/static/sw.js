@@ -123,6 +123,7 @@ const SHELL = [
   '/static/manifest.json',
   '/favicon.png',
   '/static/img/logo.png',
+  '/static/img/antigravity.svg',
 ].map((path) => (path === '/' ? path : path + '?v=' + VERSION));
 
 // The API is state, not the app. It is never cached: a stale answer presented
