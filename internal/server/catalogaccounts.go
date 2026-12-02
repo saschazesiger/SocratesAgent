@@ -14,7 +14,8 @@ import (
 // catalogAccounts is the accounts as the catalogue asks about them
 // (catalog.Accounts): OpenCode lists its models once as every one of its
 // accounts, because what each signed in to - its auth.json, its key - is what
-// decides which providers, and so which models, there are.
+// decides which providers, and so which models, there are; the Antigravity
+// CLI once as every signed-in Google account, whose plan decides them.
 type catalogAccounts struct{ s *Server }
 
 var _ catalog.Accounts = catalogAccounts{}
@@ -23,7 +24,7 @@ var _ catalog.Accounts = catalogAccounts{}
 // order. An account whose environment cannot be made is left out, and no
 // account at all leaves the listing to the service's own environment.
 func (c catalogAccounts) Envs(agentName string) [][]string {
-	if agentName != accounts.OpenCode {
+	if agentName != accounts.OpenCode && agentName != accounts.Antigravity {
 		return nil
 	}
 	list, err := c.s.store.ListAccounts()
@@ -34,7 +35,19 @@ func (c catalogAccounts) Envs(agentName string) [][]string {
 	var envs [][]string
 	for i := range list {
 		a := &list[i]
-		if a.Agent != accounts.OpenCode {
+		if a.Agent != agentName {
+			continue
+		}
+		if a.Agent == accounts.Antigravity {
+			// agy lists what a Google login may run; a key has no plan.
+			if a.Kind != accounts.Subscription || !accounts.Detect(c.s.dataDir, a).SignedIn {
+				continue
+			}
+			if err := accounts.Prepare(c.s.dataDir, a); err != nil {
+				log.Printf("catalog: the models of %s: %v", a.ID, err)
+				continue
+			}
+			envs = append(envs, accounts.Env(c.s.dataDir, a, os.Environ()))
 			continue
 		}
 		env, err := c.env(a)
@@ -76,6 +89,10 @@ func (c catalogAccounts) Fingerprint() string {
 	}
 	var b strings.Builder
 	for _, a := range list {
+		if a.Agent == accounts.Antigravity {
+			fmt.Fprintf(&b, "%s %s %s %t;", a.ID, a.Kind, a.Plan, accounts.Detect(c.s.dataDir, &a).SignedIn)
+			continue
+		}
 		if a.Agent != accounts.OpenCode {
 			continue
 		}

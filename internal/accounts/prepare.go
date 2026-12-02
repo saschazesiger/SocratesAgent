@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/claude"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/codex"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
@@ -23,6 +24,8 @@ func Prepare(dataDir string, a *store.Account) error {
 		return codex.PrepareHome(dir, SharedFolder(dataDir, Codex))
 	case OpenCode:
 		return prepareOpenCode(dataDir, a.ID)
+	case Antigravity:
+		return antigravity.PrepareHome(dir, SharedFolder(dataDir, Antigravity))
 	case Fake:
 		return os.MkdirAll(dir, 0o700)
 	}

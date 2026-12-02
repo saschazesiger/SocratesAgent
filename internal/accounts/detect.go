@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 )
 
@@ -40,6 +41,13 @@ func Detect(dataDir string, a *store.Account) Login {
 		}
 		providers := openCodeProviders(filepath.Join(dir, "opencode", "auth.json"))
 		return Login{SignedIn: len(providers) > 0, Plan: strings.Join(providers, ", ")}
+	case Antigravity:
+		if a.Kind == APIKey {
+			return Login{SignedIn: len(a.Secret) > 0}
+		}
+		// Only whether agy's own login file is there: its content is the
+		// Antigravity runtime's, never read by anything else (its terms).
+		return Login{SignedIn: antigravity.SignedIn(dir), Email: a.Email, Plan: a.Plan}
 	case Fake:
 		// The scripted agent has nothing to sign in to.
 		return Login{SignedIn: a.Kind == Subscription || len(a.Secret) > 0}

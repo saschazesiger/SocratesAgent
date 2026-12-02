@@ -28,11 +28,11 @@ import (
 // already.
 const maxDraftBytes = 100 << 10
 
-// agentHarness is whether a harness is one of the three coding agents, which
+// agentHarness is whether a harness is one of the four coding agents, which
 // run as chats only (REBUILD.md §1): a session of one is never a terminal.
 func agentHarness(id string) bool {
 	switch id {
-	case string(harnesses.KindClaude), string(harnesses.KindCodex), string(harnesses.KindOpenCode):
+	case string(harnesses.KindClaude), string(harnesses.KindCodex), string(harnesses.KindOpenCode), string(harnesses.KindAntigravity):
 		return true
 	}
 	return false

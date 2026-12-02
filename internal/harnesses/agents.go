@@ -2,11 +2,12 @@ package harnesses
 
 import "context"
 
-// The three coding agents run as chats (internal/agent, AGENT-HOST.md): their
+// The four coding agents run as chats (internal/agent, AGENT-HOST.md): their
 // launch, their policy and their sign-in are the adapters' and the accounts'.
 // What is left of them here is what the catalogue asks of each: its name, the
 // binary it is looked up as, how its version is read, and the models it can
-// be started on (claude_models.go, codex_models.go, opencode_models.go). None
+// be started on (claude_models.go, codex_models.go, opencode_models.go,
+// antigravity_models.go). None
 // of them is a Terminal: the terminal they ran in before is gone (REBUILD.md
 // §1).
 
@@ -83,4 +84,24 @@ type FolderDiscoverer interface {
 	FolderFiles(dir string) []string
 	// DiscoverModelsInFolder is the catalogue in dir, with Folder set.
 	DiscoverModelsInFolder(ctx context.Context, bin, dir string, envs [][]string) (Catalog, error)
+}
+
+// Antigravity is Google's Antigravity CLI, agy.
+type Antigravity struct{}
+
+func (Antigravity) Kind() Kind            { return KindAntigravity }
+func (Antigravity) Label() string         { return "Antigravity" }
+func (Antigravity) DefaultBinary() string { return "agy" }
+func (Antigravity) VersionArgs() []string { return []string{"--version"} }
+
+// DiscoverModels asks agy in the service's own environment; see
+// antigravity_models.go.
+func (Antigravity) DiscoverModels(ctx context.Context, bin string) (Catalog, error) {
+	return antigravityModels(ctx, bin, nil)
+}
+
+// DiscoverModelsIn asks it as each of the accounts: what a Google account
+// may run depends on its plan.
+func (Antigravity) DiscoverModelsIn(ctx context.Context, bin string, envs [][]string) (Catalog, error) {
+	return antigravityModels(ctx, bin, envs)
 }

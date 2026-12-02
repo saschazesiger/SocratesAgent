@@ -128,7 +128,7 @@ func TestEnvAlwaysCarriesWhite(t *testing.T) {
 // Only the Shell and VS Code run in a terminal: the coding agents are in the
 // catalogue for their versions and models, and run as chats.
 func TestRegistryOrder(t *testing.T) {
-	want := []string{config.HarnessShell, config.HarnessClaude, config.HarnessCodex, config.HarnessOpenCode, config.HarnessVSCode}
+	want := []string{config.HarnessShell, config.HarnessClaude, config.HarnessCodex, config.HarnessOpenCode, config.HarnessAntigravity, config.HarnessVSCode}
 	got := Registry()
 	if len(got) != len(want) {
 		t.Fatalf("the registry has %d harnesses", len(got))
@@ -146,7 +146,7 @@ func TestRegistryOrder(t *testing.T) {
 	}
 	for id, terminal := range map[string]bool{
 		config.HarnessShell: true, config.HarnessVSCode: true,
-		config.HarnessClaude: false, config.HarnessCodex: false, config.HarnessOpenCode: false,
+		config.HarnessClaude: false, config.HarnessCodex: false, config.HarnessOpenCode: false, config.HarnessAntigravity: false,
 	} {
 		if _, ok := TerminalOf(id); ok != terminal {
 			t.Errorf("%s runs in a terminal: %v, want %v", id, ok, terminal)

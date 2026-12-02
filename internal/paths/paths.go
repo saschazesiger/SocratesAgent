@@ -186,6 +186,13 @@ var NotBackedUp = []string{
 	// "codex logs" of REBUILD.md §6.1.
 	Accounts + "/*/log",
 	Accounts + "/*/logs_*.sqlite*",
+	// The Antigravity CLI's logs and crash reports of an account, the skills
+	// it unpacks from its own binary at every start, and the caches its own
+	// commands (run with the account's folder as HOME) leave there.
+	Accounts + "/*/.gemini/antigravity-cli/log",
+	Accounts + "/*/.gemini/antigravity-cli/crashes",
+	Accounts + "/*/.gemini/antigravity-cli/builtin",
+	Accounts + "/*/.cache",
 	"lost+found",
 }
 

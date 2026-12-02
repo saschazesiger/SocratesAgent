@@ -20,6 +20,7 @@ import (
 	"time"
 
 	// The chat adapters register themselves for the server and the hosts.
+	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	_ "github.com/saschazesiger/SocratesAgent/internal/agent/claude"
 	_ "github.com/saschazesiger/SocratesAgent/internal/agent/codex"
 	"github.com/saschazesiger/SocratesAgent/internal/agenthost"
@@ -60,6 +61,7 @@ func main() {
 	log.SetFlags(log.Ldate | log.Ltime)
 	// A test of an MCP server tells it which Socrates asks.
 	mcpclient.ClientVersion = version
+	antigravity.Version = version
 
 	args := os.Args[1:]
 	if len(args) > 0 {

@@ -38,10 +38,14 @@ const claudeCols = 2000
 // claudeOutputCap bounds what is kept of the CLI's output.
 const claudeOutputCap = 64 << 10
 
-// claudeSignIn is one `claude auth login` under way.
+// claudeSignIn is one `claude auth login` under way, or another CLI's
+// sign-in that prints a page and reads the code it shows (Antigravity's
+// `agy acp --login`).
 type claudeSignIn struct {
 	cmd *exec.Cmd
 	tty *os.File
+	// product is the CLI's name in what the flow says.
+	product string
 
 	mu  sync.Mutex
 	out []byte
@@ -57,15 +61,20 @@ type claudeSignIn struct {
 
 // startClaudeLogin runs bin's sign-in with env on a pseudo terminal.
 func startClaudeLogin(bin string, env []string) (*claudeSignIn, error) {
-	cmd := exec.Command(bin, "auth", "login", "--claudeai")
+	return startTerminalLogin("Claude Code", exec.Command(bin, "auth", "login", "--claudeai"), env)
+}
+
+// startTerminalLogin runs a CLI's sign-in, cmd, with env on a pseudo
+// terminal.
+func startTerminalLogin(product string, cmd *exec.Cmd, env []string) (*claudeSignIn, error) {
 	// A terminal it can draw on, and no browser of the server's: the page is
 	// opened by the person, wherever they are.
 	cmd.Env = append(append([]string(nil), env...), "TERM=xterm-256color", "BROWSER=true")
 	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: claudeCols, Rows: 50})
 	if err != nil {
-		return nil, fmt.Errorf("start claude: %w", err)
+		return nil, fmt.Errorf("start %s: %w", product, err)
 	}
-	c := &claudeSignIn{cmd: cmd, tty: tty, more: make(chan struct{}), done: make(chan struct{})}
+	c := &claudeSignIn{cmd: cmd, tty: tty, product: product, more: make(chan struct{}), done: make(chan struct{})}
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
@@ -141,11 +150,11 @@ func (c *claudeSignIn) result() error {
 	case err == nil && coded:
 		return nil
 	case err == nil:
-		return fmt.Errorf("Claude Code ended before a code was pasted%s", colonWords(words))
+		return fmt.Errorf("%s ended before a code was pasted%s", c.product, colonWords(words))
 	case words != "":
 		return errors.New(words)
 	}
-	return fmt.Errorf("Claude Code's sign-in ended: %v", err)
+	return fmt.Errorf("%s's sign-in ended: %v", c.product, err)
 }
 
 // waitURL waits for the page to open, and answers it.
@@ -279,7 +288,7 @@ func lastWords(out string) string {
 	lines := strings.Split(plainText(out), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
-		if line != "" && !strings.HasPrefix(line, "Paste code here") {
+		if line != "" && !strings.HasPrefix(line, "Paste code here") && !strings.HasPrefix(line, "Then paste the authorization code") {
 			return line
 		}
 	}

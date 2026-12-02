@@ -319,6 +319,19 @@ func (h *accountHub) codexCLI(a *store.Account) (string, []string, error) {
 	return bin, env, err
 }
 
+// antigravityCLI is the agy an account's sign-in and readings run: the
+// dashboard's binary setting, else SOCRATES_ANTIGRAVITY_BIN, else agy on the
+// PATH, with the account's environment.
+func (h *accountHub) antigravityCLI(a *store.Account) (string, []string, error) {
+	if err := accounts.Prepare(h.srv.dataDir, a); err != nil {
+		return "", nil, err
+	}
+	env := accounts.Env(h.srv.dataDir, a, os.Environ())
+	entry, _ := h.srv.Settings().Harnesses.Entry(accounts.Antigravity)
+	bin, err := agent.ResolveBinary(env, "agy", entry.Binary, os.Getenv("SOCRATES_ANTIGRAVITY_BIN"))
+	return bin, env, err
+}
+
 // recommendAccount is the account of an agent a chat should run on: of the
 // signed-in accounts other than exclude that have not just run into a limit,
 // one that is still unused, else the one with the most allowance left for
@@ -1003,8 +1016,9 @@ func (s *Server) handleReorderAccounts(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleAccountSignIn starts an account's sign-in: Claude Code's own
-// `claude auth login` on a terminal of the server's (the page it shows, and
-// the code that page gives typed into it), a device code for Codex, and
+// `claude auth login` and the Antigravity CLI's own `agy acp --login` on a
+// terminal of the server's (the page it shows, and the code that page gives
+// typed into it), a device code for Codex, and
 // OpenCode's own TUI in a Shell terminal (openCodeSignIn).
 // The scripted agent has nothing to sign in to.
 func (s *Server) handleAccountSignIn(w http.ResponseWriter, r *http.Request) {
@@ -1055,6 +1069,18 @@ func (s *Server) handleAccountSignIn(w http.ResponseWriter, r *http.Request) {
 		flow, err := s.accounts.signins.StartCodex(ctx, a.ID, bin, env, onDone)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, "Codex did not start a sign-in: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"signin": flow})
+	case accounts.Antigravity:
+		bin, env, err := s.accounts.antigravityCLI(a)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		flow, err := s.accounts.signins.StartAntigravity(ctx, a.ID, bin, env, onDone)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "The Antigravity CLI did not start a sign-in: "+err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"signin": flow})

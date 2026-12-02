@@ -138,3 +138,30 @@ func envValue(env []string, key string) string {
 	v, _ := lookupEnv(env, key)
 	return v
 }
+
+// ProcessEnv is the environment of an agy the server runs for an account
+// (its sign-in), as a chat's agy gets it.
+func ProcessEnv(base []string) []string { return processEnv(base) }
+
+// CommandEnv is the environment of one of agy's own commands for an account
+// (`agy usage`, `agy models`), which know no --gemini-dir: the account's
+// folder is their HOME, so that they read the account's login.
+func CommandEnv(base []string) []string {
+	home := envValue(base, HomeEnv)
+	var out []string
+	for _, kv := range processEnv(base) {
+		if k, _, _ := strings.Cut(kv, "="); k == "HOME" && home != "" {
+			continue
+		}
+		out = append(out, kv)
+	}
+	if home != "" {
+		out = append(out, "HOME="+home)
+	}
+	return out
+}
+
+// LoginArgs is the argv after the binary of agy's own sign-in into an
+// account's folder: the Google login on a terminal, the page printed and the
+// code it shows read back.
+func LoginArgs(home string) []string { return []string{"acp", "--login", "--gemini-dir", GeminiDir(home)} }

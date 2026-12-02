@@ -7,6 +7,7 @@
 //	Claude Code  <data>/accounts/<id>/                  CLAUDE_CONFIG_DIR
 //	Codex        <data>/accounts/<id>/                  CODEX_HOME
 //	OpenCode     <data>/agents/opencode/accounts/<id>/  XDG_DATA_HOME (the adapter's layout)
+//	Antigravity  <data>/accounts/<id>/                  HOME of agy's own commands, its .gemini the chats' --gemini-dir
 //
 // Every account of an agent shares that agent's conversations
 // (<data>/agents/<agent>/, linked into the folder by relative symlinks), so a
@@ -34,6 +35,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	"github.com/saschazesiger/SocratesAgent/internal/paths"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 )
@@ -45,13 +47,16 @@ const (
 	Claude   = "claude"
 	Codex    = "codex"
 	OpenCode = "opencode"
-	Fake     = agent.FakeHarness
+	// Antigravity is Google's Antigravity CLI.
+	Antigravity = "antigravity"
+	Fake        = agent.FakeHarness
 )
 
 // The kinds of account.
 const (
 	// Subscription is a login through the agent's own sign-in: a Claude
-	// subscription, ChatGPT for Codex, a provider's OAuth for OpenCode.
+	// subscription, ChatGPT for Codex, a provider's OAuth for OpenCode, a
+	// Google account for Antigravity.
 	Subscription = "subscription"
 	// APIKey is a key typed into the Accounts card.
 	APIKey = "api_key"
@@ -128,7 +133,7 @@ const MaxLabel = 40
 // Agents is every agent an account can belong to, in the order the Accounts
 // card shows them, the scripted one only when it is switched on.
 func Agents() []string {
-	out := []string{Claude, Codex, OpenCode}
+	out := []string{Claude, Codex, OpenCode, Antigravity}
 	if _, ok := agent.Lookup(Fake); ok {
 		out = append(out, Fake)
 	}
@@ -204,7 +209,7 @@ var passed = []string{
 	"PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TMPDIR",
 	"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
 	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
-	"SOCRATES_CODEX_BIN", "SOCRATES_OPENCODE_BIN",
+	"SOCRATES_CODEX_BIN", "SOCRATES_OPENCODE_BIN", "SOCRATES_ANTIGRAVITY_BIN",
 }
 
 // passedPrefixes are the families of variables passed the same way.
@@ -246,6 +251,8 @@ func Env(dataDir string, a *store.Account, base []string) []string {
 		env = append(env, "CLAUDE_CONFIG_DIR="+Folder(dataDir, Claude, a.ID))
 	case Codex:
 		env = append(env, "CODEX_HOME="+Folder(dataDir, Codex, a.ID))
+	case Antigravity:
+		env = append(env, antigravity.HomeEnv+"="+Folder(dataDir, Antigravity, a.ID))
 	case OpenCode:
 		// OpenCode's adapter points XDG_CONFIG_HOME at its own layout, which
 		// would hide the person's gh login and git configuration from the
@@ -321,6 +328,8 @@ func SecretEnv(agentName, provider, key string) []string {
 			return nil
 		}
 		return []string{"OPENCODE_AUTH_CONTENT=" + raw}
+	case Antigravity:
+		return []string{antigravity.KeyEnv + "=" + key}
 	case Fake:
 		return []string{agent.FakeKeyEnv + "=" + key}
 	}

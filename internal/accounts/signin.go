@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 //   - Claude Code: its own `claude auth login`, on a pseudo terminal of the
 //     server's (claude.go). It prints the page to open; the person pastes
 //     the code that page shows, which is typed into it.
+//   - Antigravity: its own `agy acp --login` the same way (antigravity.go).
 //   - Codex: a ChatGPT device code. A short-lived app-server on the
 //     account's home asks for one; the person opens the page and types the
 //     code; codex writes the login when it is done.
@@ -181,6 +183,32 @@ func (s *SignIns) StartClaude(ctx context.Context, account, bin string, env []st
 		f.cancel()
 		return Flow{}, err
 	}
+	return s.awaitCodeFlow(ctx, f, account, c)
+}
+
+// StartAntigravity starts the Antigravity CLI's own Google sign-in for an
+// account: `agy acp --login` with the account's folder as its --gemini-dir,
+// on a pseudo terminal, until it shows the page to open; the code that page
+// shows is typed into it (Code). agy writes the login into the account's
+// folder itself. onDone is called once, when the flow ends, with nil for a
+// login.
+func (s *SignIns) StartAntigravity(ctx context.Context, account, bin string, env []string, onDone func(error)) (Flow, error) {
+	f := newFlow(account, Antigravity, onDone)
+	cmdEnv, args, err := antigravityLogin(env)
+	if err != nil {
+		f.cancel()
+		return Flow{}, err
+	}
+	c, err := startTerminalLogin("The Antigravity CLI", exec.Command(bin, args...), cmdEnv)
+	if err != nil {
+		f.cancel()
+		return Flow{}, err
+	}
+	return s.awaitCodeFlow(ctx, f, account, c)
+}
+
+// awaitCodeFlow waits for c's page, and keeps the flow until c ends.
+func (s *SignIns) awaitCodeFlow(ctx context.Context, f *flow, account string, c *claudeSignIn) (Flow, error) {
 	url, err := c.waitURL(ctx)
 	if err != nil {
 		c.Close()
@@ -202,7 +230,8 @@ func (s *SignIns) StartClaude(ctx context.Context, account, bin string, env []st
 	return f.snapshot(), nil
 }
 
-// Code finishes a sign-in whose page shows a code to paste: Claude Code's.
+// Code finishes a sign-in whose page shows a code to paste: Claude Code's
+// and the Antigravity CLI's.
 func (s *SignIns) Code(ctx context.Context, account, code string) (Flow, error) {
 	f := s.get(account)
 	if f == nil {
@@ -238,7 +267,7 @@ func (f *flow) claudeCode(ctx context.Context, c *claudeSignIn, code string) (Fl
 	case done:
 		f.end(c.result())
 	case errors.Is(err, errCodeRefused):
-		return Flow{}, fmt.Errorf("Claude Code did not take the code%s", strings.TrimPrefix(err.Error(), errCodeRefused.Error()))
+		return Flow{}, fmt.Errorf("%s did not take the code%s", c.product, strings.TrimPrefix(err.Error(), errCodeRefused.Error()))
 	}
 	return f.snapshot(), nil
 }
