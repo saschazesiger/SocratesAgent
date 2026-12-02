@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	"github.com/saschazesiger/SocratesAgent/internal/agent/askuser"
 )
 
 // TestLiveAntigravity runs the installed agy on a real Google account. It is
@@ -441,4 +442,55 @@ func TestLiveAntigravityDurability(t *testing.T) {
 	})
 	_ = a.a.Park(context.Background())
 	_ = b.a.Park(context.Background())
+}
+
+// TestLiveAntigravityPlan: plan mode on the real agy - its plan becomes the
+// plan card (an ask answered as the next message), and the approval, sent
+// as the host sends it, has agy carry the plan out.
+func TestLiveAntigravityPlan(t *testing.T) {
+	if os.Getenv("SOCRATES_REAL_AGY") != "1" {
+		t.Skip("SOCRATES_REAL_AGY=1 runs the real agy")
+	}
+	home := os.Getenv("SOCRATES_REAL_AGY_HOME")
+	if home == "" || !SignedIn(home) {
+		t.Fatalf("SOCRATES_REAL_AGY_HOME (%q) has no agy login", home)
+	}
+	if err := PrepareHome(home, filepath.Join(filepath.Dir(home), "shared")); err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	work := filepath.Join(data, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{t: t, data: data, work: work, home: home,
+		env: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8", HomeEnv + "=" + home}}
+	spec := r.spec("")
+	spec.Model, spec.Effort = "gemini-4-hydrogen", "low"
+	if err := r.start(spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.a.Command(context.Background(), "mode", "plan"); err != nil {
+		t.Fatal(err)
+	}
+	r.send("Plan how to add a README.md to this empty project that says what the project is (a demo). Keep the plan very short.")
+	eventually(t, 4*time.Minute, "the turn", func() bool { return len(r.rec.turns()) >= 1 })
+	ask, ok := r.rec.first(agent.TypeAsk, nil)
+	if !ok || ask.Via != agent.ViaMessage || !strings.Contains(string(ask.Payload), `"kind":"plan"`) {
+		t.Fatalf("no plan card: %+v", ask)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		plan := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartPlan })
+		if plan == nil || strings.TrimSpace(plan.Text) == "" {
+			t.Fatalf("no plan part")
+		}
+		t.Logf("plan card: %.300s", plan.Text)
+	})
+	// The approval as the host sends it, with the chat still in plan mode.
+	r.send(askuser.MessageText(ask.AskID, ask.Payload, json.RawMessage(`{"decision":"approve"}`)))
+	eventually(t, 4*time.Minute, "the second turn", func() bool { return len(r.rec.turns()) >= 2 })
+	if _, err := os.Stat(filepath.Join(work, "README.md")); err != nil {
+		t.Fatalf("the approved plan was not carried out: %v; said %q", err, r.lastText())
+	}
+	_ = r.a.Park(context.Background())
 }
