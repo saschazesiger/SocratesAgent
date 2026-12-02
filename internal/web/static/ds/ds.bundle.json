@@ -363,7 +363,7 @@
     },
     {
       "name": "expandable",
-      "reason": "static/js/chatview.js:668 DS.expandable.create"
+      "reason": "static/js/chatview.js:678 DS.expandable.create"
     },
     {
       "name": "form",
@@ -437,7 +437,7 @@
     },
     {
       "name": "arrowDown",
-      "reason": "static/js/chatview.js:278"
+      "reason": "static/js/chatview.js:284"
     },
     {
       "name": "chevronDown",
@@ -453,7 +453,7 @@
     },
     {
       "name": "chevronLeft",
-      "reason": "static/js/chatparts.js:1864"
+      "reason": "static/js/chatparts.js:1964"
     },
     {
       "name": "chevronFirst",
@@ -609,7 +609,7 @@
     },
     {
       "name": "volume",
-      "reason": "static/js/chatparts.js:2164"
+      "reason": "static/js/chatparts.js:2264"
     },
     {
       "name": "mail",
@@ -769,7 +769,7 @@
     },
     {
       "name": "user",
-      "reason": "static/js/chatparts.js:2256"
+      "reason": "static/js/chatparts.js:2356"
     },
     {
       "name": "users",
@@ -1297,7 +1297,7 @@
     },
     {
       "name": "repeat",
-      "reason": "static/js/chatparts.js:1302"
+      "reason": "static/js/chatparts.js:1310"
     },
     {
       "name": "arrowUpRight",
@@ -1349,7 +1349,7 @@
     },
     {
       "name": "bot",
-      "reason": "config \"icons\": \"all\""
+      "reason": "static/js/chatparts.js:1342"
     },
     {
       "name": "chatText",
@@ -1558,7 +1558,7 @@
     "ds-card": "static/admin.html:104",
     "ds-card--elevated": "static/login.html:31",
     "ds-card--interactive": "static/js/askdialog.js:964",
-    "ds-card__action": "static/js/chatparts.js:1650",
+    "ds-card__action": "static/js/chatparts.js:1702",
     "ds-card__more": "static/js/admingithub.js:229",
     "ds-card__row": "static/admin.html:140",
     "ds-card__section": "static/admin.html:288",
@@ -1596,7 +1596,7 @@
     "ds-content": "static/admin.html:92",
     "ds-density-tight": "static/admin.html:442",
     "ds-dialog": "static/index.html:211",
-    "ds-dialog--bottom": "static/js/session.js:2740",
+    "ds-dialog--bottom": "static/js/session.js:2743",
     "ds-dialog--contained": "static/index.html:211",
     "ds-dialog--full": "static/js/askdialog.js:473",
     "ds-dialog--full-narrow": "static/js/boards.js:392",
@@ -1606,7 +1606,7 @@
     "ds-dialog__body": "static/js/adminmcp.js:858",
     "ds-dialog__box": "static/index.html:213",
     "ds-dialog__head": "static/js/chattests.js:527",
-    "ds-dialog__list": "static/js/session.js:2740",
+    "ds-dialog__list": "static/js/session.js:2743",
     "ds-dialog__text": "static/index.html:338",
     "ds-dialog__title": "static/index.html:262",
     "ds-disclosure": "static/admin.html:332",
@@ -1614,7 +1614,7 @@
     "ds-divider": "static/js/chatparts.js:1018",
     "ds-divider--label": "static/js/chatparts.js:1018",
     "ds-drawer": "static/admin.html:54",
-    "ds-drawer__action": "static/js/session.js:1491",
+    "ds-drawer__action": "static/js/session.js:1494",
     "ds-drawer__actions": "static/index.html:165",
     "ds-drawer__foot": "static/index.html:179",
     "ds-drawer__foot--rail": "static/index.html:181",
@@ -1626,7 +1626,7 @@
     "ds-drawer__label": "static/admin.html:57",
     "ds-drawer__list": "static/admin.html:56",
     "ds-drawer__list--overflow": "static/js/admin.js:423",
-    "ds-drawer__row": "static/js/session.js:1483",
+    "ds-drawer__row": "static/js/session.js:1486",
     "ds-empty": "static/costs.html:61",
     "ds-empty--error": "static/js/fileview.js:144",
     "ds-empty--section": "static/js/fileview.js:131",
@@ -1656,7 +1656,7 @@
     "ds-form-grid--3": "static/admin.html:296",
     "ds-grid-2": "static/costs.html:123",
     "ds-grip": "static/js/admin.js:558",
-    "ds-hover-actions": "static/js/session.js:1491",
+    "ds-hover-actions": "static/js/session.js:1494",
     "ds-icon-swap": "static/index.html:131",
     "ds-icon-swap__a": "static/index.html:131",
     "ds-icon-swap__b": "static/index.html:131",
@@ -1686,10 +1686,10 @@
     "ds-menu": "static/index.html:257",
     "ds-menu__check": "static/js/accountpicker.js:186",
     "ds-menu__divider": "static/js/accountpicker.js:146",
-    "ds-menu__heading": "static/js/session.js:2814",
+    "ds-menu__heading": "static/js/session.js:2817",
     "ds-menu__item": "static/js/accountpicker.js:146",
     "ds-menu__label": "static/js/accountpicker.js:146",
-    "ds-menu__meta": "static/js/session.js:2696",
+    "ds-menu__meta": "static/js/session.js:2699",
     "ds-meta": "static/admin.html:108",
     "ds-meter": "static/js/costs.js:650",
     "ds-mono": "static/js/admingithub.js:336",
@@ -1711,13 +1711,13 @@
     "ds-presence": "static/costs.html:141",
     "ds-pressable": "static/js/askdialog.js:876",
     "ds-pressable--inset": "static/js/boards.js:177",
-    "ds-pressable--lg": "static/js/session.js:1324",
+    "ds-pressable--lg": "static/js/session.js:1327",
     "ds-progress": "static/admin.html:436",
-    "ds-progress--flat": "static/js/chatparts.js:1609",
+    "ds-progress--flat": "static/js/chatparts.js:1661",
     "ds-progress--indeterminate": "static/admin.html:436",
     "ds-progress__bar": "static/admin.html:438",
     "ds-progress__detail": "static/js/statusmodal.js:154",
-    "ds-progress__label": "static/js/chatparts.js:1609",
+    "ds-progress__label": "static/js/chatparts.js:1661",
     "ds-progress__track": "static/admin.html:437",
     "ds-prose": "static/js/mcpview.js:138",
     "ds-prose--dense": "static/js/mcpview.js:138",
@@ -1779,7 +1779,7 @@
     "ds-timeline__meta": "static/js/chattests.js:599",
     "ds-timeline__text": "static/js/chattests.js:599",
     "ds-timeline__title": "static/js/chattests.js:599",
-    "ds-toast": "static/js/session.js:3802",
+    "ds-toast": "static/js/session.js:3805",
     "ds-toasts": "static/admin.html:616",
     "ds-tone-error": "static/js/accounts.js:116",
     "ds-tone-neutral": "static/js/admingithub.js:195",
@@ -1794,8 +1794,8 @@
   },
   "unknown": [
     "static/index.html:180 module DS.ds",
-    "static/js/chatparts.js:1512 icon background",
-    "static/js/chatparts.js:1659 icon stop",
+    "static/js/chatparts.js:1564 icon background",
+    "static/js/chatparts.js:1711 icon stop",
     "static/js/home.js:354 icon waiting"
   ]
 }
