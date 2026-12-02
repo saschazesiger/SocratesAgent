@@ -146,6 +146,18 @@ export async function livesubagents() {
         want: { harness: 'opencode', model: /^openrouter\/~?deepseek\/deepseek-v4-flash/ }, answer: CODE,
       },
       {
+        name: 'opencode-codex-best', harness: 'opencode', model: 'openrouter/deepseek/deepseek-v4-flash', title: 'OpenCode asks the best Codex model',
+        text: 'Starte einen Subagenten mit dem besten Codex-Modell (Effort low), der das Codewort aus secret.txt liest. '
+          + 'Sag mir das Codewort.',
+        want: { harness: 'codex', model: 'gpt-6.2-astra' }, answer: CODE, listed: true,
+      },
+      {
+        name: 'claude-followup', harness: 'claude', model: 'haiku', title: 'A follow-up to a subagent',
+        text: 'Start a Codex subagent on gpt-6-luna (effort low) that reads the code word in secret.txt. Once it has '
+          + 'reported, ask that same subagent, as a follow-up, how many lines numbers.txt has. Then tell me both.',
+        want: { harness: 'codex', model: 'gpt-6-luna', jobs: 2 }, answer: CODE, also: String(LINES),
+      },
+      {
         name: 'claude-parallel', harness: 'claude', model: 'haiku', title: 'Two subagents at once',
         text: 'Starte zwei Subagenten gleichzeitig, beide Claude Code mit haiku: einer zählt die Zeilen von numbers.txt, '
           + 'der andere liest das Codewort aus secret.txt. Warte auf beide und sag mir beides.',
@@ -169,6 +181,7 @@ export async function livesubagents() {
       ok(subs.length > 0 && subs.every((x) => x.harness === c.want.harness && modelOk(x.model)),
         c.name + ': on ' + c.want.harness + ' / ' + c.want.model, what);
       ok(subs.length > 0 && subs.every((x) => x.state === 'done' && x.delivered), c.name + ': each report came back', what);
+      if (c.want.jobs) ok(subs.length > 0 && subs[0].jobs === c.want.jobs, c.name + ': it sent a follow-up to the same subagent', what + ' jobs ' + (subs[0] || {}).jobs);
       if (c.listed) ok(/list_agent_models/.test(tools), c.name + ': it looked the models up', tools.slice(0, 300));
       ok(!/sleep \d/.test(tools), c.name + ': it never polled with sleep', '');
       ok(said.includes(c.answer) && (!c.also || said.includes(c.also)), c.name + ': it told its person what the subagent found',

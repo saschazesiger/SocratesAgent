@@ -292,6 +292,42 @@ func TestWaitForSubagentsReturnsTheReportOnce(t *testing.T) {
 	if said := c.callTool(t, parent, "wait-again", chattools.WaitSubagents, map[string]any{"subagents": []string{slow.ID}}); !strings.Contains(said, "you had this report before") {
 		t.Fatalf("a wait for a delivered one: %s", said)
 	}
+	// A follow-up sent while a report has reached nobody yet carries it in
+	// its answer, and no message brings it after.
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	raw, _ := json.Marshal(map[string]any{"prompt": "Quick one.", "title": "Quick"})
+	res := ep.Call(context.Background(), chattools.StartSubagent, raw)
+	quick := store.Subagent{}
+	subs, _ = c.srv.store.ListSubagents()
+	for _, s := range subs {
+		if s.Title == "Quick" {
+			quick = s
+		}
+	}
+	release := c.srv.subs.hold([]string{quick.ID})
+	quick = c.subPassed(t, quick.ID, "the quick job done", func(s store.Subagent) bool { return !s.Running() })
+	if quick.Delivered != "" {
+		t.Fatalf("delivered while held: %+v %s", quick, res.Text)
+	}
+	res = ep.Call(context.Background(), chattools.MessageSub, json.RawMessage(`{"subagent":"`+quick.ID+`","text":"/do /sleep 2"}`))
+	release()
+	if res.Error || !strings.Contains(res.Text, "The report of its job before") || !strings.Contains(res.Text, "you said: Quick one.") {
+		t.Fatalf("a follow-up over an undelivered report: %+v", res)
+	}
+	quick = c.subPassed(t, quick.ID, "the second job delivered", func(s store.Subagent) bool { return s.Jobs == 2 && s.Delivered != "" && s.DeliveredAt > 0 })
+	evs = c.waitJournal(t, parent, 30*time.Second, "the second job's report", func(evs []agent.Event) bool {
+		for _, r := range reportsIn(evs) {
+			if r.Sender.Subagent == quick.ID {
+				return true
+			}
+		}
+		return false
+	})
+	for _, r := range reportsIn(evs) {
+		if r.Sender.Subagent == quick.ID && strings.Contains(r.Text, "Quick one.") {
+			t.Fatalf("the first job's report came as a message too: %+v", r)
+		}
+	}
 }
 
 // The agent and model of a subagent: named, by its name or a loose spelling;

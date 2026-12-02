@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
 	"github.com/saschazesiger/SocratesAgent/internal/agenthost"
 	"github.com/saschazesiger/SocratesAgent/internal/harnesses"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
@@ -571,6 +572,12 @@ func (p *chatPeer) launch(ctx context.Context) error {
 		} else if sub := subOfRow(row); sub != nil {
 			spec.ChatTools.MCP = nil
 			spec.ChatTools.Sub = p.hub.srv.subTools(sub)
+			// It works in the worktree of the chat that started it, whose
+			// git asks for that chat's credentials (repos.go credential).
+			if parent, err := p.hub.srv.store.GetSession(sub.Parent); err == nil && parent.Repo != "" {
+				spec.ChatTools.Repo = &chattools.Repo{FullName: parent.Repo, Branch: parent.Branch, Base: parent.Base,
+					Worktree: parent.Workdir, URL: p.hub.srv.repoURL(parent.Repo)}
+			}
 		} else {
 			spec.ChatTools.Tasks = true
 			spec.ChatTools.Models = p.hub.srv.toolModels(row.Harness)

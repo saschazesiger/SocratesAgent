@@ -152,7 +152,7 @@ func (sc *subClock) pass(ctx context.Context) {
 				a = now
 			}
 		}
-		if a.Undelivered() && !sc.waitedFor(a.ID) {
+		if (a.Undelivered() || sending(&a)) && !sc.waitedFor(a.ID) {
 			sc.deliver(ctx, a.ID)
 		}
 	}
@@ -814,6 +814,7 @@ func (s *Server) waitSubagents(ctx context.Context, row *store.Session, a subArg
 				"every report has reached you already. " + chattools.ListSubagents + " lists them."}
 		}
 	}
+	began := s.subs.now().UnixMilli()
 	release := s.subs.hold(ids)
 	defer release()
 	deadline := time.NewTimer(s.subs.waitMax)
@@ -855,6 +856,11 @@ func (s *Server) waitSubagents(ctx context.Context, row *store.Session, a subArg
 		if sub.Running() {
 			still = append(still, fmt.Sprintf("%s “%s” (running for %s)", sub.ID, sub.Title,
 				spanWords(int64(s.subs.now().Sub(time.UnixMilli(sub.TurnAt))/time.Second), false)))
+			continue
+		}
+		if sub.Delivered == store.DeliveredMessage && (sub.DeliveredAt == 0 || sub.DeliveredAt >= began) {
+			// Taken for a message just before this call held it.
+			fmt.Fprintf(&b, "## %s “%s”: %s\n\nIts report is on its way to you as a message.\n\n", sub.ID, sub.Title, sub.State)
 			continue
 		}
 		again := sub.Delivered != ""
@@ -924,7 +930,15 @@ func (s *Server) messageSubagent(ctx context.Context, row *store.Session, a subA
 		return fail("The chat of this subagent is gone: start a new one (" + chattools.StartSubagent + ").")
 	}
 	now := s.subs.now().UnixMilli()
+	// A report of the job before that has reached nobody yet goes with this
+	// call's answer, rather than being lost to the new job.
+	var pending *store.Subagent
 	sub, err = s.store.UpdateSubagent(sub.ID, func(x *store.Subagent) error {
+		pending = nil
+		if x.Undelivered() {
+			before := *x
+			pending = &before
+		}
 		x.State, x.Jobs, x.TurnAt, x.EndedAt = store.SubagentRunning, x.Jobs+1, now, 0
 		x.Report, x.Error, x.Delivered, x.DeliveredAt = "", "", "", 0
 		return nil
@@ -947,13 +961,24 @@ func (s *Server) messageSubagent(ctx context.Context, row *store.Session, a subA
 		Sender: &agent.Sender{Chat: row.ID, Title: row.Title, Harness: row.Harness, Subagent: sub.ID, Job: sub.Jobs}})
 	if code >= 300 && code != http.StatusAccepted {
 		msg := fmt.Sprint(answer["error"])
-		s.endJob(ctx, sub.ID, store.SubagentFailed, "", "The follow-up could not be sent: "+msg)
+		s.endJob(ctx, sub.ID, sub.Jobs, store.SubagentFailed, "", "The follow-up could not be sent: "+msg)
+		// The call says so: no message says it again.
+		_, _ = s.store.UpdateSubagent(sub.ID, func(x *store.Subagent) error {
+			if x.Jobs == sub.Jobs && x.Undelivered() {
+				x.Delivered, x.DeliveredAt = store.DeliveredTool, s.subs.now().UnixMilli()
+			}
+			return nil
+		})
 		return fail("The follow-up could not be sent: " + msg)
 	}
 	s.subs.poke()
 	s.events.poke()
-	return chattools.Response{Text: fmt.Sprintf("Sent to %s “%s”. Its new report reaches you once: call %s when you need it "+
-		"now; otherwise go on or end your turn, and it arrives as a message.", sub.ID, sub.Title, chattools.WaitSubagents)}
+	out := fmt.Sprintf("Sent to %s “%s”. Its new report reaches you once: call %s when you need it "+
+		"now; otherwise go on or end your turn, and it arrives as a message.", sub.ID, sub.Title, chattools.WaitSubagents)
+	if pending != nil {
+		out += "\n\nThe report of its job before, which had not reached you yet:\n\n" + s.reportText(pending, false)
+	}
+	return chattools.Response{Text: out}
 }
 
 // stopSubagentTool is stop_subagent.
@@ -1001,7 +1026,7 @@ func (s *Server) stopSubagent(ctx context.Context, id, state, why, delivered str
 		p.stopHost(one)
 		cancel()
 	}
-	s.endJob(ctx, id, state, s.subReport(sub.Child), why)
+	s.endJob(ctx, id, sub.Jobs, state, s.subReport(sub.Child), why)
 	if delivered != "" {
 		_, _ = s.store.UpdateSubagent(id, func(x *store.Subagent) error {
 			if x.Undelivered() {
@@ -1065,7 +1090,11 @@ func (sc *subClock) look(ctx context.Context, id string) {
 	}
 	row, err := srv.store.GetSession(sub.Child)
 	if errors.Is(err, store.ErrNotFound) {
-		srv.endJob(ctx, id, store.SubagentStopped, "", "Its chat was deleted.")
+		// A subagent being started has its document before its chat.
+		if sub.Jobs == 1 && sc.now().Sub(time.UnixMilli(sub.TurnAt)) < time.Minute {
+			return
+		}
+		srv.endJob(ctx, id, sub.Jobs, store.SubagentStopped, "", "Its chat was deleted.")
 		return
 	}
 	if err != nil {
@@ -1097,7 +1126,7 @@ func (sc *subClock) look(ctx context.Context, id string) {
 			if failed != "" {
 				why += " " + failed
 			}
-			srv.endJob(ctx, id, store.SubagentFailed, "", why)
+			srv.endJob(ctx, id, sub.Jobs, store.SubagentFailed, "", why)
 		}
 		return
 	}
@@ -1107,7 +1136,7 @@ func (sc *subClock) look(ctx context.Context, id string) {
 		if detail := p.hostFailure(); detail != "" {
 			why += " " + detail
 		}
-		srv.endJob(ctx, id, store.SubagentFailed, srv.runSummary(row.ID), why)
+		srv.endJob(ctx, id, sub.Jobs, store.SubagentFailed, srv.runSummary(row.ID), why)
 		return
 	}
 	if sum.TurnRunning || sum.Queued > 0 || sum.LastOutcome == "" {
@@ -1123,7 +1152,7 @@ func (sc *subClock) look(ctx context.Context, id string) {
 	})
 	if lastEnded > 0 && lastEnded < sub.TurnAt {
 		if age > sc.startLimit {
-			srv.endJob(ctx, id, store.SubagentFailed, "", "Its agent did not take up the job.")
+			srv.endJob(ctx, id, sub.Jobs, store.SubagentFailed, "", "Its agent did not take up the job.")
 		}
 		return
 	}
@@ -1137,14 +1166,14 @@ func (sc *subClock) look(ctx context.Context, id string) {
 	}
 	switch sum.LastOutcome {
 	case agent.OutcomeCompleted:
-		srv.endJob(ctx, id, store.SubagentDone, srv.subReport(row.ID), "")
+		srv.endJob(ctx, id, sub.Jobs, store.SubagentDone, srv.subReport(row.ID), "")
 	case agent.OutcomeInterrupted:
-		srv.endJob(ctx, id, store.SubagentStopped, srv.subReport(row.ID), "Its turn was stopped.")
+		srv.endJob(ctx, id, sub.Jobs, store.SubagentStopped, srv.subReport(row.ID), "Its turn was stopped.")
 	case agent.OutcomeFailed:
 		if srv.willRetry(row.ID) {
 			return
 		}
-		srv.endJob(ctx, id, store.SubagentFailed, srv.subReport(row.ID), srv.runFailure(row.ID))
+		srv.endJob(ctx, id, sub.Jobs, store.SubagentFailed, srv.subReport(row.ID), srv.runFailure(row.ID))
 	case agent.OutcomeLimited:
 		if ended := sum.LastAt; ended > 0 && sc.now().Sub(time.UnixMilli(ended)) < sc.limitGrace {
 			return
@@ -1154,7 +1183,7 @@ func (sc *subClock) look(ctx context.Context, id string) {
 		if brief.Limit != nil && brief.Limit.RenewsAt > 0 {
 			why += " The limit renews " + time.UnixMilli(brief.Limit.RenewsAt).Format("2006-01-02 15:04") + "."
 		}
-		srv.endJob(ctx, id, store.SubagentFailed, srv.subReport(row.ID), why)
+		srv.endJob(ctx, id, sub.Jobs, store.SubagentFailed, srv.subReport(row.ID), why)
 	}
 }
 
@@ -1177,13 +1206,15 @@ func (s *Server) subReport(chatID string) string {
 	return out
 }
 
-// endJob puts a subagent's job down as ended, with its report or why it did
+// endJob puts a subagent's job (its number job) down as ended, with its report or why it did
 // not end well; one that is not running is left as it is. Its chat is filed
 // done and its agent put to rest.
-func (s *Server) endJob(ctx context.Context, id, state, report, why string) {
+func (s *Server) endJob(ctx context.Context, id string, job int, state, report, why string) {
 	at := s.subs.now().UnixMilli()
 	sub, err := s.store.UpdateSubagent(id, func(x *store.Subagent) error {
-		if !x.Running() {
+		// Only the job that was looked at: a follow-up sent meanwhile is
+		// the next job, which its own turn ends.
+		if !x.Running() || x.Jobs != job {
 			return errNotDue
 		}
 		x.State, x.EndedAt, x.Report, x.Error = state, at, strings.TrimSpace(report), strings.TrimSpace(why)
@@ -1210,11 +1241,14 @@ func (s *Server) endJob(ctx context.Context, id, state, report, why string) {
 // it, as a message from the subagent; a failure or a stop is Socrates' word.
 func (sc *subClock) deliver(ctx context.Context, id string) {
 	srv := sc.srv
+	// Claimed before it is sent, with no time yet: a call that waits for it
+	// meanwhile does not take it too, and a send cut short by a restart is
+	// made again at the next pass (its client id makes it one message).
 	sub, err := srv.store.UpdateSubagent(id, func(x *store.Subagent) error {
-		if !x.Undelivered() {
+		if !x.Undelivered() && !sending(x) || sc.waitedFor(id) {
 			return errNotDue
 		}
-		x.Delivered, x.DeliveredAt = store.DeliveredMessage, sc.now().UnixMilli()
+		x.Delivered, x.DeliveredAt = store.DeliveredMessage, 0
 		return nil
 	})
 	if err != nil {
@@ -1258,7 +1292,7 @@ func (sc *subClock) deliver(ctx context.Context, id string) {
 		} else {
 			// Tried again at the next pass.
 			_, _ = srv.store.UpdateSubagent(id, func(x *store.Subagent) error {
-				if x.Delivered == store.DeliveredMessage {
+				if sending(x) {
 					x.Delivered, x.DeliveredAt = "", 0
 				}
 				return nil
@@ -1266,7 +1300,19 @@ func (sc *subClock) deliver(ctx context.Context, id string) {
 		}
 		return
 	}
+	_, _ = srv.store.UpdateSubagent(id, func(x *store.Subagent) error {
+		if sending(x) && x.Jobs == sub.Jobs {
+			x.DeliveredAt = sc.now().UnixMilli()
+		}
+		return nil
+	})
 	srv.events.poke()
+}
+
+// sending is whether a subagent's report was claimed for a message that has
+// not been sent yet.
+func sending(x *store.Subagent) bool {
+	return !x.Running() && x.Delivered == store.DeliveredMessage && x.DeliveredAt == 0
 }
 
 /* ------------------------------------------- chats that are deleted */

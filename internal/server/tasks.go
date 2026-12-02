@@ -1381,6 +1381,10 @@ func (s *Server) taskModel(harness, want, effort string) (string, string, error)
 	if len(models) == 0 {
 		return want, effort, nil
 	}
+	if want == "" {
+		// No model: the agent's own default, with the effort asked for.
+		return "", effort, nil
+	}
 	found, _ := findModel(models, want)
 	if found == nil {
 		var ids []string

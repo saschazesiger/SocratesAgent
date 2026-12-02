@@ -572,6 +572,11 @@ func (s *Server) repoDone(ctx context.Context, row *store.Session) {
 	if alive, _ := s.chats.launcher.Alive(row.ID); alive {
 		return
 	}
+	// Its subagents work in its worktree (subagents.go): it stays until
+	// they are done, and the sweep comes back.
+	if s.hasRunningSubagents(row.ID) {
+		return
+	}
 	// One at a time per chat: the sweep's next park may come while a slow
 	// push of this one is still going.
 	if _, busy := s.chats.repoBusy.LoadOrStore(row.ID, true); busy {
@@ -583,7 +588,8 @@ func (s *Server) repoDone(ctx context.Context, row *store.Session) {
 	stillDone := func() bool {
 		now, err := s.store.GetSession(row.ID)
 		alive, _ := s.chats.launcher.Alive(row.ID)
-		return err == nil && now.Status == store.StatusDone && now.StatusAt == row.StatusAt && !alive
+		return err == nil && now.Status == store.StatusDone && now.StatusAt == row.StatusAt && !alive &&
+			!s.hasRunningSubagents(row.ID)
 	}
 	removed, kept, err := s.repos.Done(ctx, s.repoChatOf(row), stillDone)
 	if ctx.Err() != nil || (!removed && kept == "" && err == nil) {
