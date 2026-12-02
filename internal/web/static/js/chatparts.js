@@ -1310,10 +1310,6 @@ function taskCard({ key, sender, text, view, fold }) {
   return peerLine({ key, dir: 'from', glyph: raw(icon('repeat', 16)), who, text, fold, view });
 }
 
-// A subagent's job as Socrates words it (chattools.SubPrompt): a line that
-// says whose it is, the job under "## The job", and what a report is under
-// "## Your report".
-const SUB_JOB = /^A job for you from the agent of the chat “[^\n]*\n+## The job\n+([\s\S]*?)\n+## Your report\n[\s\S]*$/;
 // Socrates' word that a subagent failed or was stopped (the server's
 // subagents.go deliver): "The subagent “T” (Agent, model (effort e)) failed: why".
 const SUB_END_SAID = /^The subagent “[^”\n]*” \((?:[^()\n]|\([^()\n]*\))*\) (failed|stopped): /;
@@ -1347,16 +1343,15 @@ function subReportCard({ key, sender, text, view, fold }) {
 }
 
 /**
- * subJobCard is the job a subagent was given (or a follow-up to it), in the
- * subagent's own chat: whose agent gave it, a link to that chat while it is
- * there, and the job itself without Socrates' words around it.
+ * subJobCard is the job a subagent was given (or a follow-up to it, a job
+ * after the first), in the subagent's own chat: whose agent gave it, a link to
+ * that chat while it is there, and the job in that agent's words (Socrates'
+ * brief goes to the agent alone, as the message's note).
  */
 function subJobCard({ key, sender, text, view, fold }) {
-  const words = String(text || '');
-  const job = SUB_JOB.exec(words);
   const parent = chatLink(sender.chat, sender.title, view, 'Open the chat that started this subagent');
-  const who = html`${job ? 'Job from the agent of ' : 'Follow-up from the agent of '}${parent}`;
-  return peerLine({ key, dir: 'from', glyph: raw(icon('bot', 16)), who, text: job ? job[1] : words, fold, view });
+  const who = html`${(sender.job || 1) > 1 ? 'Follow-up from the agent of ' : 'Job from the agent of '}${parent}`;
+  return peerLine({ key, dir: 'from', glyph: raw(icon('bot', 16)), who, text: String(text || ''), fold, view });
 }
 
 // peerQueue is where a line's message is while it is not the agent's yet,

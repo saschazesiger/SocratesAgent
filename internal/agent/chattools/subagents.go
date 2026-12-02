@@ -201,7 +201,7 @@ func SubGuidance(s Sub) string {
 		"and what failed or is left.", s.ID, s.Title, s.Parent)
 }
 
-// SubBrief is what a subagent is told when it starts (SubPrompt).
+// SubBrief is what a subagent is told when it starts (SubNote).
 type SubBrief struct {
 	ID, Title string
 	// Parent names the chat whose agent started it (“…”), Agent that agent
@@ -211,20 +211,16 @@ type SubBrief struct {
 	Prompt              string
 }
 
-// SubPrompt is the first message of a subagent: who sent the job, the job,
-// and how the report goes back.
-func SubPrompt(b SubBrief) string {
-	var out strings.Builder
-	fmt.Fprintf(&out, "A job for you from the agent of the chat “%s” (%s). You are its subagent %s, “%s”, on %s, "+
-		"working in %s.\n\n", b.Parent, b.Agent, b.ID, b.Title, b.Self, b.Workdir)
-	out.WriteString("## The job\n\n")
-	out.WriteString(strings.TrimSpace(b.Prompt))
-	out.WriteString("\n\n## Your report\n\n" +
-		"Do the job now, on your own: nobody answers questions here. When you are done, end your turn with your report " +
-		"as your final answer: it goes back to the agent that started you as it is, and that agent knows only what you " +
-		"write there - what you found or did, the files you changed (their paths), the results that matter, and what " +
-		"failed or is left.\n")
-	return out.String()
+// SubNote is Socrates' note before a subagent's first message, which is the
+// job in the words of the agent that started it: who sent the job, and how
+// the report goes back. The chat shows the job alone; the agent reads both.
+func SubNote(b SubBrief) string {
+	return fmt.Sprintf("This message is a job for you from the agent of the chat “%s” (%s), not from a person. You are "+
+		"its subagent %s, “%s”, on %s, working in %s. Do the job now, on your own: nobody answers questions here. "+
+		"When you are done, end your turn with your report as your final answer: it goes back to that agent as it "+
+		"is, and it knows only what you write there - what you found or did, the files you changed (their paths), "+
+		"the results that matter, and what failed or is left.\nThe job, in that agent's words:",
+		b.Parent, b.Agent, b.ID, b.Title, b.Self, b.Workdir)
 }
 
 // FollowUpNote is the note before a follow-up a subagent is sent

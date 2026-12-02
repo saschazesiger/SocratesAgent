@@ -65,8 +65,10 @@ func (c *chatEnv) callTool(t *testing.T, chat, key, tool string, args any) strin
 	raw, _ := json.Marshal(args)
 	before := len(c.journal(t, chat))
 	c.send(t, chat, key, "/calltool "+tool+" "+string(raw))
+	// The turn that answers it: one a report started meanwhile ends first.
 	evs := c.waitJournal(t, chat, 30*time.Second, tool+" answered", func(evs []agent.Event) bool {
-		return len(evs) > before && count(evs[before:], func(ev agent.Event) bool { return ev.Type == agent.TypeTurnEnded }) > 0
+		return len(evs) > before && strings.Contains(allText(evs[before:]), tool+": ") &&
+			count(evs[before:], func(ev agent.Event) bool { return ev.Type == agent.TypeTurnEnded }) > 0
 	})
 	return allText(evs[before:])
 }
@@ -150,29 +152,33 @@ func TestASubagentOnAnotherAgentReportsByMessage(t *testing.T) {
 		t.Fatalf("the subagent's chat: %+v %v", row, err)
 	}
 	childEvs := c.waitJournal(t, sub.Child, 30*time.Second, "the subagent's turn", turnsEnded(1))
-	job := ""
+	job, note := "", ""
 	for _, ev := range childEvs {
 		if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser {
-			job = ev.Text
-			if ev.Sender == nil || ev.Sender.Chat != parent || ev.Sender.Subagent != sub.ID {
+			job, note = ev.Text, ev.Note
+			if ev.Sender == nil || ev.Sender.Chat != parent || ev.Sender.Subagent != sub.ID || ev.Sender.Job != 1 {
 				t.Fatalf("the job's sender: %+v", ev.Sender)
 			}
 		}
 	}
-	for _, want := range []string{"Read parser.go and say what is wrong with it.", "You are its subagent " + sub.ID,
-		"## Your report", parentRow.Workdir, "Other Agent, other-best"} {
-		if !strings.Contains(job, want) {
-			t.Fatalf("the job lacks %q:\n%s", want, job)
+	// The chat shows the job alone; the agent reads Socrates' note with it.
+	if job != "Read parser.go and say what is wrong with it." {
+		t.Fatalf("the job: %q", job)
+	}
+	for _, want := range []string{"You are its subagent " + sub.ID, "end your turn with your report", parentRow.Workdir,
+		"Other Agent, other-best", "“" + parentRow.Title + "”"} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("the note lacks %q:\n%s", want, note)
 		}
 	}
 	sub = c.subPassed(t, sub.ID, "the report delivered", func(s store.Subagent) bool { return s.Delivered != "" })
-	if sub.State != store.SubagentDone || sub.Delivered != store.DeliveredMessage || !strings.HasPrefix(sub.Report, "you said: A job for you") {
+	if sub.State != store.SubagentDone || sub.Delivered != store.DeliveredMessage || !strings.HasPrefix(sub.Report, "you said: Read parser.go") {
 		t.Fatalf("after its turn: %+v", sub)
 	}
 	parentEvs := c.waitJournal(t, parent, 30*time.Second, "the report answered", turnsEnded(2))
 	reports := reportsIn(parentEvs)
 	if len(reports) != 1 || reports[0].Sender.Chat != sub.Child || reports[0].Sender.Title != "Check the parser" ||
-		!strings.HasPrefix(reports[0].Text, "you said: A job for you") ||
+		!strings.HasPrefix(reports[0].Text, "you said: Read parser.go") ||
 		!strings.Contains(reports[0].Note, "report of your subagent "+sub.ID) {
 		t.Fatalf("the report in the parent chat: %+v", reports)
 	}
@@ -240,7 +246,7 @@ func TestWaitForSubagentsReturnsTheReportOnce(t *testing.T) {
 		t.Fatalf("the subagent: %+v", sub)
 	}
 	if !strings.Contains(said, chattools.WaitSubagents+": ## "+sub.ID+" “Count” (Scripted agent, mid-model (effort medium)): done") ||
-		!strings.Contains(said, "you said: A job for you") || strings.Contains(said, "Still running") {
+		!strings.Contains(said, "you said: Count the files.") || strings.Contains(said, "Still running") {
 		t.Fatalf("the wait said: %s", said)
 	}
 	sub, _ = c.srv.store.GetSubagent(sub.ID)

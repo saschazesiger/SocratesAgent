@@ -20,6 +20,9 @@ type Sender struct {
 	Subagent string `json:"subagent,omitempty"`
 	// Model is the model of the agent that sent it, when it says.
 	Model string `json:"model,omitempty"`
+	// Job is, on a job a subagent is given, its number: 1 the first, a
+	// higher one a follow-up (message_subagent).
+	Job int `json:"job,omitempty"`
 }
 
 // The tags Socrates' note to the agent is wrapped in (AgentText), so that a

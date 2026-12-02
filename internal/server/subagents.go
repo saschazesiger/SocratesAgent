@@ -758,14 +758,14 @@ func (s *Server) makeSubChat(ctx context.Context, parent *store.Session, sub *st
 			parentAgent += ", " + parent.Model
 		}
 	}
-	text := chattools.SubPrompt(chattools.SubBrief{ID: sub.ID, Title: sub.Title, Parent: parent.Title, Agent: parentAgent,
-		Self: s.agentWords(sub.Harness, sub.Model, sub.Effort), Workdir: sub.Workdir, Prompt: sub.Prompt})
+	note := chattools.SubNote(chattools.SubBrief{ID: sub.ID, Title: sub.Title, Parent: parent.Title, Agent: parentAgent,
+		Self: s.agentWords(sub.Harness, sub.Model, sub.Effort), Workdir: sub.Workdir})
 	one, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
 	code, answer := p.command(one, agenthost.Command{Op: agenthost.OpSend, ClientID: fmt.Sprintf("subagent-%s-job-1", sub.ID),
-		Text: text, Notice: agent.NoticeSubagentJob,
+		Text: sub.Prompt, Note: note, Notice: agent.NoticeSubagentJob,
 		Reason: fmt.Sprintf("The subagent “%s”, started by the agent of “%s”.", sub.Title, parent.Title),
-		Sender: &agent.Sender{Chat: parent.ID, Title: parent.Title, Harness: parent.Harness, Subagent: sub.ID}})
+		Sender: &agent.Sender{Chat: parent.ID, Title: parent.Title, Harness: parent.Harness, Subagent: sub.ID, Job: 1}})
 	if code >= 300 && code != http.StatusAccepted {
 		return fmt.Errorf("its job could not be sent: %v", answer["error"])
 	}
@@ -944,7 +944,7 @@ func (s *Server) messageSubagent(ctx context.Context, row *store.Session, a subA
 	code, answer := p.command(one, agenthost.Command{Op: agenthost.OpSend, ClientID: fmt.Sprintf("subagent-%s-job-%d", sub.ID, sub.Jobs),
 		Text: text, Notice: agent.NoticeSubagentJob, Note: chattools.FollowUpNote,
 		Reason: fmt.Sprintf("A follow-up from the agent of “%s”.", row.Title),
-		Sender: &agent.Sender{Chat: row.ID, Title: row.Title, Harness: row.Harness, Subagent: sub.ID}})
+		Sender: &agent.Sender{Chat: row.ID, Title: row.Title, Harness: row.Harness, Subagent: sub.ID, Job: sub.Jobs}})
 	if code >= 300 && code != http.StatusAccepted {
 		msg := fmt.Sprint(answer["error"])
 		s.endJob(ctx, sub.ID, store.SubagentFailed, "", "The follow-up could not be sent: "+msg)

@@ -141,7 +141,9 @@ export async function livesubagents() {
         name: 'claude-opencode', harness: 'claude', model: 'haiku', title: 'Claude asks OpenCode',
         text: 'Starte einen OpenCode-Subagenten mit dem Modell deepseek v4 flash über OpenRouter, der das Codewort aus '
           + 'secret.txt liest. Sag mir das Codewort.',
-        want: { harness: 'opencode', model: 'openrouter/deepseek/deepseek-v4-flash' }, answer: CODE,
+        // OpenRouter lists it as deepseek/deepseek-v4-flash and as
+        // ~deepseek/deepseek-v4-flash-latest: either is the model asked for.
+        want: { harness: 'opencode', model: /^openrouter\/~?deepseek\/deepseek-v4-flash/ }, answer: CODE,
       },
       {
         name: 'claude-parallel', harness: 'claude', model: 'haiku', title: 'Two subagents at once',
@@ -163,7 +165,8 @@ export async function livesubagents() {
       const tools = toolsOf(h);
       const what = c.name + ': ' + JSON.stringify(subs.map((x) => ({ h: x.harness, m: x.model, e: x.effort, s: x.state, d: x.delivered, err: x.error })));
       ok(subs.length === (c.want.count || 1), what + ' - started ' + (c.want.count || 1) + ' subagent(s)', String(subs.length));
-      ok(subs.length > 0 && subs.every((x) => x.harness === c.want.harness && x.model === c.want.model),
+      const modelOk = (m) => (c.want.model instanceof RegExp ? c.want.model.test(m || '') : m === c.want.model);
+      ok(subs.length > 0 && subs.every((x) => x.harness === c.want.harness && modelOk(x.model)),
         c.name + ': on ' + c.want.harness + ' / ' + c.want.model, what);
       ok(subs.length > 0 && subs.every((x) => x.state === 'done' && x.delivered), c.name + ': each report came back', what);
       if (c.listed) ok(/list_agent_models/.test(tools), c.name + ': it looked the models up', tools.slice(0, 300));
@@ -173,8 +176,8 @@ export async function livesubagents() {
       // The subagent's chat: no question to the person, a report as its
       // final answer.
       for (const x of subs) {
-        const sh = await historyOf(x.child);
-        const asked = JSON.stringify(sh).includes('ask_user');
+        // A call of ask_user, not the tool's name in the agent's list.
+        const asked = /"tool":"[^"]*ask_user"/.test(toolsOf(await historyOf(x.child)));
         ok(!asked, c.name + ': its subagent asked nobody', x.id);
       }
       // The report reached the parent once: as a wait's answer or as one
