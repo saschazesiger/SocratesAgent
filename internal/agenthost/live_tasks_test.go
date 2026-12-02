@@ -168,6 +168,12 @@ func init() {
 			{ID: "openai/gpt-5.4-mini", Label: "GPT-5.4 mini", Hint: "everyday work"},
 			{ID: "openai/gpt-5.4-nano", Label: "GPT-5.4 nano", Hint: "fast and cheap"},
 		}
+	case "antigravity":
+		liveModels = []chattools.TaskModel{
+			{ID: "gemini-4-neon", Label: "Gemini 4 Neon", Hint: "strong, for work that needs judgement"},
+			{ID: "gemini-4-carbon", Label: "Gemini 4 Carbon", Hint: "everyday work"},
+			{ID: "gemini-4-hydrogen", Label: "Gemini 4 Hydrogen", Hint: "fast and cheap"},
+		}
 	case "opencode":
 		liveModels = []chattools.TaskModel{
 			{ID: "openrouter/openai/gpt-oss-120b", Label: "GPT-OSS 120B", Hint: "strong, open weights"},

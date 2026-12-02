@@ -39,6 +39,7 @@ builds:
 | Claude Code | 2.1.258 | `claude --help`; `strings` over the native binary for settings and global-config keys |
 | Codex CLI | 0.152.1 | `codex --help`, plus `codex --yolo --version` to confirm the hidden alias |
 | OpenCode | 1.17.13 | `opencode --help`; `strings` over the binary for the `OPENCODE_PERMISSION` merge |
+| Antigravity CLI | 1.5.22 | `agy --help`, `agy acp` driven by hand with a real account, `strings` over the binary (research/10) |
 
 Upstream references:
 
@@ -248,6 +249,51 @@ it every path on that port is open to any process on the machine.
 `--print-logs` and `--log-level` are never passed — the first writes into the
 pane the user is reading, and the second alone only fills a file nobody asked
 for. `--fork` is not offered: a resume continues the session it names.
+
+## Antigravity
+
+Google's Antigravity CLI (`agy`) has run as a chat from the start, over the Agent Client Protocol
+(AGENT-HOST.md §5.4, research/10). It has never had a terminal launch.
+
+```
+<binary> acp --gemini-dir <account folder>/.gemini --dangerously-skip-permissions
+```
+
+`--dangerously-skip-permissions` is agy's documented switch for what the other agents get by their
+own bypass. A permission request that still comes is allowed (`allow_always`), with a notice. The
+gemini dir is the account's: its login, settings and logs stay its own, and `conversations` and
+`brain` are links into `<data>/agents/antigravity/`, shared by all accounts.
+
+Environment (`antigravity.processEnv`): `AGY_CLI_DISABLE_AUTO_UPDATE=true` (Socrates' updater moves
+the binary, `scripts/deps.sh`) and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (the login is a file in the
+account's folder, not the desktop keyring). Removed: every other `AGY_*` the server has,
+`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_GEMINI_BASE_URL`, `DBUS_SESSION_BUS_ADDRESS` and
+Socrates' own `SOCRATES_ANTIGRAVITY_*` and `SOCRATES_GEMINI_API_KEY`. An API-key account's key
+goes to agy only in `authenticate {methodId: "gemini-api-key", _meta: {"api-key"}}`, never in the
+environment, and agy keeps it in memory only.
+
+What `session/new`, `resume` and `load` carry: the chat's MCP servers (stdio and HTTP; agy has no
+SSE), among them Socrates' own `socrates mcp-ask` (`ask_user`, the chat tools), and a system prompt
+appended to agy's own (`_meta.antigravity.systemPrompt.append`). It says to use `ask_user` (as
+`mcp_socrates_ask_user`) instead of agy's own `ask_question`, which holds the turn, and to keep the
+task list with `update_steps`. It also carries the chat-tools, pages and documents guidance and the
+model's instructions with the short-replies rule, as Claude Code's chats get them. The model and
+effort are the session's `model` and `thought_level` options.
+
+**Terms of service.** The binary is never modified and never pointed elsewhere: no
+`--cloud_code_endpoint`, no base URL. Socrates never reads, copies or refreshes the login file;
+it only checks that the file is there. The sign-in is agy's own `agy acp --login`.
+
+**Accounts: the "Safe" policy** (the owner's choice, 2026-12-02). Several Google accounts are
+fine, each one person's own. A chat may be moved between them by hand in the account picker, and
+different chats may run on different accounts. Socrates never makes such a move by itself:
+
+- An Antigravity chat has no automatic switch at a limit (`accounts.SwitchesAtLimit`). The server
+  ignores `auto_switch` for it, and its ⋮ menu does not offer it.
+- A limit card's "Continue with…" lists only API-key accounts besides the chat's own
+  (`accounts.ContinuesAtLimitWith`, `accounts.js` `continuesWith`). The server refuses a continue
+  to another Google sign-in with 409.
+- The Accounts card says why, in the Antigravity group.
 
 ## MCP servers of a folder
 

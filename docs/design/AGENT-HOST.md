@@ -17,7 +17,7 @@ socrates agent-host --data <data> --chat <id>      one per active chat, own scop
    │  owns: the adapter, the CLI child, the journal (only writer), parking
    ▼
 CLI child (WP3–5) / the fake adapter's stand-in child (`sleep`)
-   │  OpenCode only: its MCP server `socrates mcp-ask` (ask_user, §5.3), which reaches the host
+   │  OpenCode and Antigravity: the MCP server `socrates mcp-ask` (ask_user, §5.3, §5.4), which reaches the host
    ▼  back over the socket
 socrates mcp-ask --socket <the host's socket>
 ```
@@ -1051,6 +1051,75 @@ command brings up - gets the limited turn as `StartSpec.Held` (§4.3) and holds 
 what boot hands it waits again. A switch that fails ends this adapter (above), and the host after
 it starts on the account switched to, where nothing is held.
 
+### 5.4 Antigravity (`internal/agent/antigravity`)
+
+Registered as `antigravity` (imported by `main.go`). Research: research/10 (agy 1.5.22, the
+protocol and the terms of service); launch policy: HARNESS-POLICY.md "Antigravity".
+
+**Process.** One `agy acp --gemini-dir <home>/.gemini --dangerously-skip-permissions` per host,
+started through Spawn in the workdir, speaking ACP (JSON-RPC 2.0, a line per message) on its
+stdio (`rpc.go`; stderr's last 16 KB are kept for an exit's words). `<home>` is the account's
+folder, `SOCRATES_ANTIGRAVITY_HOME` in `StartSpec.Env` (`antigravity.HomeEnv`). The binary is
+`StartSpec.Binary`, else `SOCRATES_ANTIGRAVITY_BIN`, else `agy` on the environment's `PATH`. Its
+environment is `processEnv` (HARNESS-POLICY). `initialize` names the client `socrates`, with no
+fs or terminal capability (agy works on the disk itself) and with form elicitation; an API-key
+account then sends `authenticate` with the key from `SOCRATES_GEMINI_API_KEY`.
+
+**Sessions.** A new chat: `session/new` with the chat's MCP servers and the appended system prompt
+(`session.go` `systemPrompt`), then the model and effort through `session/set_config_option`
+(`model`, `thought_level`; a model agy does not offer is a notice, not a failure). A resume:
+`session/resume` (no replay), else `session/load` with the replay dropped. agy's resume does not
+say whether a session exists, its load does (-32002), and that is `ErrConversationNotFound`. A
+rebuild (`StartSpec.Rebuild`) loads and turns the replay into history (`replay.go`): whole parts,
+every turn closed, then `notice{rebuilt}`. What the adapter keeps between hosts is
+`<state>/antigravity.json` (session, model, effort, mode).
+
+**Turns.** One `session/prompt` at a time. A message sent meanwhile waits in the adapter's queue
+(`message.state{queued}`, withdrawable) and is prompted when the turn ends. After a limited turn
+the queue is held until the person sends again or `StartSpec.Held` says (as Codex and OpenCode).
+Updates become parts:
+
+- `agent_message_chunk` and `agent_thought_chunk` become text and reasoning with deltas;
+- `tool_call` / `_update` become a tool part, with agy's `name` and `args`, the command line of
+  `run_command`, the output and exit code. A `diff` becomes a diff part with a unified patch
+  (`diff.go`, Myers; checked against patch(1));
+- `update_steps` and ACP's `plan` become the turn's task list (`<answer>_plan`);
+- `usage_update` becomes the context and its window, and `current_mode_update` a notice.
+
+The prompt's `usage` is the turn's: input without the cache, output with the thinking, the
+thinking as reasoning, and the cache read and write. `stopReason` gives the outcome (`cancelled`
+interrupted; `refusal`, `max_tokens`, `max_turn_requests` failed). An error agy writes into the
+answer (`⚠ agent executor error: …`, research/10 §6) is taken out of the text and fails the turn.
+An RPC error does the same. A limit (`RESOURCE_EXHAUSTED`, quota, 429) is `limited` with
+`resets_at` read from "reset after …". A refused sign-in or key (401, "API key not valid") also
+emits `error{auth}`. Interrupt sends `session/cancel` and ends the turn itself after 15 s
+if agy does not.
+
+**Questions.** `ask_user` and the chat tools come through Socrates' MCP server `socrates mcp-ask`
+(stdio, `spec.AskCommand` plus the chat tools' environment). agy names them
+`mcp_socrates_<tool>`, which is what the system prompt calls them, since agy ignores an MCP
+server's instructions. agy's own `ask_question` arrives as `elicitation/create`. It becomes an
+ask (`askuser.FromElicitation`, `qN_other` folded into `qN` as the answer in one's own words),
+waited for like any blocking question. The answer goes back as the form's values, and words of
+one's own go into `qN_other`. A `session/request_permission` is allowed at once
+(`allow_always`) with a notice.
+
+**Commands.** `compact` sends `/compact`. `mode <id>` switches agy's mode (default, accept-edits,
+plan). agy's own commands from `available_commands_update` are in the palette and are sent as
+`/<name> <args>`. `agent.info` carries the CLI's version, the palette, the mode and the plan
+(`_meta.antigravity.tier`, e.g. "Google AI Pro"). The plan also goes as `account.plan`, which the
+server keeps with the account.
+
+**Park and stop.** Park closes stdin, then SIGTERM, then SIGKILL after a grace period. Stop and
+Release kill the process group.
+
+**Tests.** `adapter_test.go` against `e2e/fakebin/fakeagy` (an ACP server with scripts per
+message: /tool, /edit, /ask, /question, /permission, /plan, /limit, /quota, /badkey, /auth,
+/crash …, conversations kept as agy keeps them). The server's `antigravity_test.go` and the
+rebuild test run it through a real host. `TestLiveAntigravity` and `TestLiveAntigravitySwitch`
+(`SOCRATES_REAL_AGY=1`) run the real agy on real accounts. The agent host's live question and
+task tests take `SOCRATES_LIVE_HARNESS=antigravity`.
+
 ## 6. Lifecycle
 
 **Launch** (server, `agenthost.Launcher.Launch`): writes `host.json`, then starts
@@ -1555,31 +1624,34 @@ A chat runs on an **account**: one agent's subscription or API key (REBUILD.md �
 `internal/agenthost/switch.go` / `secretenv.go`.
 
 **Model.** Table `accounts`: `id` (`a-` and 12 hex digits, also the folder's name), `agent`
-(`claude`, `codex`, `opencode`; `fake` when the scripted agent is registered), `label` (≤ 40),
+(`claude`, `codex`, `opencode`, `antigravity`; `fake` when the scripted agent is registered), `label` (≤ 40),
 `kind` (`subscription` | `api_key`), `sort_order` (one order across all agents, the person's),
 `state` (`signed_in` | `needs_sign_in` | `error`) and `state_detail`, `email`/`plan` (what the
 agent last said about the login), `provider` (an OpenCode key's provider), `origin` (the folder
 the migration moved the login out of; unique), `limits`/`limits_at` (the last usage reading),
 `limited_until` (when a limit the account ran into renews), `secret` (the sealed key). The state is
 read again from the folder whenever the list is read (`accounts.Detect`: Claude's
-`.credentials.json` or `primaryApiKey`, Codex's `auth.json`, OpenCode's `auth.json` providers, a
-key for an API-key account), so a login that appears or goes is seen without Socrates touching it.
+`.credentials.json` or `primaryApiKey`, Codex's `auth.json`, OpenCode's `auth.json` providers,
+whether agy's login file is there (never its content), a key for an API-key account), so a login that appears or goes is seen without Socrates touching it.
 
 **Folders.** Claude Code: `<data>/accounts/<acct>/` is `CLAUDE_CONFIG_DIR`, prepared with
 `claude.PrepareConfigDir` (its conversations shared through `<data>/agents/claude`). Codex: the same
 path is `CODEX_HOME`, prepared with `codex.PrepareHome` (`<data>/agents/codex`). OpenCode:
-`<data>/agents/opencode/accounts/<acct>/` is `XDG_DATA_HOME` (§5.3, `Layout.PrepareAccount`). The
+`<data>/agents/opencode/accounts/<acct>/` is `XDG_DATA_HOME` (§5.3, `Layout.PrepareAccount`).
+Antigravity: `<data>/accounts/<acct>/` is `SOCRATES_ANTIGRAVITY_HOME`, its `.gemini` agy's
+`--gemini-dir`, prepared with `antigravity.PrepareHome` (`conversations` and `brain` shared through
+`<data>/agents/antigravity`; §5.4). The
 login in a folder is written by the agent's own sign-in, and read, never written, refreshed or
 deleted, by Socrates — except that deleting an account removes its folder, which the server refuses
 while a chat runs on it and for an account the migration moved in (a link in HOME points at it).
 
 **Environment** (`accounts.Env`, what `host.json`'s `env` holds). From the server's own
 environment only an allow-list passes: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`,
-`LANGUAGE`, `LC_*`, `TZ`, `TMPDIR`, the CA bundle and proxy variables, `SOCRATES_CODEX_BIN` and
-`SOCRATES_OPENCODE_BIN` (the binary overrides). Never a service's variables (`INVOCATION_ID`,
+`LANGUAGE`, `LC_*`, `TZ`, `TMPDIR`, the CA bundle and proxy variables, `SOCRATES_CODEX_BIN`,
+`SOCRATES_OPENCODE_BIN` and `SOCRATES_ANTIGRAVITY_BIN` (the binary overrides). Never a service's variables (`INVOCATION_ID`,
 `NOTIFY_SOCKET`, `JOURNAL_STREAM`, …) and never any key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` of
 the server's environment do not pass). Then the account's folder variable (`CLAUDE_CONFIG_DIR`,
-`CODEX_HOME`, OpenCode's `XDG_DATA_HOME` and its tool configuration).
+`CODEX_HOME`, OpenCode's `XDG_DATA_HOME` and its tool configuration, `SOCRATES_ANTIGRAVITY_HOME`).
 
 **Secrets.** An API key is sealed (`internal/vault`, AES-256-GCM, additional data
 `account:<acct>`) with `<data>/secrets.key` (32 random bytes, 0600, made once by a link so two
@@ -1587,7 +1659,8 @@ starts cannot make two) and kept in `accounts.secret`; no answer, page, log or j
 (the store's `Account.Secret` is never encoded). For a chat the server opens it and seals the
 variables that carry it — `SOCRATES_CLAUDE_API_KEY` (the Claude adapter passes it as
 `ANTHROPIC_API_KEY`), `OPENCODE_AUTH_CONTENT` (`{"<provider>":{"type":"api","key":…}}`),
-`SOCRATES_FAKE_API_KEY` — again, for that chat only (`agenthost.SealEnv`, additional data
+`SOCRATES_GEMINI_API_KEY` (the Antigravity adapter's `authenticate`), `SOCRATES_FAKE_API_KEY` —
+again, for that chat only (`agenthost.SealEnv`, additional data
 `chat-env:<chat>`, base64): `host.json`'s `secret_env`, and a `switch_account` command's (so the
 outbox in SQLite holds only ciphertext). **How the host gets the environment:** it reads `env` and
 `secret_env` from `host.json` (or the command), opens `secret_env` with `secrets.key` of its
@@ -1616,6 +1689,10 @@ out `host.json`'s `env` and `secret_env` (`paths.Redacted`), takes `secrets.key`
   migrated first), then stays a shell in that environment; the answer is `{session}` and the page
   goes there. Every provider OpenCode offers is signed in to there (`/connect`), and the account is
   signed in once its `auth.json` names a provider. (A key is an account of its own.)
+- Antigravity: `agy acp --login --gemini-dir <acct>/.gemini` on a pseudo terminal, as Claude
+  Code's (`accounts.StartAntigravity`): Google's page is read off its output and the code it
+  shows typed in; "Invalid authorization code" asks again; "Logged in as <email>." is the
+  account's address. agy writes the login file itself.
 - An API key: the form; `PATCH /api/accounts/{id} {key}` replaces it.
 
 **Routes.**
@@ -1636,7 +1713,9 @@ new "Default" subscription; the choice is written back. The launch puts the newe
 
 **Limits and the recommendation.** Claude Code's windows are read for the account's folder as the
 dashboard reads usage; Codex's with `account/rateLimits/read` (a short-lived app-server, every 5
-minutes at most); every other account's are the last `rate_limit` events its chats reported. The
+minutes at most); Antigravity's with `agy usage --json` (as the account, every 5 minutes at most:
+Gemini's windows are `5h` and `7d`, the Claude and GPT group's are named after it); every other
+account's are the last `rate_limit` events its chats reported. The
 recommended account of an agent is, of its signed-in accounts that have not run into a limit,
 one still unused (every window of its reading at 0%, `unused`; of several, the most headroom),
 else the one with the most headroom: what is left of the week per hour until it renews, times what is
@@ -1648,7 +1727,9 @@ else when the latest of the account's windows read as used up renews (`limitRene
 the chat's brief keeps for the automatic continue and the limit card says); that is the account's
 `limited_until` (an hour when nothing says). A chat with `auto_switch` (off unless set, from the
 sheet or the chat's ⋮) is switched by the server to the recommended other account, `when: now`,
-`continue: true`, `client_id` `auto-<turn>`, reason "The limit of <label> was reached.". A chat the
+`continue: true`, `client_id` `auto-<turn>`, reason "The limit of <label> was reached.". Never an
+Antigravity chat (`accounts.SwitchesAtLimit`; Google treats it as rotating accounts,
+HARNESS-POLICY.md "Antigravity"). A chat the
 person already moves to another account (a switch to it in the outbox, as an "After this turn"
 stays until the host makes it at the limit, or the journal on it already: `chatPeer.movingFrom`)
 is left to that switch: neither the automatic switch nor the push. Without
@@ -1656,7 +1737,9 @@ it, or with no account to go to, the person is told by push and on the page ("Li
 in … (<label>)", §3 "Badge and push"; not for a chat filed Background) and the limit card offers
 "Continue with…", a menu of every account of the agent in `rank` order with all its windows and
 when its limit renews, the chat's own listed and not to be chosen (the same switch, sent by the
-browser; an account not signed in is signed in first). Codex
+browser; an account not signed in is signed in first). For an Antigravity chat the menu lists
+API-key accounts only, besides its own, and the server refuses another Google sign-in there
+(409, `accounts.ContinuesAtLimitWith`). Codex
 and OpenCode hold their queue meanwhile (§5.2, §5.3), so the messages queued behind the limit do not
 each run into it - also on a new adapter on that account (`StartSpec.Held`, §4.3: a host that died
 while holding, or the automatic switch failing to start the other account), while one the switch

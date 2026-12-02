@@ -25,6 +25,7 @@ Everything you need to run Socrates on a server. For a first look, see the [READ
 | Claude Code | native installer | `~/.local/bin/claude` |
 | Codex | standalone installer | `~/.local/bin/codex` |
 | OpenCode | release binary | `/opt/socrates/opencode/<version>` → `~/.local/bin/opencode` |
+| Antigravity CLI | Google's release manifest, SHA-512 verified | `/opt/socrates/antigravity/<version>` → `~/.local/bin/agy` |
 | code-server | release tarball | `/opt/socrates/code-server/<version>` → `/usr/local/bin` |
 
 Then it starts `socrates.service` and switches on `socrates-update.timer`.
@@ -37,7 +38,8 @@ Then it starts `socrates.service` and switches on `socrates-update.timer`.
 ## 🔄 Updates
 
 **Everything updates itself.** The timer runs every night between 3 and 5, and 10 minutes after every boot.
-It updates Socrates, Go, Node, Claude Code, Codex, OpenCode, code-server, cloudflared and the packages.
+It updates Socrates, Go, Node, Claude Code, Codex, OpenCode, the Antigravity CLI, code-server, cloudflared and the packages.
+(agy's own self-update is switched off in every chat, so the copy the updater installs is the one that runs.)
 
 👉 **Admin → Updates** shows the last run, every version and the log, and has **Update now**.
 
@@ -183,7 +185,7 @@ Chats from before this change keep their folder.
 | `/var/lib/socrates` | **All data**: database, chats (with their tests), accounts, transcripts, terminals, backup settings |
 | `/usr/local/bin/socrates` | The binary |
 | `/usr/local/lib/socrates` | The updater |
-| `/opt/socrates` | Source, Go, Node, OpenCode, code-server |
+| `/opt/socrates` | Source, Go, Node, OpenCode, the Antigravity CLI, code-server |
 | `/root` | `HOME`: the agents' folders link into the accounts |
 
 🗑️ A session filed under **Done** stops its program at once and keeps only its files (for a chat, `<data>/chats/<chat>/`). It is deleted 14 days later; Admin → Workspace → *Keep done sessions for* changes that (`workspace.done_days`, 1 to 365), for the done sessions already there too. A folder chat's working directory is never deleted; a repository chat's worktree goes as described under [GitHub & repositories](#-github--repositories).

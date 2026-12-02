@@ -5,7 +5,7 @@
 <h1 align="center">Socrates</h1>
 
 <p align="center">
-  <b>Claude Code, Codex and OpenCode in your browser — on your own server.</b><br>
+  <b>Claude Code, Codex, OpenCode and Antigravity in your browser — on your own server.</b><br>
   Chat with your coding agents from any device. They keep working when you close the tab.
 </p>
 
@@ -26,13 +26,13 @@
 
 | | |
 | --- | --- |
-| 🤖 **Three agents, one place** | Claude Code, Codex and OpenCode as chats, plus a real **Shell** (tmux) and **VS Code** in the browser: fresh every time you open it, with your settings kept. |
+| 🤖 **Four agents, one place** | Claude Code, Codex, OpenCode and Google's Antigravity CLI as chats, plus a real **Shell** (tmux) and **VS Code** in the browser: fresh every time you open it, with your settings kept. |
 | 🐙 **GitHub repositories** | Connect GitHub once, pick your repositories, and every chat works in its own copy on its own branch, pushed as it goes. The repository's `AGENTS.md` decides: pull request or straight into `main` ([📐 spec](docs/design/REPOS.md)). |
 | 🔁 **Never lose a session** | Closed tab, dead phone, lost network, update: the agent keeps working on the server. |
 | 🏠 **Home dashboard** | See at a glance what's running, what's finished and what needs you. |
 | 🙋 **Questions, not guesswork** | Agents ask you with buttons (`ask_user`) and keep working on everything that does not need your answer. The questions never scroll away: ❓ in the top bar counts them and opens them. Answer on any device, even offline, whenever you have time, with files too: 📎 beside every field, paste or drop. Agents withdraw a question as soon as it is settled. |
 | 📱 **Made for the phone** | Full-screen questions, big buttons, dictation, read-aloud and push notifications. |
-| 👥 **Several accounts** | Work and private side by side. Chats pick an unused account first, else the one with the most usage left. |
+| 👥 **Several accounts** | Work and private side by side. Chats pick an unused account first, else the one with the most usage left. 🛡️ Antigravity follows Google's terms: a chat never moves to another Google account by itself ([📐 policy](docs/design/HARNESS-POLICY.md#antigravity)). |
 | 🧪 **Tests in every chat** | The agent writes and runs its own tests, step by step with screenshots, and you watch them pass or fail live beside the chat. |
 | 🗂️ **Notes per project** | A Kanban board for every repository (and older project folder), in its **⋮** beside the **+**: your own columns, cards with a title and a subtitle, and colours you name (Bug, Idea …). Saved on the server and backed up. |
 | 🖼️ **Images in the chat** | A screenshot a tool takes (a browser MCP's), an image the agent shows you (in an answer or a question) and the files you attach are drawn small right in the chat; a tap opens them large, one after another: click (or double tap, pinch) to zoom in and drag around; a full-page screenshot opens at its top and scrolls. |
@@ -80,7 +80,7 @@ sudo scripts/install.sh
 
 </details>
 
-This installs everything (Go, Node, tmux, Claude Code, Codex, OpenCode, code-server) and starts Socrates as a service.
+This installs everything (Go, Node, tmux, Claude Code, Codex, OpenCode, the Antigravity CLI, code-server) and starts Socrates as a service.
 You can run it again at any time to repair or update the installation.
 
 ### Then, in 4 steps
@@ -88,7 +88,7 @@ You can run it again at any time to repair or update the installation.
 | | Step | How |
 | :---: | --- | --- |
 | 1️⃣ | **Open it** | `ssh -L 8080:localhost:8080 root@your-server`, then go to <http://localhost:8080> and choose a password. |
-| 2️⃣ | **Sign in the agents** | **Admin → Accounts**: Claude Code and Codex with their own sign-in, OpenCode in its own terminal (`/connect`), or any agent with an API key. |
+| 2️⃣ | **Sign in the agents** | **Admin → Accounts**: Claude Code, Codex and Antigravity (Google) with their own sign-in, OpenCode in its own terminal (`/connect`), or any agent with an API key. |
 | 3️⃣ | **Reach it from anywhere** | **Admin → Remote access** (or right after step 1): paste a Cloudflare API token, pick a subdomain and who may sign in. Socrates sets up the tunnel and Cloudflare Access itself; from outside you sign in with a code by e-mail, no password. |
 | 4️⃣ | **Connect GitHub** | **Admin → GitHub → Connect GitHub**, then pick the repositories the chats work in. |
 
@@ -110,10 +110,10 @@ You can run it again at any time to repair or update the installation.
 | ⏯️ **Resume** | A turn stopped by a usage limit continues on its own once the limit resets. |
 | 🔁 **Retry** | A turn that failed on an API error (a Cloudflare block, an overloaded or unreachable service, a crashed agent) is tried again on its own, waiting longer each time (30 s up to 30 min, 12 times). |
 | 📎 **Files** | Attach, drop or paste them into the chat or the Shell. |
-| ✂️ **Short replies** | **Admin → Workspace → Short replies**: the agent leads with the result and leaves out the preamble and the commentary on each step. The work stays just as thorough. Claude Code uses its own *Concise* style, Codex and OpenCode the same rule. Easier to read on a phone; it saves output tokens, but hardly any money ([📐 policy](docs/design/HARNESS-POLICY.md#short-replies)). |
+| ✂️ **Short replies** | **Admin → Workspace → Short replies**: the agent leads with the result and leaves out the preamble and the commentary on each step. The work stays just as thorough. Claude Code uses its own *Concise* style, Codex, OpenCode and Antigravity the same rule. Easier to read on a phone; it saves output tokens, but hardly any money ([📐 policy](docs/design/HARNESS-POLICY.md#short-replies)). |
 | 🗜️ **Compaction** | **Admin → Workspace**: when Claude Code summarizes a long chat (its own ~967,000 tokens, or earlier), and whether a long chat is summarized before your message after a pause of over an hour, when its prompt cache is gone ([📐 policy](docs/design/HARNESS-POLICY.md#compaction)). |
 | ⚡ **Ultracode** | Claude Code with dynamic workflows on every task, switched on per chat. |
-| 🤝 **Chats talk** | Agents of chats in the same repository list, read and message each other — Claude Code, Codex and OpenCode alike, on any account. |
+| 🤝 **Chats talk** | Agents of chats in the same repository list, read and message each other — Claude Code, Codex, OpenCode and Antigravity alike, on any account. |
 | 🔌 **MCP** | Set up MCP servers in **Admin** for every chat, on or off by default, and switch them per chat on the new session sheet or later in its ⋮ → **MCP servers**. **Test** a server to see its tools, sign in to remote ones with **OAuth**, switch single tools off. A folder's `.mcp.json` adds its own, with any agent; its `.socrates/mcp.json` adds servers only Socrates sees and turns any `off` by default. When the agent needs a server that is off, it asks you in **Questions**; your yes switches it on for that chat and the agent has it with your answer. |
 | 🧪 **Socrates Tests** | Built in, nothing to set up: switch it on in a chat and its agent writes, runs and documents its own tests ([🧪 Tests](#-tests)). |
 | 📄 **Pages & files** | Every chat's agent can explain with a page — diagrams, charts, tables — and show any file it made: videos, recordings, pictures, PDFs, HTML reports, CSVs, logs, played or shown beside the chat ([📄 Pages](#-pages)). |
