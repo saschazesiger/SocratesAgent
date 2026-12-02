@@ -717,12 +717,18 @@ async function renameAccount(account, opener) {
 }
 
 // Deleting takes the account's sign-in with it, so it asks first, opening on
-// Cancel, and the button says what it does. The server refuses an account a
-// chat runs on, and the agent's own sign-in moved in from HOME.
+// Cancel, and the button says what it does. The chats that run on it stay,
+// without an account until one is chosen in each; one at work finishes its
+// turn first. The server refuses only the agent's own sign-in moved in from
+// HOME.
 async function deleteAccount(account, opener) {
+  const n = account.chats || 0;
+  const chats = n === 1 ? '1 chat runs' : n + ' chats run';
   const yes = await confirmDialog({
     title: 'Delete ' + account.label + '?',
-    body: 'Its sign-in goes with it. Chats that run on it have to move to another account first.',
+    body: n
+      ? 'Its sign-in goes with it. ' + chats + ' on it: they keep their history and have no account until you choose one in each. A chat at work finishes its turn first.'
+      : 'Its sign-in goes with it.',
     confirmLabel: 'Delete ' + account.label,
     danger: true,
     opener,
@@ -730,7 +736,7 @@ async function deleteAccount(account, opener) {
   if (!yes) return;
   try {
     await api('/api/accounts/' + encodeURIComponent(account.id), { method: 'DELETE' });
-    toast(account.label + ' was deleted.');
+    toast(account.label + ' was deleted.' + (n ? ' Choose another account in ' + (n === 1 ? 'its chat.' : 'its ' + n + ' chats.') : ''));
   } catch (err) {
     toast(errorMessage(err), 'error');
   }

@@ -16905,7 +16905,8 @@ async function accountsscenario() {
     for (let i = 0; i < 40 && moved !== 'Second,Renamed key'; i++) { await wait(100); moved = await fakeOrder(); }
     ok(moved === 'Second,Renamed key', 'the grip moves an account up, and the order is saved', moved);
 
-    // Delete: refused while a chat runs on the account, taken after.
+    // Delete with a chat on it: the dialog says what becomes of the chat,
+    // the account goes, and the chat is left without one.
     const chat = await (await s.context.request.post(s.url + '/api/chats',
       { data: { client_id: 'e2e-accounts-chat', harness: 'fake', account: keyed.id, workdir_mode: 'dynamic' } })).json();
     ok(chat.session && chat.session.id, 'a chat runs on the renamed account', JSON.stringify(chat).slice(0, 160));
@@ -16913,21 +16914,20 @@ async function accountsscenario() {
     await page.waitForSelector(accountRowSel(keyed.id), { timeout: 15000 });
     await page.click(accountRowSel(keyed.id) + ' [data-action="delete"]');
     await page.waitForSelector('dialog.ds-dialog .ds-btn--filled', { timeout: 5000 });
-    await page.click('dialog.ds-dialog .ds-btn--filled');
-    const toastSaid = await page.waitForFunction(() => [...document.querySelectorAll('.ds-toast, .ds-snackbar, [role="status"]')]
-      .some((n) => /chat/i.test(n.textContent) && /run|use/i.test(n.textContent)), null, { timeout: 8000 }).then(() => true, () => false);
-    list = await accountsOf(s);
-    ok(list.some((a) => a.id === keyed.id), 'an account a chat runs on is not deleted', String(list.some((a) => a.id === keyed.id)));
-    ok(toastSaid, 'and the page says why', String(toastSaid));
-    await s.context.request.delete(s.url + '/api/sessions/' + encodeURIComponent(chat.session.id));
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.waitForSelector(accountRowSel(keyed.id), { timeout: 15000 });
-    await page.click(accountRowSel(keyed.id) + ' [data-action="delete"]');
-    await page.waitForSelector('dialog.ds-dialog .ds-btn--filled', { timeout: 5000 });
+    const asked = await page.$eval('dialog.ds-dialog', (n) => n.textContent);
+    ok(/1 chat runs on it/.test(asked) && /no account until you choose one/.test(asked),
+      'the delete says that the chat on it stays, without an account until one is chosen', asked.replace(/\s+/g, ' ').slice(0, 220));
     await page.click('dialog.ds-dialog .ds-btn--filled');
     await page.waitForSelector(accountRowSel(keyed.id), { state: 'detached', timeout: 10000 });
+    const toastSaid = await page.waitForFunction(() => [...document.querySelectorAll('.ds-toast, .ds-snackbar, [role="status"]')]
+      .some((n) => /Choose another account in its chat/.test(n.textContent)), null, { timeout: 8000 }).then(() => true, () => false);
     list = await accountsOf(s);
-    ok(!list.some((a) => a.id === keyed.id), 'with no chat on it, it is deleted', list.map((a) => a.label).join(','));
+    ok(!list.some((a) => a.id === keyed.id), 'an account a chat runs on is deleted', list.map((a) => a.label).join(','));
+    ok(toastSaid, 'and the page says to choose another in its chat', String(toastSaid));
+    const left = await sessionRow(s, chat.session.id);
+    ok(left.options && !left.options.account && left.options.account_removed === 'Renamed key',
+      'the chat has no account, and knows which one was deleted', JSON.stringify(left.options));
+    await s.context.request.delete(s.url + '/api/sessions/' + encodeURIComponent(chat.session.id));
     await shot(page, 'accounts-admin');
 
     // The card on a phone, in touch mode.
@@ -16969,9 +16969,61 @@ async function accountsscenario() {
     await page.click('dialog.ds-dialog [data-ds-close].ds-btn');
     await page.waitForSelector('dialog.ds-dialog', { state: 'detached', timeout: 10000 }).catch(() => {});
     await shot(page, 'accounts-phone');
-    // The refused delete is a 409 the browser reports by itself.
-    const refusal = /409 \(Conflict\) @ .*\/api\/accounts\/a-/;
-    ok(unexpected(s.errors, refusal).length === 0, 'no console errors', unexpected(s.errors, refusal).join(' | ') || '0');
+    ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
+  } finally { await s.stop(); }
+}
+
+// account-deleted: a chat whose account was deleted under it - while a turn
+// ran - says "No account" over the chat, keeps a message in the composer
+// and opens the account menu instead of sending it, and goes on with its
+// history on the account chosen there.
+async function accountdeleted() {
+  const s = await chatServer();
+  const { page } = s;
+  const post = async (path, data) => (await s.context.request.post(s.url + path, { data })).json();
+  try {
+    const alpha = (await post('/api/accounts', { agent: 'fake', kind: 'subscription', label: 'Alpha' })).account;
+    const beta = (await post('/api/accounts', { agent: 'fake', kind: 'subscription', label: 'Beta' })).account;
+    const made = await post('/api/chats', { client_id: 'e2e-deleted-account', harness: 'fake', account: alpha.id, workdir_mode: 'dynamic' });
+    const id = made.session.id;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await ensureNav(page);
+    await openChat(page, id);
+    await say(page, 'first words');
+    ok(await awaitLog(page, 'you said: first words'), 'the chat talks on Alpha', '');
+    await say(page, '/sleep 3');
+    await page.waitForSelector('#chat .so-composer__stop:not([hidden])', { timeout: 10000 });
+    const res = await s.context.request.delete(s.url + '/api/accounts/' + alpha.id);
+    ok(res.status() === 200, 'Alpha is deleted while the chat works on it', String(res.status()));
+    const none = await page.waitForFunction(() => /No account/.test(document.querySelector('#chat .so-chat__account')?.textContent || ''),
+      null, { timeout: 10000 }).then(() => true, () => false);
+    ok(none, 'the line over the chat says it has no account', '');
+    ok(await awaitLog(page, 'slept', 15000), 'the turn it was on still finishes', '');
+    await page.waitForSelector('#chat .so-composer__stop', { state: 'hidden', timeout: 15000 }).catch(() => {});
+    await shot(page, 'chat-no-account');
+
+    // A message waits in the composer, and the menu opens to choose.
+    await say(page, 'after the delete');
+    await page.waitForSelector('.so-account-menu:not([hidden]) [data-account="' + beta.id + '"]', { timeout: 5000 });
+    const kept = await page.$eval('#chat .so-composer__input', (n) => n.value);
+    ok(kept === 'after the delete', 'the message stays in the composer', kept);
+    const dock = await page.evaluate(() => document.querySelector('#chat')?.innerText || '');
+    ok(/Alpha was deleted/.test(dock), 'and the chat says why', (dock.match(/[^\n]*Alpha was deleted[^\n]*/) || [''])[0]);
+    const items = await page.$$eval('.so-account-menu [data-account]', (n) => n.map((x) => x.textContent));
+    ok(items.length === 1 && /Beta/.test(items[0]), 'the menu offers the account that is left', items.join(' | '));
+    const sent = await page.evaluate(() => document.querySelector('#chat .so-chat__log')?.innerText.includes('after the delete'));
+    ok(!sent, 'nothing was sent', String(sent));
+    await page.click('.so-account-menu [data-account="' + beta.id + '"]');
+    const named = await page.waitForFunction(() => /Beta/.test(document.querySelector('#chat .so-chat__account')?.textContent || ''),
+      null, { timeout: 10000 }).then(() => true, () => false);
+    ok(named, 'the line names the account chosen', '');
+    await page.press('#chat .so-composer__input', 'Enter');
+    ok(await awaitLog(page, 'you said: after the delete'), 'the message goes now, on Beta', '');
+    await say(page, '/account');
+    ok(await awaitLog(page, 'account ' + beta.id), 'and the agent runs on Beta', beta.id);
+    const row = await sessionRow(s, id);
+    ok(row.options && row.options.account === beta.id && !row.options.account_removed, 'the chat has Beta now', JSON.stringify(row.options));
+    ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
   } finally { await s.stop(); }
 }
 
@@ -17346,8 +17398,9 @@ const ALL = [
   ['chat-schedule', 'a chat started by its clock: its draft the first message, once, and no start time once it has one', chatschedule],
   ['menufit', 'a session\u2019s ⋮ is a menu where it is seen whole and the action sheet where it is not: a desk, a car\u2019s short screen', menufit],
   ['chat-ultracode', 'Ultracode for Claude Code alone: in the sheet, and in a Claude chat\u2019s menu', chatultracode],
-  ['accounts', 'the Accounts card: an API key, a Codex device code, OpenCode signing in in a Shell, rename, order, a delete refused then taken, a phone', accountsscenario],
+  ['accounts', 'the Accounts card: an API key, a Codex device code, OpenCode signing in in a Shell, rename, order, a delete that leaves its chat without an account, a phone', accountsscenario],
   ['antigravity', 'Antigravity: a Google account signed in by its code, its windows, a chat over ACP, and at its limit an API key but never another Google account', antigravityscenario],
+  ['account-deleted', 'a chat whose account was deleted: No account over the chat, a message kept until an account is chosen, then on with its history', accountdeleted],
   ['chat-account', 'a chat\u2019s account: from the sheet, switched idle and after a turn, a limit\u2019s Continue with, the automatic switch, a phone', chataccount],
   ['backup', 'the Backup card: a bucket configured, a backup on demand, a failure and the warning, and the next good run', backup],
   ['restore', 'a machine that is gone, and a new one restored from its backup on the setup page', restore],

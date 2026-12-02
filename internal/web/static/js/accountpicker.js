@@ -6,10 +6,14 @@
 // the turn finish first.
 //
 // The chat view hands it the line's account slot (drawAccount). With one
-// account there is nothing to pick, and the slot says its name only.
+// account there is nothing to pick, and the slot says its name only. A chat
+// whose account was deleted says "No account" and opens the menu on any
+// number of accounts; its composer holds a message until one is chosen
+// (holdForAccount).
 
 import { el, toast, errorMessage, openDialog } from './api.js';
 import * as accounts from './accounts.js';
+import { chatOutbox } from './chatoutbox.js';
 import { DS, html, raw, icon, morph, showOverlay, hideOverlay } from './ui.js';
 
 // The latest chat each slot was drawn for, so a press and a new list read
@@ -17,9 +21,17 @@ import { DS, html, raw, icon, morph, showOverlay, hideOverlay } from './ui.js';
 const drawnFor = new Map();
 let menu = null;
 
+// removedOf is the name of the account a chat ran on when it was deleted:
+// the chat has none until the person chooses one (the server's
+// accountremoval.go), and '' for a chat that has one.
+function removedOf(session) {
+  return (session.options && session.options.account_removed) || '';
+}
+
 // currentOf is the account a chat runs on: what its journal says, else what
-// its row was started with.
+// its row was started with; none for a chat whose account was deleted.
 function currentOf(session, chat) {
+  if (removedOf(session)) return '';
   return (chat && chat.account) || (session.options && session.options.account) || '';
 }
 
@@ -44,6 +56,15 @@ function draw(slot, { session, chat, error }) {
   if (!session) return false;
   drawnFor.set(slot, { session, chat, error });
   for (const known of drawnFor.keys()) if (!known.isConnected && known !== slot) drawnFor.delete(known);
+  const removed = removedOf(session);
+  if (removed && !pendingOf(session, chat)) {
+    // No account: the link says so and opens the menu to choose one, with
+    // however many accounts there are to choose from.
+    const tip = removed + ' was deleted. Choose an account to go on.';
+    morph(slot, html`<span class="so-chat__account-none">${raw(icon('alertCircle', 16))}</span><button class="ds-link-btn ds-link-btn--quiet so-chat__account-btn" type="button" data-action="account" aria-haspopup="menu" aria-expanded="false" aria-label="${'No account: ' + tip}" data-tip="${tip}" data-state="none"><span class="so-chat__account-text so-ellipsis">No account</span></button>`);
+    wire(slot);
+    return true;
+  }
   if (accounts.forAgent(session.harness).length < 2) {
     const id = currentOf(session, chat);
     // The id stands in for a name only once the server's list is in: on a
@@ -64,13 +85,33 @@ function draw(slot, { session, chat, error }) {
   // The name is a link that opens the menu, not a padded button: the line
   // stays as low as its text.
   morph(slot, html`${raw(icon(renew ? 'clock' : accounts.glyph(current), 16))}<button class="ds-link-btn ds-link-btn--quiet so-chat__account-btn" type="button" data-action="account" aria-haspopup="menu" aria-expanded="false" aria-label="${'Account: ' + words}" data-tip="${tip}"${renew ? html` data-state="limited"` : ''}><span class="so-chat__account-text so-ellipsis">${words}</span></button>`);
-  if (!slot.dataset.wired) {
-    slot.dataset.wired = '1';
-    slot.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-action="account"]');
-      if (button) openMenu(slot, button);
-    });
-  }
+  wire(slot);
+  return true;
+}
+
+function wire(slot) {
+  if (slot.dataset.wired) return;
+  slot.dataset.wired = '1';
+  slot.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-action="account"]');
+    if (button) openMenu(slot, button);
+  });
+}
+
+/**
+ * holdForAccount is the composer's word before it sends: for a chat without
+ * an account it opens the account menu, says why in the chat's dock, and
+ * answers true - the message stays where it was written until an account is
+ * chosen. A chat with an account answers false.
+ */
+export function holdForAccount(slot) {
+  const ctx = drawnFor.get(slot);
+  if (!ctx || !ctx.session) return false;
+  const removed = removedOf(ctx.session);
+  if (!removed || pendingOf(ctx.session, ctx.chat)) return false;
+  if (ctx.error) ctx.error('This chat has no account: ' + removed + ' was deleted. Choose an account, then send again.');
+  const button = slot.querySelector('[data-action="account"]');
+  if (button && !(menu && !menu.hidden)) openMenu(slot, button);
   return true;
 }
 
@@ -182,8 +223,10 @@ function openMenu(slot, button) {
     const current = currentOf(session, chat);
     const pending = pendingOf(session, chat);
     const best = accounts.recommended(session.harness);
-    // It opens on the account the chat is on (autofocus), not on the first.
-    morph(menu, html`${accounts.forAgent(session.harness).map((a) => html`<button class="ds-menu__item" role="menuitemradio" type="button" data-account="${a.id}" aria-checked="${a.id === current ? 'true' : 'false'}"${a.id === current ? html` autofocus` : ''}${pending && pending.id === a.id ? html` data-state="pending"` : ''}>${raw(icon('check', 20, 'ds-menu__check'))}<span class="ds-menu__label"><span class="so-account-menu__text"><span class="so-account-menu__name">${a.label}</span><span class="so-account-menu__meta">${metaOf(a, a.id === best)}</span></span></span></button>`)}<div class="ds-menu__divider" role="separator"></div><button class="ds-menu__item" role="menuitem" type="button" data-action="manage">${raw(icon('settings', 20))}<span class="ds-menu__label">Manage accounts</span></button>`);
+    // It opens on the account the chat is on (autofocus), not on the first;
+    // a chat without one opens on the account to take.
+    const focus = current || best;
+    morph(menu, html`${accounts.forAgent(session.harness).map((a) => html`<button class="ds-menu__item" role="menuitemradio" type="button" data-account="${a.id}" aria-checked="${a.id === current ? 'true' : 'false'}"${a.id === focus ? html` autofocus` : ''}${pending && pending.id === a.id ? html` data-state="pending"` : ''}>${raw(icon('check', 20, 'ds-menu__check'))}<span class="ds-menu__label"><span class="so-account-menu__text"><span class="so-account-menu__name">${a.label}</span><span class="so-account-menu__meta">${metaOf(a, a.id === best)}</span></span></span></button>`)}<div class="ds-menu__divider" role="separator"></div><button class="ds-menu__item" role="menuitem" type="button" data-action="manage">${raw(icon('settings', 20))}<span class="ds-menu__label">Manage accounts</span></button>`);
   };
   fill();
   menu.addEventListener('click', (event) => {
@@ -233,6 +276,14 @@ async function choose({ session, chat, error }, id, opener) {
   try {
     await accounts.switchChat(session.id, id, { when, goOn });
     if (when === 'after_turn') toast(target.label + ' takes over after this turn.');
+    // What the server refused for want of an account goes again, now that
+    // the chat has one.
+    if (removedOf(session)) {
+      for (const item of chatOutbox().items) {
+        if (item.state === 'failed' && item.payload && item.payload.chat === session.id
+          && (item.payload.kind === 'message' || item.payload.kind === 'command')) chatOutbox().retry(item.id);
+      }
+    }
   } catch (err) {
     say('The chat could not switch to ' + target.label + ': ' + errorMessage(err));
   }

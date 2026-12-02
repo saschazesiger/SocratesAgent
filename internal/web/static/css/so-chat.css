@@ -148,6 +148,12 @@
   display: block;
 }
 
+/* A chat whose account was deleted: "No account", with a warning sign. */
+.so-chat__account-none {
+  display: inline-flex;
+  color: var(--ds-error);
+}
+
 .so-chat__limits {
   display: inline-flex;
   flex-wrap: wrap;

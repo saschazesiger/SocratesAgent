@@ -1550,9 +1550,13 @@ function rowFacts(session, running = null, mcp = null) {
     facts.push(['MCP servers', mcpOn.map((s) => s.name + (s.transport === 'stdio' ? '' : ' (' + s.transport + ')')).join(' · ')]);
   }
   if (mcp && Array.isArray(mcp.problems) && mcp.problems.length) facts.push(['MCP left out', mcp.problems.join(' ')]);
-  const account = session.options?.account
-    ? accounts.labelOf(session.options.account) || session.options.account
-    : '';
+  // A chat whose account was deleted has none until one is chosen.
+  const removed = session.options?.account_removed;
+  const account = removed
+    ? 'None (' + removed + ' was deleted)'
+    : session.options?.account
+      ? accounts.labelOf(session.options.account) || session.options.account
+      : '';
   if (account || session.options?.auto_switch) {
     facts.push(['Account', [account, session.options?.auto_switch ? 'switches at a limit' : ''].filter(Boolean).join(' · ')]);
   }

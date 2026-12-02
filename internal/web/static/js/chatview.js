@@ -25,7 +25,7 @@ import { connectionSaidElsewhere, retryConnection } from './net.js';
 import { agentMarkHtml } from './logos.js';
 import * as harnesses from './harnesses.js';
 import * as accounts from './accounts.js';
-import { drawAccount, chooseAccount } from './accountpicker.js';
+import { drawAccount, chooseAccount, holdForAccount } from './accountpicker.js';
 import { newChat, apply, applyLive, busy, currentTodo, seenClient, compact, fill, touchPart, askWithdrawn, openAsks } from './chatfold.js';
 import { ChatStream, POLL_EVERY } from './chatstream.js';
 import { loadChat, saveChat } from './chatcache.js';
@@ -975,9 +975,12 @@ export function mountChat(ctx) {
   // when each renews.
   function drawSub() {
     const now = Date.now();
-    const accountId = chat.account || session.options?.account || '';
+    // A chat whose account was deleted has no limits to show until it has
+    // another one.
+    const removed = !!session.options?.account_removed;
+    const accountId = removed ? '' : chat.account || session.options?.account || '';
     const account = accountId ? accounts.byId(accountId) : null;
-    const windows = limitWindows(account);
+    const windows = removed ? [] : limitWindows(account);
     const limits = windows.map((w) => {
       const used = Math.max(0, Math.min(100, Math.round(w.resetsAt && w.resetsAt <= now ? 0 : w.used)));
       const left = w.resetsAt > now ? harnesses.untilReset({ resets_at: w.resetsAt }, now) : '';
@@ -2028,6 +2031,7 @@ export function mountChat(ctx) {
         sent: () => { stuck = true; schedule(); },
         changed: () => schedule(),
         error: (text) => sayError(text),
+        hold: () => holdForAccount(accountSlot),
       });
       const start = () => {
         stream = new ChatStream({ chatId: next.id, since: () => chat.lastSeq, onFrame, onStatus, lite: true });

@@ -695,6 +695,8 @@ export function mountComposer(host, ctx) {
       toast(notReadyWords(files));
       return;
     }
+    // A chat without an account keeps what was written until one is chosen.
+    if (ctx.hold && ctx.hold()) return;
     // A slash command the agent has goes to it as a command; anything else
     // that starts with a slash is passed on as text, which is what the CLI
     // would do with it typed at its own prompt.
