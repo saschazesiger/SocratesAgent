@@ -22,7 +22,7 @@ const $ = (id) => document.getElementById(id);
 // (--ds-chart-neutral).
 const SERIES = 4;
 
-const HARNESS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' };
+const HARNESS = { claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' };
 const MORE = '#more';
 
 const RANGES = [

@@ -2889,8 +2889,12 @@ async function openSessionMenu(anchor, id) {
     add('export', 'Download the conversation', 'download', () => exportChat(session));
     // Off unless asked for, per chat: at a limit the chat goes on with the
     // account that has the most left instead of stopping (REBUILD.md §4.3).
+    // An agent that never switches by itself (Antigravity) shows it only
+    // to turn it off.
     const on = !!session.options?.auto_switch;
-    add('auto-switch', 'Switch accounts at a limit', '', () => setAutoSwitch(session, !on), on, 'menuitemcheckbox');
+    if (on || accounts.switchesAtLimit(session.harness)) {
+      add('auto-switch', 'Switch accounts at a limit', '', () => setAutoSwitch(session, !on), on, 'menuitemcheckbox');
+    }
     // On unless switched off, per chat: a turn stopped by a limit goes on
     // by itself once the limit has renewed, and a failed one is tried again
     // with a backoff (server retry.go).

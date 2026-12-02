@@ -92,7 +92,7 @@ const WINDOW_SIZE_HINTS = {
   largest: 'The window is as large as the biggest viewer, and smaller viewers pan over it.',
 };
 
-const HARNESS_ORDER = ['shell', 'claude', 'codex', 'opencode', 'vscode'];
+const HARNESS_ORDER = ['shell', 'claude', 'codex', 'opencode', 'antigravity', 'vscode'];
 
 // The Remote access card (cloudflare.js), once the page has loaded.
 let remote = null;
@@ -112,8 +112,10 @@ function setPath(object, path, value) {
 // The effort levels each program's flag accepts. Neither list is the other:
 // --effort rejects "minimal", and Codex does not validate its value at all, so
 // a typo there would reach the model as configuration and be ignored.
+// Antigravity's models report theirs, low to xhigh.
 const CLAUDE_EFFORTS = ['', 'low', 'medium', 'high', 'xhigh', 'max'];
 const CODEX_EFFORTS = ['', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+const ANTIGRAVITY_EFFORTS = ['', 'low', 'medium', 'high', 'xhigh'];
 
 // What a program's card offers, besides the binary path and the model short
 // list that every card has. A session started without a choice of its own gets
@@ -136,6 +138,12 @@ const OPTIONS = {
   opencode: [
     { key: 'default_model', label: 'Default model', type: 'model',
       hint: 'provider/model. A session started without a model of its own uses this one.' },
+  ],
+  antigravity: [
+    { key: 'default_model', label: 'Default model', type: 'model',
+      hint: 'A session started without a model of its own uses this one.' },
+    { key: 'default_effort', label: 'Default effort', type: 'select', values: ANTIGRAVITY_EFFORTS,
+      hint: 'Empty leaves Antigravity on its own default.' },
   ],
 };
 
@@ -526,7 +534,7 @@ function syncModelPickers() {
 
 /* ------------------------------------------------------------- workspace */
 
-// The default program is one choice of five, each with its mark: radio
+// The default program is one choice of six, each with its mark: radio
 // chips, which keep the choice in the form and the tab order.
 function renderDefaultHarness() {
   const host = $('defaultHarness');
@@ -592,8 +600,10 @@ function renderAccounts() {
         renderAccounts();
       },
     }, iconEl('plus', 16), (/^[aeiou]/i.test(harnesses.label(agentId)) ? 'Add an ' : 'Add a ') + harnesses.label(agentId) + ' account');
+    const note = accounts.AGENT_NOTES[agentId];
     return el('section', { class: 'so-account-group', 'data-agent': agentId, 'aria-label': harnesses.label(agentId) },
       el('h3', { class: 'so-account-group__title' }, agentMark(agentId, 20), el('span', { text: harnesses.label(agentId) })),
+      note ? el('div', { class: 'ds-alert', 'data-note': agentId }, iconEl('info', 20), el('span', { class: 'ds-alert__text', text: note })) : null,
       rows, add);
   }));
 }
@@ -1011,7 +1021,7 @@ function cleanVersion(text) {
 function harnessLabel(id) {
   const found = harnesses.list().find((h) => h.id === id);
   if (found) return found.label;
-  return { vscode: 'VS Code', shell: 'Shell', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode' }[id] || id;
+  return { vscode: 'VS Code', shell: 'Shell', claude: 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity' }[id] || id;
 }
 
 function optionPath(id, key) { return 'harnesses.' + id + '.' + key; }
@@ -1855,6 +1865,7 @@ const CHECK_MARKS = {
   'Claude Code': 'claude', 'Claude Code state': 'claude',
   Codex: 'codex', 'Codex state': 'codex',
   OpenCode: 'opencode', 'OpenCode state': 'opencode',
+  Antigravity: 'antigravity',
   Shell: 'shell',
 };
 

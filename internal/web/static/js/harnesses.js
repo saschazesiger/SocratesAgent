@@ -1112,8 +1112,8 @@ export function settingsForm(options = {}) {
     const list = isChat(pick.harness) ? accounts.forAgent(pick.harness) : [];
     accountField.hidden = !isChat(pick.harness);
     accountRow.hidden = !list.length;
-    // Switching needs somewhere to switch to.
-    autoSwitchField.hidden = list.length < 2;
+    // Switching needs somewhere to switch to, and an agent that may switch.
+    autoSwitchField.hidden = list.length < 2 || !accounts.switchesAtLimit(pick.harness);
     if (autoSwitchField.hidden) {
       pick.autoSwitch = false;
       autoSwitchInput.checked = false;

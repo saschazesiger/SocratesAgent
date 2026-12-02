@@ -10,9 +10,11 @@
 // in (theme.css holds the colours, so-shared.css applies them by data-agent):
 // Claude's starburst (Anthropic), the OpenAI knot that Codex ships under, and
 // OpenCode's bracketed square. Shell has no product behind it, so it gets
-// the oldest mark there is - a prompt and a cursor. An id this file has not
-// heard of gets a neutral tile with its initial, so a new one never renders as
-// a broken image.
+// the oldest mark there is - a prompt and a cursor. Antigravity gets a glyph
+// of Socrates' own rather than Google's artwork: two chevrons rising off a
+// point, in the text's colour. An id this file has not heard of gets a
+// neutral tile with its initial, so a new one never renders as a broken
+// image.
 
 import { el } from './api.js';
 import { esc } from './ui.js';
@@ -67,6 +69,17 @@ const MARKS = {
       'M18 19.5H6V4.5h12v15zM15 7.5H9v9h6v-9z',
     ],
     inner: 'M15 10.5v6H9v-6h6z',
+  },
+  antigravity: {
+    name: 'Antigravity',
+    viewBox: '0 0 24 24',
+    // Not Google's mark: two chevrons rising off a point, drawn here, in
+    // the colour of the text around it.
+    paths: [
+      'M12 2.6 19.8 10.4 17.9 12.3 12 6.4 6.1 12.3 4.2 10.4z',
+      'M12 8.6 19.8 16.4 17.9 18.3 12 12.4 6.1 18.3 4.2 16.4z',
+      'M12 19.4a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z',
+    ],
   },
 };
 

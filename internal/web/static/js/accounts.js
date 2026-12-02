@@ -65,7 +65,7 @@ export function onChange(listener) {
 export function all() { return cached.accounts; }
 
 /** agents is every agent an account can belong to. */
-export function agents() { return cached.agents && cached.agents.length ? cached.agents : ['claude', 'codex', 'opencode']; }
+export function agents() { return cached.agents && cached.agents.length ? cached.agents : ['claude', 'codex', 'opencode', 'antigravity']; }
 
 /** forAgent is an agent's accounts, in order. */
 export function forAgent(agent) { return cached.accounts.filter((a) => a.agent === agent); }
@@ -273,9 +273,9 @@ function originWords(origin) {
 
 /* ----------------------------------------------------------------- signing in */
 
-// signIn runs an account's sign-in to its end: the page Claude Code's own
-// sign-in shows and the code it gives, Codex's device code, OpenCode's own
-// TUI in a Shell terminal (the page goes there), or nothing for the
+// signIn runs an account's sign-in to its end: the page Claude Code's or
+// Antigravity's own sign-in shows and the code it gives, Codex's device
+// code, OpenCode's own TUI in a Shell terminal (the page goes there), or nothing for the
 // scripted agent. It answers true when the account is signed in (or the
 // terminal was opened), false otherwise.
 export async function signIn(account, opener) {
@@ -302,6 +302,10 @@ export async function signIn(account, opener) {
   return flowDialog(account, flow, opener);
 }
 
+// The agents whose sign-in page shows a code to paste back here, which is
+// handed to the agent's own sign-in on this machine.
+const PASTES_CODE = ['claude', 'antigravity'];
+
 // flowDialog shows a sign-in under way and follows it to its end: the page
 // to open and the code to type there, or the code the page shows to paste
 // here.
@@ -311,8 +315,8 @@ function flowDialog(account, first, opener) {
   const next = el('button', { class: 'ds-btn ds-btn--filled', type: 'button', hidden: true, text: 'Continue' });
   const { dialog, shown } = openDialog({
     title: 'Sign in to ' + account.label,
-    body: account.agent === 'claude'
-      ? 'Claude Code signs in with its own page. Your password stays there; the code it shows is handed to Claude Code on this machine.'
+    body: PASTES_CODE.includes(account.agent)
+      ? harnesses.label(account.agent) + ' signs in with its own page. Your password stays there; the code it shows is handed to ' + harnesses.label(account.agent) + ' on this machine.'
       : harnesses.label(account.agent) + ' signs in with its own page. Nothing you type there reaches Socrates.',
     field: content, actions: [cancel, next], opener,
   });
@@ -414,6 +418,21 @@ function flowDialog(account, first, opener) {
 
 /* ----------------------------------------------------------- adding an account */
 
+// AGENT_NOTES is what an agent's accounts come with as a rule of their own:
+// the Accounts card says it above the agent's accounts, and the add-account
+// dialog under the agents when the agent is picked.
+export const AGENT_NOTES = {
+  antigravity: 'Google’s terms allow one person’s own Google account per Antigravity login. '
+    + 'Socrates never moves an Antigravity chat to another Google account by itself.',
+};
+
+/**
+ * switchesAtLimit says whether a chat of an agent may be moved to another of
+ * its accounts by itself at a limit: never an Antigravity chat, whose login
+ * is one person's own Google account.
+ */
+export function switchesAtLimit(agent) { return agent !== 'antigravity'; }
+
 /**
  * addAccountDialog asks for a new account - its agent, a subscription or an
  * API key, its name, and the key - adds it, and signs a subscription in
@@ -438,8 +457,8 @@ export function addAccountDialog(opener, agent = '') {
 
   function draw() {
     const key = pick.kind === 'api_key';
-    morph(content, html`<fieldset class="ds-field" data-ds-key="agent"><legend class="ds-field__label">Agent</legend><div class="ds-chips">${choices.map((a) => html`<label class="ds-chip" data-ds-key="${'agent-' + a}"><input class="ds-chip__input" type="radio" name="accountAgent" value="${a}"><span class="ds-chip__body">${raw(icon('check', 18, 'ds-chip__check'))}<span>${harnesses.label(a)}</span></span></label>`)}</div></fieldset><fieldset class="ds-field" data-ds-key="kind"><legend class="ds-field__label">Kind</legend><div class="ds-chips">${Object.entries(KIND_WORDS).map(([value, label]) => html`<label class="ds-chip" data-ds-key="${'kind-' + value}"><input class="ds-chip__input" type="radio" name="accountKind" value="${value}"><span class="ds-chip__body">${raw(icon('check', 18, 'ds-chip__check'))}<span>${label}</span></span></label>`)}</div><small class="ds-field__hint">${key ? 'The key is kept encrypted on this machine and is never shown again.' : 'You sign in with the agent’s own page once the account is added.'}</small></fieldset><div class="ds-field" data-ds-key="label"><label class="ds-field__label" for="accountLabel">Name</label><input class="ds-input" id="accountLabel" type="text" maxlength="40" placeholder="Work" autocomplete="off"${focusName ? raw(' autofocus') : ''} enterkeyhint="${key ? 'next' : 'done'}"></div>${
-      key ? html`<div class="ds-field" data-ds-key="key"><label class="ds-field__label" for="accountKey">API key</label><input class="ds-input" id="accountKey" type="password" autocomplete="off" spellcheck="false" enterkeyhint="${pick.agent === 'opencode' ? 'next' : 'done'}"></div>` : ''
+    morph(content, html`<fieldset class="ds-field" data-ds-key="agent"><legend class="ds-field__label">Agent</legend><div class="ds-chips">${choices.map((a) => html`<label class="ds-chip" data-ds-key="${'agent-' + a}"><input class="ds-chip__input" type="radio" name="accountAgent" value="${a}"><span class="ds-chip__body">${raw(icon('check', 18, 'ds-chip__check'))}<span>${harnesses.label(a)}</span></span></label>`)}</div>${AGENT_NOTES[pick.agent] ? html`<small class="ds-field__hint" data-ds-key="agent-note">${AGENT_NOTES[pick.agent]}</small>` : ''}</fieldset><fieldset class="ds-field" data-ds-key="kind"><legend class="ds-field__label">Kind</legend><div class="ds-chips">${Object.entries(KIND_WORDS).map(([value, label]) => html`<label class="ds-chip" data-ds-key="${'kind-' + value}"><input class="ds-chip__input" type="radio" name="accountKind" value="${value}"><span class="ds-chip__body">${raw(icon('check', 18, 'ds-chip__check'))}<span>${label}</span></span></label>`)}</div><small class="ds-field__hint">${key ? 'The key is kept encrypted on this machine and is never shown again.' : 'You sign in with the agent’s own page once the account is added.'}</small></fieldset><div class="ds-field" data-ds-key="label"><label class="ds-field__label" for="accountLabel">Name</label><input class="ds-input" id="accountLabel" type="text" maxlength="40" placeholder="Work" autocomplete="off"${focusName ? raw(' autofocus') : ''} enterkeyhint="${key ? 'next' : 'done'}"></div>${
+      key ? html`<div class="ds-field" data-ds-key="key"><label class="ds-field__label" for="accountKey">API key</label><input class="ds-input" id="accountKey" type="password" autocomplete="off" spellcheck="false" enterkeyhint="${pick.agent === 'opencode' ? 'next' : 'done'}">${pick.agent === 'antigravity' ? html`<small class="ds-field__hint">A Gemini API key.</small>` : ''}</div>` : ''
     }${
       key && pick.agent === 'opencode' ? html`<div class="ds-field" data-ds-key="provider"><label class="ds-field__label" for="accountProvider">Provider</label><input class="ds-input" id="accountProvider" type="text" placeholder="openrouter" autocomplete="off" spellcheck="false" list="accountProviders" enterkeyhint="done"><datalist id="accountProviders">${providerIds().map((p) => html`<option value="${p}"></option>`)}</datalist><small class="ds-field__hint">The OpenCode provider the key is for.</small></div>` : ''
     }`);
