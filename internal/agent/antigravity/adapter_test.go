@@ -169,6 +169,48 @@ func TestLimitHolds(t *testing.T) {
 	}
 }
 
+// TestErrorsInTheAnswer: an error agy writes into the answer, ending the
+// turn as if it were one, is the turn's failure - a refused key, a quota -
+// and not the model's words; what the model said before it stays.
+func TestErrorsInTheAnswer(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/badkey")
+	if got := r.waitTurns(1); got[0] != agent.OutcomeFailed {
+		t.Fatalf("outcomes %v", got)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		if p.LastTurn.Error != "API key not valid. Please pass a valid API key. (INVALID_ARGUMENT)" {
+			t.Fatalf("the failure %q", p.LastTurn.Error)
+		}
+		if findPart(p, func(part *agent.Part) bool { return strings.Contains(part.Text, "executor") }) != nil {
+			t.Fatal("the error is in the answer")
+		}
+	})
+	if n := r.rec.count(agent.TypeError, func(ev agent.Event) bool { return ev.Code == agent.ErrorAuth }); n != 1 {
+		t.Fatalf("%d auth errors", n)
+	}
+	r.send("/quota")
+	if got := r.waitTurns(2); got[1] != agent.OutcomeLimited {
+		t.Fatalf("outcomes %v", got)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		if !strings.HasPrefix(p.LastTurn.Error, "Resource has been exhausted") || !strings.HasSuffix(p.LastTurn.Error, "(RESOURCE_EXHAUSTED)") {
+			t.Fatalf("the limit %q", p.LastTurn.Error)
+		}
+		if left := time.Until(time.Unix(p.LastTurn.RenewsAt, 0)); left < 89*time.Minute || left > 90*time.Minute {
+			t.Fatalf("renews in %s", left)
+		}
+	})
+	if got := r.lastText(); got != "Working on it." {
+		t.Fatalf("the words before it: %q", got)
+	}
+	r.send("hello again")
+	if got := r.waitTurns(3); got[2] != agent.OutcomeCompleted {
+		t.Fatalf("outcomes %v", got)
+	}
+}
+
 // TestErrors: a failed prompt, a refused sign-in, and agy dying mid-turn.
 func TestErrors(t *testing.T) {
 	r := newRig(t)
@@ -397,9 +439,16 @@ func TestAPIKey(t *testing.T) {
 	if err := r.start(r.spec("")); err == nil || !strings.Contains(err.Error(), "Authentication required") {
 		t.Fatalf("no login: %v", err)
 	}
+	// agy takes any key; Google refuses a bad one at the first turn, and the
+	// account is told to replace it.
 	r.env = append(r.env, KeyEnv+"=bad-key")
-	if err := r.start(r.spec("")); err == nil || !strings.Contains(err.Error(), "API key") {
-		t.Fatalf("bad key: %v", err)
+	r.mustStart("")
+	r.send("hi")
+	if got := r.waitTurns(1); got[0] != agent.OutcomeFailed {
+		t.Fatalf("bad key: %v", got)
+	}
+	if n := r.rec.count(agent.TypeError, func(ev agent.Event) bool { return ev.Code == agent.ErrorAuth }); n != 1 {
+		t.Fatalf("%d auth errors", n)
 	}
 	r.env = append(r.env, KeyEnv+"=good-key")
 	r.mustStart("")

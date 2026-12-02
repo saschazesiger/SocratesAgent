@@ -38,6 +38,9 @@ type server struct {
 	waiting  map[string]chan rpcMsg
 	sessions map[string]*session
 	apiKey   bool
+	// badKey is a key agy took and Google will refuse: agy 1.5.22 takes
+	// any key at authenticate, and the first turn fails.
+	badKey bool
 }
 
 // session is one conversation, kept on disk as agy keeps its own.
@@ -219,12 +222,12 @@ func (s *server) request(m rpcMsg) {
 		}
 		_ = json.Unmarshal(m.Params, &p)
 		key, _ := p.Meta["api-key"].(string)
-		if p.MethodID != "gemini-api-key" || key == "" || key == "bad-key" {
-			s.fail(m.ID, -32000, "API key not valid. Please pass a valid API key.")
+		if p.MethodID != "gemini-api-key" || key == "" {
+			s.fail(m.ID, -32602, "Invalid params")
 			return
 		}
 		s.mu.Lock()
-		s.apiKey = true
+		s.apiKey, s.badKey = true, key == "bad-key"
 		s.mu.Unlock()
 		s.reply(m.ID, map[string]any{})
 	case "session/new", "session/load", "session/resume":
@@ -373,7 +376,14 @@ func (s *server) prompt(m rpcMsg) {
 	}
 	t := &turn{s: s, sess: sess, user: text.String()}
 	sess.History = append(sess.History, entry{Role: "user", Text: t.user})
-	stop, errMsg := t.play(lastLine(t.user), extras)
+	s.mu.Lock()
+	bad := s.badKey
+	s.mu.Unlock()
+	script := lastLine(t.user)
+	if bad {
+		script = "/badkey"
+	}
+	stop, errMsg := t.play(script, extras)
 	sess.History = append(sess.History, entry{Role: "assistant", Text: t.said.String()})
 	s.save(sess)
 	if errMsg != "" {
@@ -560,6 +570,16 @@ func (t *turn) play(text string, extras []string) (string, string) {
 	case "/limit":
 		t.say("Starting… ")
 		return "", "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Your quota will reset after 2h0m0s."
+	case "/badkey":
+		// agy 1.5.22 writes a backend error into the answer and ends the
+		// turn as if it were one.
+		t.say("\n⚠ agent executor error: generating and executing: Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo reason:API_KEY_INVALID]]")
+		return "end_turn", ""
+	case "/quota":
+		t.say("Working on it.")
+		t.say("\n⚠ agent executor error: generating and executing: Error 429, Message: Resource has been exhausted (e.g. check quota). Your quota will reset after 1h30m0s., ")
+		t.say("Status: RESOURCE_EXHAUSTED, Details: []")
+		return "end_turn", ""
 	case "/fail":
 		return "", "Internal error: the model backend failed"
 	case "/auth":

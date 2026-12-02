@@ -43,6 +43,9 @@ type turnState struct {
 	// seconds, when agy said (0 when not).
 	renews  int64
 	failure string
+	// agentErr is the error agy wrote into the answer instead of failing
+	// the prompt ("⚠ agent executor error: ..."), with what followed it.
+	agentErr strings.Builder
 	usage   agent.Usage
 	cost    float64
 	model   string
@@ -180,6 +183,8 @@ func (a *Adapter) prompt(p *process, session string, t *turnState, blocks []cont
 	switch {
 	case err != nil:
 		a.failLocked(t, err)
+	case t.agentErr.Len() > 0 && res.StopReason != "cancelled":
+		a.failLocked(t, errors.New(strings.TrimSpace(t.agentErr.String())))
 	case res.StopReason == "cancelled":
 		t.cancelled = true
 	case res.StopReason == "refusal":
@@ -208,20 +213,39 @@ func (a *Adapter) prompt(p *process, session string, t *turnState, blocks []cont
 // failLocked records why a prompt failed: a limit, a refused sign-in, or
 // anything else.
 func (a *Adapter) failLocked(t *turnState, err error) {
+	said := backendMessage(err.Error())
 	switch {
 	case errors.Is(err, errClosed):
 		t.failure = "The Antigravity CLI exited" + lastWords(a.proc)
 	case isLimitError(err):
 		t.limited = true
-		t.failure = err.Error()
+		t.failure = said
 		t.renews = renewsAt(err.Error(), time.Now())
 	case isAuthError(err):
-		t.failure = err.Error()
+		t.failure = said
 		a.out.Emit(agent.Event{Type: agent.TypeError, Code: agent.ErrorAuth,
-			Text: "The sign-in was refused: " + err.Error() + ". Sign in again in Admin → Accounts."})
+			Text: "The sign-in was refused: " + strings.TrimSuffix(said, ".") + ". Sign in again in Admin → Accounts."})
 	default:
-		t.failure = err.Error()
+		t.failure = said
 	}
+}
+
+// executorError is how agy marks an error of the model's backend that it
+// writes into the answer (and then ends the turn as if it were one):
+// "⚠ agent executor error: generating and executing: Error 400, Message: API
+// key not valid. ..., Status: INVALID_ARGUMENT, Details: [...]" (1.5.22).
+const executorError = "⚠ agent executor error:"
+
+// backendWords picks the message and status out of a Google API error.
+var backendWords = regexp.MustCompile(`Message: (.+?), Status: ([A-Z_]+)`)
+
+// backendMessage is an error as the person reads it: a Google API error's
+// message and status, without its details; anything else as it is.
+func backendMessage(msg string) string {
+	if m := backendWords.FindStringSubmatch(msg); m != nil {
+		return strings.TrimSpace(m[1]) + " (" + m[2] + ")"
+	}
+	return strings.TrimSpace(msg)
 }
 
 // endTurnLocked closes the running turn: what streams is ended, the

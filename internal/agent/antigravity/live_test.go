@@ -197,6 +197,28 @@ func TestLiveAntigravity(t *testing.T) {
 	if err := r.start(r.spec("00000000-1111-2222-3333-444444444444")); err == nil || !strings.Contains(err.Error(), agent.ErrConversationNotFound.Error()) {
 		t.Fatalf("unknown session: %v", err)
 	}
+
+	// 9. An API key Google refuses, on an account folder with no login: agy
+	// takes it, and the first turn fails as a refused sign-in.
+	keyHome := filepath.Join(data, "keyaccount")
+	if err := PrepareHome(keyHome, filepath.Join(data, "shared")); err != nil {
+		t.Fatal(err)
+	}
+	r.home = keyHome
+	r.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8", HomeEnv + "=" + keyHome,
+		KeyEnv + "=AIzaSyNOT-A-REAL-KEY-socrates-live-test"}
+	if err := r.start(r.spec("")); err != nil {
+		t.Fatalf("start on a key: %v", err)
+	}
+	r.send("Reply with OK.")
+	if o := wait(1); o != agent.OutcomeFailed {
+		t.Fatalf("the turn on a bad key: %s", o)
+	}
+	if n := r.rec.count(agent.TypeError, func(ev agent.Event) bool { return ev.Code == agent.ErrorAuth }); n != 1 {
+		t.Fatalf("%d auth errors on a bad key", n)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) { t.Logf("bad key: %s", p.LastTurn.Error) })
+	_ = r.a.Park(context.Background())
 }
 
 // writeFakeMCP writes a stdio MCP server with ask_user and list_chats that

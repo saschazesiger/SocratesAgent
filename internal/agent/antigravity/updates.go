@@ -132,6 +132,20 @@ func (a *Adapter) chunkLocked(t *turnState, kind string, raw json.RawMessage) {
 		if c.Text == "" {
 			return
 		}
+		if kind == agent.PartText {
+			// An error agy writes into the answer is the turn's failure, not
+			// the model's words: it and all that follows it.
+			if t.agentErr.Len() > 0 {
+				t.agentErr.WriteString(c.Text)
+				return
+			}
+			if i := strings.Index(c.Text, executorError); i >= 0 {
+				t.agentErr.WriteString(c.Text[i+len(executorError):])
+				if c.Text = c.Text[:i]; strings.TrimSpace(c.Text) == "" {
+					return
+				}
+			}
+		}
 		if t.open == "" || t.openKind != kind {
 			a.out.Emit(a.closeOpenLocked(t, true)...)
 			t.open, t.openKind = t.partID(), kind
