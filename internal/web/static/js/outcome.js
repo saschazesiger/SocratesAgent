@@ -43,6 +43,11 @@ export const TASKS_ICON = 'waiting';
 // done check, which would say there is nothing left.
 export const RECURRING_ICON = 'repeat';
 
+// The mark of a chat whose subagents work on (subagents.go): its turn is
+// over, and a subagent it started still runs or its report is still to
+// come - the robot of the subagents' fold, not the done check.
+export const SUBAGENTS_ICON = 'bot';
+
 // The mark of a chat its account's usage limit stopped: a person struck
 // through, in red. It stands still until somebody switches the account,
 // writes, or the limit renews and the chat goes on by itself, so it takes the
@@ -75,6 +80,7 @@ export function limitLine(limit, now = Date.now()) {
 function glyphFor(kind) {
   if (kind === 'limited') return LIMIT_ICON;
   if (kind === 'recurring') return RECURRING_ICON;
+  if (kind === 'subagents') return SUBAGENTS_ICON;
   return kind === 'tasks' ? TASKS_ICON : OUTCOME_ICON[kind] || '';
 }
 

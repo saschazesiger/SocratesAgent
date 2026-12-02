@@ -29,6 +29,19 @@ async function until(fn, timeout = 30000) {
 }
 
 const FOLD = '#chat .so-footfold[data-kind="subagents"]';
+
+// rowMark is the kind on the corner of a chat's row in the sidebar and the
+// words of its mark, once they are the subagent mark with words that match
+// `words` (a pattern's source), or, when `words` is '', once the chat is at
+// rest (no ring) without it.
+const rowMark = (page, id, words, timeout = 20000) => page.waitForFunction(([chat, src]) => {
+  const badge = document.querySelector(`#sessionList .so-row[data-id="${chat}"] .so-mark__badge`);
+  const tip = document.querySelector(`#sessionList .so-row[data-id="${chat}"] .so-mark`)?.dataset.tip || '';
+  const kind = badge ? badge.dataset.kind : '';
+  const ring = document.querySelector(`#sessionList .so-row[data-id="${chat}"] .so-mark`)?.dataset.ring || '';
+  const marked = kind === 'subagents' || /Subagent/.test(tip);
+  return (src ? marked && new RegExp(src).test(tip) : !marked && !ring) ? { kind, tip } : null;
+}, [id, words], { timeout }).then((h) => h.jsonValue(), () => null);
 const foldText = (page) => page.$eval(FOLD, (n) => n.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
 const textOf = (page, sel, timeout = 30000) => page.waitForFunction((q) => {
   const n = document.querySelector(q);
@@ -122,6 +135,9 @@ export async function subagents() {
     const answered = await page.waitForFunction(() => /you said: ## Plan for the API/.test(document.querySelector('#chat .so-chat__log')?.innerText || ''),
       null, { timeout: 30000 }).then(() => true, () => false);
     ok(answered, 'the chat’s agent takes the report up');
+    // With the report in, nothing goes on for it: no subagent mark.
+    const after = await rowMark(page, chat, '');
+    ok(!!after, 'with the report in, the chat’s row wears no subagent mark', JSON.stringify(after));
 
     // A second subagent works long; the person stops it from the fold.
     await tell(s, chat, '/calltool start_subagent ' + JSON.stringify({ title: 'Long audit', prompt: 'Audit every handler.\n/do /sleep 300' }));
@@ -134,6 +150,29 @@ export async function subagents() {
       return /2 subagents/.test(text) && /Long audit/.test(text) && /Running for/.test(text) ? text : null;
     }, FOLD, { timeout: 20000 }).then((h) => h.jsonValue(), () => '');
     ok(!!two, 'the fold lists both', two || await foldText(page));
+
+    // The chat's turn is over while the subagent works on: its row and its
+    // card on Home wear the subagent mark and say so, not the done check.
+    const marked = await rowMark(page, chat, '^Subagent “Long audit” running');
+    ok(!!marked, 'at rest while its subagent runs, the chat’s row wears the subagent mark and says it', JSON.stringify(marked));
+    await page.evaluate(() => { location.hash = '#home'; });
+    const tile = await page.waitForFunction(() => {
+      const all = [...document.querySelectorAll('#home *')].find((n) => n.children.length === 0 && n.textContent.trim() === 'Background tasks');
+      const box = all && all.closest('button, a, [role="button"], .ds-card');
+      const text = box ? box.innerText.replace(/\s+/g, ' ').trim() : '';
+      return /Background tasks 1 /.test(text) ? text : null;
+    }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
+    ok(/Background tasks 1 Release prep/.test(tile), 'Home counts the chat with the background work', tile);
+    await page.locator('#home button', { hasText: /^All$/ }).first().click();
+    const homeCard = await page.waitForFunction((id) => {
+      const n = document.querySelector(`.so-home__card[data-id="${id}"]`);
+      const badge = n && n.querySelector('.so-mark__badge');
+      return n && badge && badge.dataset.kind === 'subagents' ? n.innerText.replace(/\s+/g, ' ').trim() : null;
+    }, chat, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
+    ok(/Subagent “Long audit” running/.test(homeCard), 'Home shows the chat with the subagent mark and its subagent', homeCard);
+    await shot(page, 'subagents-home');
+    await openChat(page, chat);
+    await openFold(page);
     // Its job is under way before it is stopped.
     await until(async () => {
       const r = await s.context.request.get(s.url + '/api/chats/' + encodeURIComponent(second.child));
@@ -154,6 +193,8 @@ export async function subagents() {
     }, null, { timeout: 30000 }).then((h) => h.jsonValue(), () => '');
     ok(/The person stopped it/.test(word) && !/The subagent “Long audit”/.test(word),
       'the chat hears of it as a line from the subagent, in Socrates’ words', word.slice(0, 200));
+    const unmarked = await rowMark(page, chat, '');
+    ok(!!unmarked, 'stopped, and its word delivered, the subagent mark goes', JSON.stringify(unmarked));
 
     // Neither subagent is a row, in the sidebar or on Home.
     const rows = await page.$$eval('#sessionList .so-row', (list) => list.map((n) => n.dataset.id));

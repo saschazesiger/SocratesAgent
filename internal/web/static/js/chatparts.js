@@ -1861,6 +1861,42 @@ export function recurringFold(tasks, { open = false, now = Date.now() } = {}) {
   });
 }
 
+/**
+ * subagentsOf is the work a chat's subagents (the row's `subagents`) still
+ * do for it in the background: the ones that run, and the ones whose report
+ * has not reached its agent yet - null when there is none. The sidebar and
+ * Home wear it instead of the done check while the chat is at rest.
+ */
+export function subagentsOf(session) {
+  const subs = ((session && session.subagents) || []).filter((a) => a.state === 'running' || !a.delivered);
+  if (!subs.length) return null;
+  const running = subs.filter((a) => a.state === 'running');
+  const since = running.map((a) => Number(a.turn_at) || 0).filter(Boolean);
+  return { subs, running, since: since.length ? Math.min(...since) : 0 };
+}
+
+/**
+ * subagentLine is that in one line: "Subagent “Plan the API” running ·
+ * 3 min", "2 subagents running", "Subagent “Plan the API” done · report on
+ * its way".
+ */
+export function subagentLine(s, now = Date.now()) {
+  if (!s) return '';
+  if (s.subs.length === 1) {
+    const a = s.subs[0];
+    const what = 'Subagent “' + a.title + '”';
+    if (a.state !== 'running') return what + ' ' + ((SUB_END[a.state] || [a.state])[0] || '').toLowerCase() + ' · report on its way';
+    const minutes = s.since ? Math.floor((now - s.since) / 60000) : 0;
+    if (minutes < 1) return what + ' running';
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return what + ' running · ' + (h ? h + ' h' + (m ? ' ' + m + ' min' : '') : m + ' min');
+  }
+  if (!s.running.length) return s.subs.length + ' subagent reports on their way';
+  const waiting = s.subs.length - s.running.length;
+  return count(s.running.length, 'subagent', 'subagents') + ' running' + (waiting ? ' · ' + count(waiting, 'report', 'reports') + ' on the way' : '');
+}
+
 // How a subagent (the server's subagents.go) that no longer runs ended, in
 // words and a tone.
 const SUB_END = { done: ['Done', 'success'], failed: ['Failed', 'error'], stopped: ['Stopped', 'warning'] };

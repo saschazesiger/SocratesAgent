@@ -163,7 +163,7 @@ body[data-stale] .so-mark[data-ring="busy"]::after {
 .so-mark__badge[data-kind="needs_input"] { --so-outcome: var(--ds-warning); }
 .so-mark__badge[data-kind="blocked"] { --so-outcome: var(--ds-error); }
 .so-mark__badge[data-kind="error"] { --so-outcome: var(--ds-error); }
-.so-mark__badge:is([data-kind="tasks"], [data-kind="checking"], [data-kind="recurring"]) { --so-outcome: var(--ds-primary); }
+.so-mark__badge:is([data-kind="tasks"], [data-kind="checking"], [data-kind="recurring"], [data-kind="subagents"]) { --so-outcome: var(--ds-primary); }
 /* A chat its account's usage limit stopped: red, as anything stuck is. */
 .so-mark__badge[data-kind="limited"] { --so-outcome: var(--ds-error); }
 

@@ -54,6 +54,7 @@ import { setVoiceKey, voiceKey, onVoiceKey, keyMissing, setTtsKey } from './voic
 import { explainNoKey } from './dictate.js';
 import { mountChat } from './chatview.js';
 import { recurringOf, recurringLine } from './tasks.js';
+import { subagentsOf, subagentLine } from './chatparts.js';
 import { chatOutbox, queueCommand, settled, forgetAllSent } from './chatoutbox.js';
 import { openChatAsks, askDialogOpen, closeAskDialog, refreshAskDialog } from './askdialog.js';
 import { mountChatTests } from './chattests.js';
@@ -1471,16 +1472,20 @@ function rowHtml(session) {
   const limit = live && !busy && !waiting ? limitOf(state.digests.get(id)) : null;
   if (limit) word = limitLine(limit);
   const ring = busy ? 'busy' : waiting ? 'waiting' : '';
-  // A chat at rest whose recurring task runs on wears the task's mark, not
-  // the done check: work it handed over goes on. A verdict that asks
+  // A chat at rest whose subagents or recurring task work on wears their
+  // mark, not the done check: work it handed over goes on. A running
+  // subagent is the more immediate of the two. A verdict that asks
   // something of the person (work left, a question, stuck) still wins.
-  const recurring = live && !busy && !waiting && !limit && !judging && !tasks && status !== 'done'
-    && (!kind || kind === 'complete') ? recurringOf(session) : null;
-  if (recurring) word = recurringLine(recurring);
+  const resting = live && !busy && !waiting && !limit && !judging && !tasks && status !== 'done'
+    && (!kind || kind === 'complete');
+  const subagents = resting ? subagentsOf(session) : null;
+  const recurring = resting && !subagents ? recurringOf(session) : null;
+  if (subagents) word = subagentLine(subagents);
+  else if (recurring) word = recurringLine(recurring);
   // The corner: the limit a chat stopped at, else the verdict once it is in,
   // else the hourglass of background work or of a verdict being read.
-  const badge = limit ? 'limited' : recurring ? 'recurring' : kind || (judging ? 'checking' : tasks ? 'tasks' : '');
-  const badgeIcon = limit || kind || recurring ? outcomeIconHtml(badge, 16) : badge ? TASKS_SVG : '';
+  const badge = limit ? 'limited' : subagents ? 'subagents' : recurring ? 'recurring' : kind || (judging ? 'checking' : tasks ? 'tasks' : '');
+  const badgeIcon = limit || kind || recurring || subagents ? outcomeIconHtml(badge, 16) : badge ? TASKS_SVG : '';
   const unread = !!act && !!act.unread && !attached;
 
   return html`<div class="so-row ds-drawer__row" data-ds-key="${'row:' + id}" data-id="${id}" data-status="${status}"${unread ? html` data-unread` : ''}><a class="ds-drawer__item so-row__open" href="${'#' + id}"${attached ? html` aria-current="page"` : ''}><span class="so-mark" data-tip="${word}"${ring ? html` data-ring="${ring}"` : ''}>${raw(agentMarkHtml(session.harness, 20))}${
