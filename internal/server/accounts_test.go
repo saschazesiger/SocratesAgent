@@ -155,15 +155,8 @@ func TestAccountsAreManagedAndTheirKeysNeverShown(t *testing.T) {
 		t.Fatalf("the order did not hold: %+v", list)
 	}
 
-	// An account a chat runs on stays; once the chat is gone, it goes with
-	// its folder.
-	id := c.chatOn(t, sub, false)
-	if code, raw := c.rawCall(t, "DELETE", "/api/accounts/"+sub, nil); code != http.StatusConflict {
-		t.Fatalf("deleting an account in use: %d %s", code, raw)
-	}
-	if code, raw := c.rawCall(t, "DELETE", "/api/sessions/"+id, nil); code != http.StatusOK {
-		t.Fatalf("delete the chat: %d %s", code, raw)
-	}
+	// An account goes with its folder, whatever chat runs on it
+	// (TestADeletedAccountLeavesItsChatsWithoutOne).
 	if code, raw := c.rawCall(t, "DELETE", "/api/accounts/"+sub, nil); code != http.StatusOK {
 		t.Fatalf("delete: %d %s", code, raw)
 	}
@@ -209,6 +202,97 @@ func TestAccountsAreManagedAndTheirKeysNeverShown(t *testing.T) {
 	if _, err := os.Lstat(link); !os.IsNotExist(err) {
 		t.Fatalf("the profile's link is still there: %v", err)
 	}
+}
+
+// Deleting the account a chat runs on leaves the chat without one: the turn
+// that runs finishes on it, the agent is put to rest and the folder goes only
+// then; a message is refused until the person chooses another account, and
+// the chat goes on there on the same conversation.
+func TestADeletedAccountLeavesItsChatsWithoutOne(t *testing.T) {
+	c := newChatEnv(t, time.Hour)
+	c.srv.accounts.removalTick = 50 * time.Millisecond
+	a := c.newAccount(t, "Old", accounts.Subscription, "")
+	b := c.newAccount(t, "New", accounts.Subscription, "")
+	id := c.chatOn(t, a, false)
+	if got := c.reply(t, id, "m1", "/account"); !strings.HasPrefix(got, "account "+a) {
+		t.Fatalf("on the old account: %q", got)
+	}
+	conv := agent.Fold(c.journal(t, id)).ConversationID
+	c.send(t, id, "m2", "/sleep 2")
+	c.waitJournal(t, id, 10*time.Second, "the turn to run", func(events []agent.Event) bool {
+		return agent.Fold(events).Turn != nil
+	})
+	folder := accounts.Folder(c.data, accounts.Fake, a)
+	code, raw := c.rawCall(t, "DELETE", "/api/accounts/"+a, nil)
+	if code != http.StatusOK || !strings.Contains(raw, `"chats":1`) {
+		t.Fatalf("delete: %d %s", code, raw)
+	}
+	row, _ := c.store.GetSession(id)
+	if o := readChatOptions(row.Options); o.Account != "" || o.AccountRemoved != "Old" {
+		t.Fatalf("the chat's options: %s", row.Options)
+	}
+	if list, _, _ := c.listAccounts(t); len(list) != 1 || list[0].ID != b {
+		t.Fatalf("the list: %+v", list)
+	}
+	// The turn goes on on the old account's sign-in, which stays until the
+	// agent is at rest.
+	if _, err := os.Stat(folder); err != nil {
+		t.Fatalf("the folder went under a running turn: %v", err)
+	}
+	code, raw = c.rawCall(t, "POST", "/api/chats/"+id+"/messages", map[string]any{"client_id": "m3", "text": "hello"})
+	if code != http.StatusConflict || !strings.Contains(raw, `"code":"no_account"`) || !strings.Contains(raw, "Old was deleted") {
+		t.Fatalf("a message without an account: %d %s", code, raw)
+	}
+	c.waitJournal(t, id, 15*time.Second, "the turn to end", turnsEnded(2))
+	waitForCond(t, 15*time.Second, "the agent to rest and the folder to go", func() bool {
+		alive, _ := c.srv.chats.launcher.Alive(id)
+		_, err := os.Stat(folder)
+		return !alive && os.IsNotExist(err)
+	})
+	if v, _ := c.store.GetKV(removalsKey); v != "" {
+		t.Fatalf("a removal is still kept: %s", v)
+	}
+	// Still refused while it rests: nothing starts the agent without an account.
+	if code, _ := c.rawCall(t, "POST", "/api/chats/"+id+"/messages", map[string]any{"client_id": "m3", "text": "hello"}); code != http.StatusConflict {
+		t.Fatalf("a message at rest: %d", code)
+	}
+	if alive, _ := c.srv.chats.launcher.Alive(id); alive {
+		t.Fatal("the refused message started the agent")
+	}
+	code, body := c.post(t, "/api/chats/"+id+"/account", map[string]any{"client_id": "sw1", "account": b})
+	if code != http.StatusOK && code != http.StatusAccepted {
+		t.Fatalf("choose an account: %d %v", code, body)
+	}
+	row, _ = c.store.GetSession(id)
+	if o := readChatOptions(row.Options); o.Account != b || o.AccountRemoved != "" {
+		t.Fatalf("the options once chosen: %s", row.Options)
+	}
+	if got := c.reply(t, id, "m3", "/account"); !strings.HasPrefix(got, "account "+b) {
+		t.Fatalf("on the new account: %q", got)
+	}
+	p := agent.Fold(c.journal(t, id))
+	if p.ConversationID != conv || p.Account != b {
+		t.Fatalf("conversation %s (was %s), account %s", p.ConversationID, conv, p.Account)
+	}
+}
+
+// A deleted account's folder that waited for its chats when the server
+// stopped is removed by the next one, once nothing runs on it.
+func TestAWaitingRemovalOutlivesARestart(t *testing.T) {
+	c := newChatEnv(t, time.Hour)
+	folder := accounts.Folder(c.data, accounts.Fake, "a-gone")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.srv.accounts.keepRemoval(accountRemoval{Agent: accounts.Fake, ID: "a-gone", Chats: []string{"c-none"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	c.srv.accounts.resumeRemovals()
+	waitForCond(t, 10*time.Second, "the folder to go", func() bool {
+		_, err := os.Stat(folder)
+		v, _ := c.store.GetKV(removalsKey)
+		return os.IsNotExist(err) && v == ""
+	})
 }
 
 // A chat runs on its account, switches to another on the same conversation

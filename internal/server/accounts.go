@@ -71,6 +71,11 @@ type accountHub struct {
 	// not pushed twice.
 	toldMu sync.Mutex
 	told   map[string]string
+
+	// removalsMu guards the deleted accounts' folders that wait for their
+	// chats (accountremoval.go); removalTick is how often they look.
+	removalsMu  sync.Mutex
+	removalTick time.Duration
 }
 
 type codexReading struct {
@@ -79,7 +84,8 @@ type codexReading struct {
 }
 
 func newAccountHub(s *Server) *accountHub {
-	return &accountHub{srv: s, signins: accounts.NewSignIns(), codexUsage: map[string]codexReading{}, told: map[string]string{}}
+	return &accountHub{srv: s, signins: accounts.NewSignIns(), codexUsage: map[string]codexReading{}, told: map[string]string{},
+		removalTick: removalTick}
 }
 
 // keys is the data directory's keyring, made the first time it is needed.
@@ -116,8 +122,8 @@ type accountView struct {
 	Limits []usageWindow `json:"limits,omitempty"`
 	// LimitedUntil is when a limit the account ran into renews (Unix ms).
 	LimitedUntil int64 `json:"limited_until,omitempty"`
-	// Chats is how many chats run on it; a chat that does keeps it from
-	// being deleted.
+	// Chats is how many chats run on it: deleted, they are left without an
+	// account until the person chooses another.
 	Chats       int  `json:"chats"`
 	Recommended bool `json:"recommended,omitempty"`
 	// Rank is its place among its agent's accounts in the order to take
@@ -130,6 +136,10 @@ type accountView struct {
 type chatOptions struct {
 	Account    string `json:"account,omitempty"`
 	AutoSwitch bool   `json:"auto_switch,omitempty"`
+	// AccountRemoved is the name of the account the chat ran on when it was
+	// deleted: the chat has no account until the person chooses one
+	// (accountremoval.go).
+	AccountRemoved string `json:"account_removed,omitempty"`
 }
 
 func readChatOptions(raw json.RawMessage) chatOptions {
@@ -496,11 +506,15 @@ func limitEnd(v accountView, now time.Time) int64 {
 }
 
 // forChat is the account a chat runs on: the one its row names, and for a
-// row that names none (or one deleted since) the recommended account of its
+// row that names none (or one gone otherwise) the recommended account of its
 // agent, else its first, else a new Default one; the choice is kept on the
-// row.
+// row. A chat whose account was deleted has none (errNoAccount) until the
+// person chooses one.
 func (h *accountHub) forChat(row *store.Session) (*store.Account, error) {
 	opts := readChatOptions(row.Options)
+	if opts.AccountRemoved != "" {
+		return nil, noAccount(opts.AccountRemoved)
+	}
 	if opts.Account != "" {
 		if a, err := h.srv.store.GetAccount(opts.Account); err == nil && a.Agent == row.Harness {
 			return a, nil
@@ -1010,12 +1024,13 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 	s.answerAccount(w, http.StatusOK, a.ID)
 }
 
-// handleDeleteAccount removes an account and its folder. An account a chat
-// runs on is refused rather than pulled out from under it, and so is one the
-// migration moved an agent's own sign-in into: ~/.claude, ~/.codex and the
-// OpenCode folders are links to it, and every agent started by hand on this
-// machine signs in with it. One made of an old profile goes like any other,
-// with the link the migration left in the profile's place.
+// handleDeleteAccount removes an account. The chats that run on it stay,
+// without an account until the person chooses another (leaveAccount); its
+// folder goes once no agent runs on it any more (removeAccountFolder). The
+// one the migration moved an agent's own sign-in into is refused: ~/.claude,
+// ~/.codex and the OpenCode folders are links to it, and every agent started
+// by hand on this machine signs in with it. One made of an old profile goes
+// like any other, with the link the migration left in the profile's place.
 func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.accountOf(w, r)
 	if !ok {
@@ -1023,17 +1038,13 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	s.accounts.mu.Lock()
 	defer s.accounts.mu.Unlock()
-	counts, err := s.accounts.chatCounts()
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if n := counts[a.ID]; n > 0 {
-		writeError(w, http.StatusConflict, fmt.Sprintf("%d chat(s) run on %s; move them to another account or delete them first", n, a.Label))
-		return
-	}
 	if accounts.HomeOrigin(a.Origin) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("%s holds the sign-in the agent itself uses on this machine (%s), so it stays", a.Label, a.Origin))
+		return
+	}
+	chats, err := s.accounts.leaveAccount(a)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	s.accounts.signins.Cancel(a.ID)
@@ -1041,16 +1052,13 @@ func (s *Server) handleDeleteAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := os.RemoveAll(accounts.Folder(s.dataDir, a.Agent, a.ID)); err != nil {
+	removal := accountRemoval{Agent: a.Agent, ID: a.ID, Link: accounts.ProfileLink(s.dataDir, a), Chats: chats}
+	if err := s.accounts.removeAccountFolder(removal); err != nil {
 		writeError(w, http.StatusInternalServerError, "the account is gone from the list, but its folder could not be removed: "+err.Error())
 		return
 	}
-	if link := accounts.ProfileLink(s.dataDir, a); link != "" {
-		if fi, err := os.Lstat(link); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			_ = os.Remove(link)
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	s.events.poke()
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "chats": len(chats)})
 }
 
 func (s *Server) handleReorderAccounts(w http.ResponseWriter, r *http.Request) {

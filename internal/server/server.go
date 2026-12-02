@@ -300,6 +300,8 @@ func (s *Server) StartSessions(ctx context.Context) error {
 	// Chats need no tmux: their hosts are reattached whatever the terminal
 	// engine says below, and so is their clock, once every chat is known.
 	s.chats.start()
+	// A deleted account's folder that waited for its chats goes on waiting.
+	s.accounts.resumeRemovals()
 	s.sched.start(ctx)
 	s.tasks.start(ctx)
 	s.subs.start(ctx)

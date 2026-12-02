@@ -100,6 +100,11 @@ func (s *Server) handleChatAccount(w http.ResponseWriter, r *http.Request) {
 		reason = "The limit of " + label + " was reached."
 	}
 	code, answer := s.accounts.switchChat(r.Context(), p, row, &refreshed, body.ClientID, body.When, body.Continue, reason)
+	if code < 300 {
+		// A chat without an account has one again as soon as it is chosen:
+		// a message sent next waits for the switch rather than being refused.
+		s.clearNoAccount(row.ID, target.ID)
+	}
 	writeJSON(w, code, answer)
 }
 
@@ -176,6 +181,7 @@ func (p *chatPeer) noteAccount(ev agent.Event, account string, limits map[string
 		if changed, err := p.hub.srv.setChatOption(p.id, "account", ev.To); err == nil && changed {
 			p.hub.srv.events.poke()
 		}
+		p.hub.srv.clearNoAccount(p.id, ev.To)
 	case agent.TypeRateLimit:
 		h.noteRateLimit(account, ev)
 	case agent.TypeAgentInfo:

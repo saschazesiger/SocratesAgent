@@ -396,6 +396,13 @@ func (p *chatPeer) pump() {
 			p.stopPumping()
 			return
 		}
+		if errors.Is(err, errNoAccount) {
+			// What waits for a host waits for the account the person
+			// chooses: the switch kicks the pump again. The account menu
+			// says why, so the chat shows no error of the host's.
+			p.stopPumping()
+			return
+		}
 		if err != nil {
 			if !errors.Is(err, errNoHost) {
 				log.Printf("chats: %s: %v", p.id, err)
@@ -620,17 +627,15 @@ func chatWatch() *agenthost.WatchSpec {
 // the environment built for it, the key sealed for this chat. A switch still
 // in the outbox is where the chat is going, so the host starts on its
 // account at once (and journals the divider with its reason) rather than on
-// the old one only to be switched a moment later.
+// the old one only to be switched a moment later - or not at all, for a chat
+// whose account was deleted.
 func (p *chatPeer) accountSpec(row *store.Session, spec *agenthost.Spec) error {
 	h := p.hub.srv.accounts
-	acct, err := h.forChat(row)
-	if err != nil {
-		return fmt.Errorf("the chat's account: %w", err)
-	}
 	pending, err := p.hub.srv.store.Outbox(p.id)
 	if err != nil {
 		return err
 	}
+	var acct *store.Account
 	for i := len(pending) - 1; i >= 0; i-- {
 		var cmd agenthost.Command
 		if json.Unmarshal(pending[i].Command, &cmd) != nil || cmd.Op != agenthost.OpSwitchAccount {
@@ -640,6 +645,11 @@ func (p *chatPeer) accountSpec(row *store.Session, spec *agenthost.Spec) error {
 			acct, spec.SwitchReason = target, cmd.Reason
 		}
 		break
+	}
+	if acct == nil {
+		if acct, err = h.forChat(row); err != nil {
+			return fmt.Errorf("the chat's account: %w", err)
+		}
 	}
 	env, sealed, err := h.chatEnv(acct, p.id)
 	if err != nil {
@@ -1261,6 +1271,13 @@ func (p *chatPeer) command(ctx context.Context, cmd agenthost.Command) (int, map
 	}
 	if seen {
 		return http.StatusOK, map[string]any{"client_id": cmd.ClientID, "seq": seq, "dup": true}
+	}
+	// A chat whose account was deleted takes no new work until the person
+	// has chosen another: a message or a command would start the agent.
+	if cmd.Op == agenthost.OpSend || cmd.Op == agenthost.OpCommand {
+		if err := p.hub.srv.accounts.refuseWithoutAccount(p.id); err != nil {
+			return http.StatusConflict, map[string]any{"error": err.Error(), "code": codeNoAccount}
+		}
 	}
 	reply, queued, err := p.submit(ctx, cmd)
 	switch {
