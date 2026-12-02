@@ -247,3 +247,64 @@ for line in sys.stdin:
 	}
 	return path
 }
+
+// TestLiveAntigravitySwitch moves a conversation from one Google account to
+// another, as the account picker does: the second account's agy goes on
+// with what the first one's said. SOCRATES_REAL_AGY=1, with
+// SOCRATES_REAL_AGY_HOME and SOCRATES_REAL_AGY_HOME2 two account folders,
+// side by side (they share the folder "shared" beside them).
+func TestLiveAntigravitySwitch(t *testing.T) {
+	if os.Getenv("SOCRATES_REAL_AGY") != "1" {
+		t.Skip("SOCRATES_REAL_AGY=1 runs the real agy")
+	}
+	homes := []string{os.Getenv("SOCRATES_REAL_AGY_HOME"), os.Getenv("SOCRATES_REAL_AGY_HOME2")}
+	for _, h := range homes {
+		if h == "" || !SignedIn(h) {
+			t.Skipf("two signed-in account folders are needed (%q)", homes)
+		}
+		if err := PrepareHome(h, filepath.Join(filepath.Dir(homes[0]), "shared")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data := t.TempDir()
+	work := filepath.Join(data, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	on := func(home string) *rig {
+		return &rig{t: t, data: data, work: work, home: home,
+			env: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8", HomeEnv + "=" + home}}
+	}
+	wait := func(r *rig, n int) string {
+		t.Helper()
+		eventually(t, 4*time.Minute, "turn", func() bool { return len(r.rec.turns()) >= n })
+		return r.rec.turns()[n-1]
+	}
+	r := on(homes[0])
+	spec := r.spec("")
+	spec.Model, spec.Effort = "gemini-4-hydrogen", "low"
+	if err := r.start(spec); err != nil {
+		t.Fatal(err)
+	}
+	sid := r.conversation()
+	r.send("Remember the word PAPAYA. Reply OK.")
+	if o := wait(r, 1); o != agent.OutcomeCompleted {
+		t.Fatalf("turn on the first account: %s", o)
+	}
+	_ = r.a.Park(context.Background())
+
+	r2 := on(homes[1])
+	spec = r2.spec(sid)
+	spec.Model, spec.Effort = "gemini-4-hydrogen", "low"
+	if err := r2.start(spec); err != nil {
+		t.Fatalf("resume on the second account: %v", err)
+	}
+	r2.send("Which word did I ask you to remember? Reply with the word only.")
+	if o := wait(r2, 1); o != agent.OutcomeCompleted {
+		t.Fatalf("turn on the second account: %s", o)
+	}
+	if !strings.Contains(strings.ToUpper(r2.lastText()), "PAPAYA") {
+		t.Fatalf("the second account's answer %q", r2.lastText())
+	}
+	_ = r2.a.Park(context.Background())
+}
