@@ -26,11 +26,11 @@ So Socrates:
 - never reads, copies or refreshes the login file: it only checks that the file exists
   (`antigravity.SignedIn`), and agy writes it itself (`agy acp --login`);
 - never uses the hidden `--cloud_code_endpoint` and does not set `GOOGLE_GEMINI_BASE_URL`;
-- never moves an Antigravity chat to another Google account by itself: there is no automatic
-  switch at a limit, and a limit card's "Continue with" offers API keys only. The person may still
-  switch a chat by hand in the account picker, and may run different chats on different accounts.
-  These are the person's choices, not a rotation Socrates makes. This is the "Safe" policy the
-  owner chose on 2026-12-02.
+- by default never moves an Antigravity chat to another Google account by itself: no automatic
+  switch at a limit, a new chat on the first account, and a limit card's "Continue with" offering
+  API keys only. These are Antigravity's account settings (HARNESS-POLICY.md "Accounts"), the
+  "Safe" defaults the owner chose on 2026-12-02; the person may change them, and may switch a
+  chat by hand in the account picker and run different chats on different accounts.
 
 ## 2. Installing and updating
 

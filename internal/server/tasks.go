@@ -335,7 +335,9 @@ func (s *Server) makeRunChat(ctx context.Context, t *store.Task, id string) erro
 	if err := os.MkdirAll(t.Workdir, 0o755); err != nil {
 		return fmt.Errorf("its folder: %w", err)
 	}
-	opts := withChatAccount(nil, "", true)
+	// A run switches accounts at a limit as its agent's setting says, and
+	// always goes on by itself when the limit renews: nobody waits on it.
+	opts := withChatAccount(nil, "", settings.Harnesses.Accounts(t.Harness).AutoSwitch)
 	opts = withAutoContinue(opts, true)
 	if len(t.MCP) > 0 && string(t.MCP) != "null" {
 		opts = withOption(opts, "mcp", t.MCP)

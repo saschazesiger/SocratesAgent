@@ -13,6 +13,7 @@ import (
 
 	"github.com/saschazesiger/SocratesAgent/internal/accounts"
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	"github.com/saschazesiger/SocratesAgent/internal/config"
 )
 
 // agyAccount adds an Antigravity account: a Google sign-in (with the fake
@@ -44,11 +45,11 @@ func (c *chatEnv) agyAccount(t *testing.T, label, kind, key string) string {
 	return id
 }
 
-// An Antigravity chat runs through its host on the agent's CLI, and at a
-// limit never moves to another Google account: not by the automatic switch
-// (even with it on), and not by a limit card's "Continue with", which takes
+// An Antigravity chat runs through its host on the agent's CLI, and with
+// Antigravity's default settings it never moves to another Google account
+// at a limit: no automatic switch, and a limit card's "Continue with" takes
 // an API key only. The account picker still moves it by hand.
-func TestAnAntigravityChatNeverRotatesGoogleAccounts(t *testing.T) {
+func TestAnAntigravityChatKeepsItsGoogleAccountByDefault(t *testing.T) {
 	withFakeAgents(t)
 	c := newChatEnv(t, time.Hour)
 	a := c.agyAccount(t, "Google A", accounts.Subscription, "")
@@ -60,7 +61,7 @@ func TestAnAntigravityChatNeverRotatesGoogleAccounts(t *testing.T) {
 			t.Fatalf("%s is %s", v.Label, v.State)
 		}
 	}
-	id := c.createAgentChat(t, accounts.Antigravity, map[string]any{"account": a, "auto_switch": true})
+	id := c.createAgentChat(t, accounts.Antigravity, map[string]any{"account": a})
 	c.sendTaken(t, id, "m1", "hello there")
 	if got := lastSaid(c.waitJournal(t, id, 30*time.Second, "the first turn", turnsEnded(1))); got == "" {
 		t.Fatal("the agent said nothing")
@@ -142,5 +143,38 @@ func TestAnAntigravityChatNeverRotatesGoogleAccounts(t *testing.T) {
 		if strings.Contains(ev.Text, "gemini-test-secret") || strings.Contains(string(ev.Content), "gemini-test-secret") {
 			t.Fatalf("the journal holds the key: %+v", ev)
 		}
+	}
+}
+
+// Antigravity's account settings are the person's: switched to switch at a
+// limit and continue with any account, its chat moves to the other Google
+// account by itself, as any agent's does.
+func TestAntigravityAccountSettingsAreThePersons(t *testing.T) {
+	withFakeAgents(t)
+	c := newChatEnv(t, time.Hour)
+	next := c.srv.Settings()
+	next.Harnesses.Antigravity.Accounts.AutoSwitch = true
+	next.Harnesses.Antigravity.Accounts.ContinueWith = config.ContinueAny
+	next.Harnesses.Antigravity.Accounts.Pick = config.PickMostLeft
+	if err := c.srv.saveSettings(next); err != nil {
+		t.Fatal(err)
+	}
+	a := c.agyAccount(t, "Google A", accounts.Subscription, "")
+	b := c.agyAccount(t, "Google B", accounts.Subscription, "")
+	id := c.createAgentChat(t, accounts.Antigravity, map[string]any{"account": a})
+	c.sendTaken(t, id, "m1", "hello there")
+	c.waitJournal(t, id, 30*time.Second, "the first turn", turnsEnded(1))
+	c.send(t, id, "m2", "/limit")
+	events := c.waitJournal(t, id, 30*time.Second, "the switch", func(evs []agent.Event) bool {
+		return count(evs, isEv(agent.TypeAccountSwitched)) > 0
+	})
+	var moved agent.Event
+	for _, ev := range events {
+		if ev.Type == agent.TypeAccountSwitched {
+			moved = ev
+		}
+	}
+	if moved.To != b {
+		t.Fatalf("the chat moved to %+v, not to B", moved)
 	}
 }

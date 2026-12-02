@@ -30,7 +30,7 @@ function readCache() {
     const parsed = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
     if (parsed && Array.isArray(parsed.accounts)) return parsed;
   } catch { /* private window */ }
-  return { accounts: [], recommended: {}, agents: [] };
+  return { accounts: [], recommended: {}, agents: [], policies: {} };
 }
 
 function writeCache(data) {
@@ -43,7 +43,7 @@ export function load() {
   loading = (async () => {
     try {
       const data = await api('/api/accounts', { attempts: 1, timeout: 15000 });
-      cached = { accounts: data.accounts || [], recommended: data.recommended || {}, agents: data.agents || [] };
+      cached = { accounts: data.accounts || [], recommended: data.recommended || {}, agents: data.agents || [], policies: data.policies || {} };
       fetched = true;
       writeCache(cached);
       for (const listener of [...listeners]) listener(cached);
@@ -202,9 +202,13 @@ export function unused(account, now = Date.now()) {
 
 /**
  * pickWords is the tag of the account a new chat takes: why it is the one -
- * nobody has used it yet, or it has the most left.
+ * it is the first (the agent's Pick setting is "first"), nobody has used it
+ * yet, or it has the most left.
  */
-export function pickWords(account) { return unused(account) ? 'unused' : 'most left'; }
+export function pickWords(account) {
+  if (policy(account.agent).pick === 'first') return 'first';
+  return unused(account) ? 'unused' : 'most left';
+}
 
 /** meters is an account's windows as the sheet's flat bars. */
 export function meters(account) { return harnesses.limitMeters(account.limits || []); }
@@ -422,24 +426,31 @@ function flowDialog(account, first, opener) {
 // the Accounts card says it above the agent's accounts, and the add-account
 // dialog under the agents when the agent is picked.
 export const AGENT_NOTES = {
-  antigravity: 'Google’s terms allow one person’s own Google account per Antigravity login. '
-    + 'Socrates never moves an Antigravity chat to another Google account by itself.',
+  antigravity: 'Google’s terms allow one person’s own Google account per Antigravity login and forbid '
+    + 'switching accounts to get past a limit. Antigravity’s account settings in Admin → Programs keep to that by default.',
 };
 
+// A list from a server without account settings, or none yet: what the
+// agents' defaults are (config.DefaultAccountPolicy, AntigravityAccountPolicy).
+const DEFAULT_POLICY = { auto_switch: true, auto_continue: true, pick: 'most_left', continue_with: 'any' };
+const DEFAULT_POLICIES = { antigravity: { auto_switch: false, auto_continue: true, pick: 'first', continue_with: 'api_keys' } };
+
 /**
- * switchesAtLimit says whether a chat of an agent may be moved to another of
- * its accounts by itself at a limit: never an Antigravity chat, whose login
- * is one person's own Google account.
+ * policy is how the chats of an agent use its accounts, as Admin → Programs
+ * sets it: auto_switch and auto_continue (a new chat's defaults), pick
+ * (most_left or first) and continue_with (any or api_keys).
  */
-export function switchesAtLimit(agent) { return agent !== 'antigravity'; }
+export function policy(agent) {
+  return (cached.policies || {})[agent] || DEFAULT_POLICIES[agent] || DEFAULT_POLICY;
+}
 
 /**
  * continuesWith says whether a limit card's "Continue with" may carry a chat
- * of an agent on with an account (the server's ContinuesAtLimitWith): any,
- * except that an Antigravity chat goes on only with an API key, never with
- * another Google sign-in. The account picker still switches by hand.
+ * of an agent on with an account (the server's accounts.ContinuesWith): any,
+ * or API keys only when the agent's setting says so. The account picker
+ * still switches by hand.
  */
-export function continuesWith(agent, account) { return agent !== 'antigravity' || account.kind === 'api_key'; }
+export function continuesWith(agent, account) { return policy(agent).continue_with !== 'api_keys' || account.kind === 'api_key'; }
 
 /**
  * addAccountDialog asks for a new account - its agent, a subscription or an

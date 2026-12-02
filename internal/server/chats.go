@@ -955,14 +955,15 @@ type createChatBody struct {
 	Ultracode bool `json:"ultracode"`
 	// Account is the account the chat runs on, empty for the recommended
 	// one of its agent; AutoSwitch moves it to another when a limit is
-	// reached (REBUILD.md §4.3, off unless asked for).
+	// reached (REBUILD.md §4.3). Absent, both it and AutoContinue are the
+	// agent's settings (config.AccountPolicy).
 	Account    string `json:"account"`
-	AutoSwitch bool   `json:"auto_switch"`
+	AutoSwitch *bool  `json:"auto_switch"`
 	// MCP switches MCP servers on or off by name (newChatMCPChoices), as
 	// the chat's MCP servers dialog does later.
 	MCP map[string]bool `json:"mcp"`
 	// AutoContinue false keeps the chat from going on by itself once a
-	// limit that stopped it renews (schedule.go); absent is on.
+	// limit that stopped it renews (schedule.go).
 	AutoContinue *bool `json:"auto_continue"`
 	// Message is the first message, sent once the chat exists.
 	Message *chatMessageBody `json:"message"`
@@ -1068,13 +1069,21 @@ func (s *Server) handleCreateChat(w http.ResponseWriter, r *http.Request) {
 		_, name, _ := strings.Cut(inRepo.repo, "/")
 		title = label + " · " + name
 	}
+	policy := settings.Harnesses.Accounts(harness)
+	autoSwitch, autoContinue := policy.AutoSwitch, policy.AutoContinue
+	if body.AutoSwitch != nil {
+		autoSwitch = *body.AutoSwitch
+	}
+	if body.AutoContinue != nil {
+		autoContinue = *body.AutoContinue
+	}
 	row := &store.Session{
 		ID: id, ClientID: clientID, Title: title,
 		TitleSource: titleSource(body.Title), Harness: harness, Model: model,
 		Effort: effort, Workdir: workdir, WorkdirMode: mode,
 		Kind: store.KindChat, State: store.StateRunning,
 		Options: withOption(withAutoContinue(withChatAccount(withOption(nil, "ultracode", chatUltracode(harness, body.Ultracode)),
-			body.Account, body.AutoSwitch), body.AutoContinue == nil || *body.AutoContinue), "mcp", mcp),
+			body.Account, autoSwitch), autoContinue), "mcp", mcp),
 	}
 	if inRepo != nil {
 		row.Repo, row.Base, row.Branch = inRepo.repo, inRepo.checkout.Base, inRepo.checkout.Branch

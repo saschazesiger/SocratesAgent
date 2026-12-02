@@ -4,7 +4,7 @@ package server
 // the Accounts card manages, the environment a chat's host is launched with,
 // each account's limits and the one to recommend, and the sign-ins.
 //
-//	GET    /api/accounts                   {"accounts":[<account>…],"recommended":{<agent>:<id>},"agents":[…]}
+//	GET    /api/accounts                   {"accounts":[<account>…],"recommended":{<agent>:<id>},"agents":[…],"policies":{<agent>:<policy>}}
 //	POST   /api/accounts                   {"agent","kind","label","key"?,"provider"?} → 201 {"account"}
 //	PATCH  /api/accounts/{id}              {"label"?,"key"?,"provider"?} → {"account"}
 //	DELETE /api/accounts/{id}              {"ok":true}; 409 while a chat runs on it, or for
@@ -35,6 +35,7 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/accounts"
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agenthost"
+	"github.com/saschazesiger/SocratesAgent/internal/config"
 	"github.com/saschazesiger/SocratesAgent/internal/harnesses"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 )
@@ -233,8 +234,9 @@ func (h *accountHub) views(ctx context.Context) ([]accountView, map[string]strin
 	now := time.Now()
 	recommended := map[string]string{}
 	rank := map[string]int{}
+	harnesses := h.srv.Settings().Harnesses
 	for _, name := range accounts.Agents() {
-		if id := recommendAccount(views, name, "", now); id != "" {
+		if id := recommendAccount(views, name, harnesses.Accounts(name).Pick, "", now); id != "" {
 			recommended[name] = id
 		}
 		for i, v := range rankAccounts(views, name, now) {
@@ -387,13 +389,13 @@ func (h *accountHub) antigravityCLI(a *store.Account) (string, []string, error) 
 // the time until it renews (headroom), and one with no reading - an API key has no windows - only when
 // every account with a reading is at its limit. "" when there is none.
 //
-// For an agent that never moves between subscriptions by itself
-// (Antigravity, accounts.SwitchesAtLimit) it is the person's first signed-in
-// account, whatever its usage: a new chat or a task's next run going to
-// another Google account because one ran into its limit would be the
-// rotation Google's terms forbid. The person picks another one by hand.
-func recommendAccount(views []accountView, agentName, exclude string, now time.Time) string {
-	if !accounts.SwitchesAtLimit(agentName) {
+// With the agent's Pick setting at config.PickFirst (Antigravity's default)
+// it is the first signed-in account in the card's order, whatever its usage:
+// Google's terms forbid rotating accounts to get past a quota, so a new chat
+// or a task's next run does not go to another Google account because one ran
+// into its limit. The person picks another one by hand.
+func recommendAccount(views []accountView, agentName, pick, exclude string, now time.Time) string {
+	if pick == config.PickFirst {
 		best := ""
 		order := 0
 		for _, v := range views {
@@ -552,7 +554,7 @@ func (h *accountHub) pick(agentName string) (*store.Account, error) {
 		v.Limits = current(storedLimits(&a), time.Now())
 		views = append(views, v)
 	}
-	if id := recommendAccount(views, agentName, "", time.Now()); id != "" {
+	if id := recommendAccount(views, agentName, h.srv.Settings().Harnesses.Accounts(agentName).Pick, "", time.Now()); id != "" {
 		return h.srv.store.GetAccount(id)
 	}
 	if first != nil {
@@ -755,12 +757,13 @@ func (h *accountHub) onLimit(p *chatPeer, from, turnID string, until int64) {
 	if a, err := h.srv.store.GetAccount(from); err == nil {
 		fromLabel = a.Label
 	}
-	if readChatOptions(row.Options).AutoSwitch && accounts.SwitchesAtLimit(row.Harness) {
+	if readChatOptions(row.Options).AutoSwitch {
 		ctx, cancel := context.WithTimeout(context.Background(), limitsWait+time.Minute)
 		defer cancel()
 		views, _, err := h.views(ctx)
 		if err == nil {
-			if to := recommendAccount(views, row.Harness, from, time.Now()); to != "" {
+			pick := h.srv.Settings().Harnesses.Accounts(row.Harness).Pick
+			if to := recommendAccount(views, row.Harness, pick, from, time.Now()); to != "" {
 				target, err := h.srv.store.GetAccount(to)
 				if err == nil {
 					code, answer := h.switchChat(ctx, p, row, target, "auto-"+turnID, agenthost.WhenNow, true,
@@ -846,7 +849,15 @@ func (s *Server) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"accounts": views, "recommended": recommended, "agents": accounts.Agents()})
+	// Each agent's account settings (Admin), which the page's sheet, chat
+	// menu and limit card follow as the server does.
+	harnesses := s.Settings().Harnesses
+	policies := map[string]config.AccountPolicy{}
+	for _, name := range accounts.Agents() {
+		policies[name] = harnesses.Accounts(name)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"accounts": views, "recommended": recommended, "agents": accounts.Agents(),
+		"policies": policies})
 }
 
 // accountOf loads the account a request names, answering 404 itself.

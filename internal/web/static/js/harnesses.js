@@ -633,7 +633,7 @@ export function settingsForm(options = {}) {
   const entries = list().filter((entry) => entry.id !== 'vscode' && include(entry));
   const pick = {
     harness: '', model: '', effort: '', ultracode: false,
-    account: '', accountChosen: false, autoSwitch: false,
+    account: '', accountChosen: false, autoSwitch: false, autoSwitchChosen: false,
     // The repository (NO_REPO for a fresh folder), whether the person picked
     // it - an answer from GitHub arriving later does not move a choice -
     // its base and the branch, and whether the branch was typed.
@@ -800,6 +800,7 @@ export function settingsForm(options = {}) {
   autoSwitchInput.checked = false;
   autoSwitchInput.addEventListener('change', () => {
     pick.autoSwitch = autoSwitchInput.checked;
+    pick.autoSwitchChosen = true;
     onChange('auto_switch');
   });
   mcpList.addEventListener('change', (event) => {
@@ -1112,11 +1113,12 @@ export function settingsForm(options = {}) {
     const list = isChat(pick.harness) ? accounts.forAgent(pick.harness) : [];
     accountField.hidden = !isChat(pick.harness);
     accountRow.hidden = !list.length;
-    // Switching needs somewhere to switch to, and an agent that may switch.
-    autoSwitchField.hidden = list.length < 2 || !accounts.switchesAtLimit(pick.harness);
-    if (autoSwitchField.hidden) {
-      pick.autoSwitch = false;
-      autoSwitchInput.checked = false;
+    // Switching needs somewhere to switch to. Until the person ticks it,
+    // it is the agent's setting (Admin → Programs).
+    autoSwitchField.hidden = list.length < 2;
+    if (!pick.autoSwitchChosen) {
+      pick.autoSwitch = !!accounts.policy(pick.harness).auto_switch;
+      autoSwitchInput.checked = pick.autoSwitch;
     }
     if (!list.length) {
       pick.account = '';
@@ -1241,7 +1243,8 @@ export function settingsForm(options = {}) {
         workdir_mode: inRepo() ? '' : DYNAMIC,
         workdir: '',
         account: accountField.hidden ? '' : pick.account,
-        auto_switch: !autoSwitchField.hidden && pick.autoSwitch,
+        // Hidden, the server takes the agent's setting.
+        auto_switch: autoSwitchField.hidden ? undefined : pick.autoSwitch,
         mcp: mcpField.hidden ? {} : mcpChoices(),
       };
     },

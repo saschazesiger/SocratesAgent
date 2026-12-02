@@ -115,15 +115,17 @@ type VSCodeOptions struct {
 // its adapter (internal/agent/claude).
 type ClaudeOptions struct {
 	Common
-	DefaultModel  string `json:"default_model"`
-	DefaultEffort string `json:"default_effort"`
+	DefaultModel  string        `json:"default_model"`
+	DefaultEffort string        `json:"default_effort"`
+	Accounts      AccountPolicy `json:"accounts"`
 }
 
 // CodexOptions is the same for Codex's chats.
 type CodexOptions struct {
 	Common
-	DefaultModel  string `json:"default_model"`
-	DefaultEffort string `json:"default_effort"`
+	DefaultModel  string        `json:"default_model"`
+	DefaultEffort string        `json:"default_effort"`
+	Accounts      AccountPolicy `json:"accounts"`
 }
 
 // OpenCodeOptions is the same for OpenCode's chats. There is no default
@@ -132,7 +134,8 @@ type CodexOptions struct {
 // any other model starts on the variant OpenCode's TUI last ran it at.
 type OpenCodeOptions struct {
 	Common
-	DefaultModel string `json:"default_model"`
+	DefaultModel string        `json:"default_model"`
+	Accounts     AccountPolicy `json:"accounts"`
 }
 
 // AntigravityOptions is the same for the chats of Google's Antigravity CLI.
@@ -140,8 +143,66 @@ type OpenCodeOptions struct {
 // gemini-4-neon-high), so the effort is the favourite's, as OpenCode's is.
 type AntigravityOptions struct {
 	Common
-	DefaultModel  string `json:"default_model"`
-	DefaultEffort string `json:"default_effort"`
+	DefaultModel  string        `json:"default_model"`
+	DefaultEffort string        `json:"default_effort"`
+	Accounts      AccountPolicy `json:"accounts"`
+}
+
+// AccountPolicy is how the chats of an agent use its accounts. Every agent
+// with accounts has the same four settings; only their defaults differ, each
+// the best one for that agent (DefaultHarnesses).
+type AccountPolicy struct {
+	// AutoSwitch: a new chat switches to another of the agent's accounts by
+	// itself when its account runs into a limit. The chat's own switch (its
+	// menu, the new-chat sheet) starts from this.
+	AutoSwitch bool `json:"auto_switch"`
+	// AutoContinue: a new chat stopped at a limit goes on by itself once
+	// the limit renews.
+	AutoContinue bool `json:"auto_continue"`
+	// Pick is which account a new chat, a task's run or a subagent starts
+	// on when none is chosen, and which one an automatic switch goes to:
+	// PickMostLeft or PickFirst.
+	Pick string `json:"pick"`
+	// ContinueWith is what a limit card's "Continue with" offers: every
+	// other account (ContinueAny) or API keys only (ContinueAPIKeys).
+	ContinueWith string `json:"continue_with"`
+}
+
+// The values of AccountPolicy.Pick and AccountPolicy.ContinueWith.
+const (
+	// PickMostLeft is the account with the most allowance left for the time
+	// until it renews (an unused one first).
+	PickMostLeft = "most_left"
+	// PickFirst is the first signed-in account in the Accounts card's order,
+	// whatever its usage.
+	PickFirst = "first"
+	// ContinueAny offers every other signed-in account of the agent.
+	ContinueAny = "any"
+	// ContinueAPIKeys offers API keys only, billed by use.
+	ContinueAPIKeys = "api_keys"
+)
+
+// DefaultAccountPolicy is what suits Claude Code, Codex and OpenCode: a chat
+// switches to the account with the most left when its own runs into a
+// limit, goes on by itself when the limit renews, starts on the account
+// with the most left, and may be continued on any other account.
+func DefaultAccountPolicy() AccountPolicy {
+	return AccountPolicy{AutoSwitch: true, AutoContinue: true, Pick: PickMostLeft, ContinueWith: ContinueAny}
+}
+
+// AntigravityAccountPolicy is Antigravity's: Google's terms let a login be
+// one person's own Google account and forbid rotating accounts to get past a
+// quota (docs/design/research/10-antigravity.md §1), so a chat does not
+// switch by itself, starts on the first account and is continued with API
+// keys only. The person may change
+// each of these; Admin says what Google's terms say.
+func AntigravityAccountPolicy() AccountPolicy {
+	return AccountPolicy{AutoContinue: true, Pick: PickFirst, ContinueWith: ContinueAPIKeys}
+}
+
+func (p *AccountPolicy) normalize(d AccountPolicy) {
+	p.Pick = oneOf(p.Pick, []string{PickMostLeft, PickFirst}, d.Pick)
+	p.ContinueWith = oneOf(p.ContinueWith, []string{ContinueAny, ContinueAPIKeys}, d.ContinueWith)
 }
 
 // CodexEfforts is a closed list because Codex does not validate the value
@@ -154,10 +215,10 @@ func DefaultHarnesses() HarnessSettings {
 	return HarnessSettings{
 		VSCode:      VSCodeOptions{Common: Common{Enabled: true}},
 		Shell:       ShellOptions{Common: Common{Enabled: true}},
-		Claude:      ClaudeOptions{Common: Common{Enabled: true}},
-		Codex:       CodexOptions{Common: Common{Enabled: true}},
-		OpenCode:    OpenCodeOptions{Common: Common{Enabled: true}},
-		Antigravity: AntigravityOptions{Common: Common{Enabled: true}},
+		Claude:      ClaudeOptions{Common: Common{Enabled: true}, Accounts: DefaultAccountPolicy()},
+		Codex:       CodexOptions{Common: Common{Enabled: true}, Accounts: DefaultAccountPolicy()},
+		OpenCode:    OpenCodeOptions{Common: Common{Enabled: true}, Accounts: DefaultAccountPolicy()},
+		Antigravity: AntigravityOptions{Common: Common{Enabled: true}, Accounts: AntigravityAccountPolicy()},
 	}
 }
 
@@ -180,6 +241,23 @@ func (h HarnessSettings) Entry(id string) (Common, bool) {
 		return h.Antigravity.Common, true
 	}
 	return Common{}, false
+}
+
+// Accounts is how the chats of the agent id use its accounts. An agent
+// without settings of its own (the scripted one in tests) gets
+// DefaultAccountPolicy.
+func (h HarnessSettings) Accounts(id string) AccountPolicy {
+	switch id {
+	case HarnessClaude:
+		return h.Claude.Accounts
+	case HarnessCodex:
+		return h.Codex.Accounts
+	case HarnessOpenCode:
+		return h.OpenCode.Accounts
+	case HarnessAntigravity:
+		return h.Antigravity.Accounts
+	}
+	return DefaultAccountPolicy()
 }
 
 // ModelInstructions is the instructions of the harness id's favourites that
@@ -232,20 +310,24 @@ func (h *HarnessSettings) normalize() {
 	c.Common.normalize()
 	c.DefaultModel = strings.TrimSpace(c.DefaultModel)
 	c.DefaultEffort = NormalizeEffort(c.DefaultEffort)
+	c.Accounts.normalize(DefaultAccountPolicy())
 
 	x := &h.Codex
 	x.Common.normalize()
 	x.DefaultModel = strings.TrimSpace(x.DefaultModel)
 	x.DefaultEffort = oneOf(x.DefaultEffort, CodexEfforts, "")
+	x.Accounts.normalize(DefaultAccountPolicy())
 
 	o := &h.OpenCode
 	o.Common.normalize()
 	o.DefaultModel = strings.TrimSpace(o.DefaultModel)
+	o.Accounts.normalize(DefaultAccountPolicy())
 
 	g := &h.Antigravity
 	g.Common.normalize()
 	g.DefaultModel = strings.TrimSpace(g.DefaultModel)
 	g.DefaultEffort = NormalizeEffort(g.DefaultEffort)
+	g.Accounts.normalize(AntigravityAccountPolicy())
 }
 
 // oneOf keeps a value that is on the list and replaces anything else with the

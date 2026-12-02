@@ -26,7 +26,7 @@ than any agent's built-in one.
 | Storage | One local folder holds everything incl. all chats; S3 = periodic backup only, never used live. |
 | Backup scope | Everything **except working directories** (code lives in git). |
 | Permissions | **Always allow everything** (as today's HARNESS-POLICY). No approval UI for tool use. |
-| Limit reached | Per-chat option "Switch account automatically when a limit is reached", **off by default**. Off: the chat stops with a one-tap "Continue with <account>" card and a push. |
+| Limit reached | Per-chat option "Switch account automatically when a limit is reached", starting from its agent's setting (revised 2026-12-02; it was off for every chat): **on** for Claude Code, Codex and OpenCode, **off** for Antigravity (HARNESS-POLICY.md "Accounts"). Off: the chat stops with a one-tap "Continue with <account>" card and a push. |
 | Existing agent sessions | **Clean cut.** Claude/Codex/OpenCode terminal sessions are not carried over; Shell sessions stay. |
 | `ask_user` | **Never blocks** (revised 2026-11-27; it always waited before). A question goes into the person's queue and the call returns at once; the agent does all the work that does not depend on the answer, then ends its turn, and the answer arrives as a message (§5). |
 | Outside multi-account setups | `~/.codex-multi` and `~/.config/opencode-multi-auth` are **ignored**; accounts are created in Socrates. |

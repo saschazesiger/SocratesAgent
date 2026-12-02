@@ -147,6 +147,18 @@ const OPTIONS = {
   ],
 };
 
+// The agents with accounts, and so with account settings. Every one of them
+// has the same four; only the defaults differ, each the best for its agent
+// (config.DefaultAccountPolicy, AntigravityAccountPolicy).
+const ACCOUNT_AGENTS = ['claude', 'codex', 'opencode', 'antigravity'];
+
+// What an agent's account settings mean, where its terms say more.
+const ACCOUNT_NOTES = {
+  antigravity: 'Google’s terms allow one person’s own Google account per Antigravity login and forbid switching '
+    + 'accounts to get past a limit. The defaults keep to that: a chat stays on its account, a new one starts on the '
+    + 'first, and Continue with offers API keys only. Changing them is your call.',
+};
+
 // Every option in the catalogue is start-only: a session that is running keeps
 // the command line it was launched with.
 const START_ONLY_NOTE = 'These apply to sessions started from now on.';
@@ -1147,9 +1159,44 @@ function harnessCard(harness) {
     el('div', { class: 'ds-form' },
       options.length ? el('div', { class: 'ds-form-grid ds-form-grid--2' }, options) : null,
       ['shell', 'vscode'].includes(harness.id) ? null : modelList(harness),
+      ACCOUNT_AGENTS.includes(harness.id) ? accountSettings(harness) : null,
       field('Binary path', binary,
         'Leave it empty to look the program up on PATH, which is what a normal installation wants.', binaryId)),
     el('p', { class: 'ds-meta', text: START_ONLY_NOTE }),
+  );
+}
+
+// accountSettings is how the chats of an agent use its accounts: whether a
+// chat switches to another account at a limit and goes on by itself when the
+// limit renews (a new chat's defaults, which its menu changes for itself),
+// which account a new chat starts on, and what a limit's Continue with
+// offers.
+function accountSettings(harness) {
+  const id = (key) => 'opt-' + harness.id + '-accounts-' + key;
+  const check = (key, text) => {
+    const input = el('input', { type: 'checkbox', id: id(key) });
+    input.checked = !!optionValue(harness.id, 'accounts.' + key);
+    input.addEventListener('change', () => setPath(settings, optionPath(harness.id, 'accounts.' + key), input.checked));
+    return el('label', { class: 'ds-check' }, input, el('span', { text }));
+  };
+  const select = (key, label, values, hint) => {
+    const control = el('select', { class: 'ds-input', id: id(key) });
+    for (const [value, text] of values) control.append(el('option', { value, text }));
+    control.value = optionValue(harness.id, 'accounts.' + key) || values[0][0];
+    control.addEventListener('change', () => setPath(settings, optionPath(harness.id, 'accounts.' + key), control.value));
+    return field(label, control, hint, id(key));
+  };
+  const note = ACCOUNT_NOTES[harness.id];
+  return el('fieldset', { class: 'ds-fieldset ds-fieldset--outlined', 'data-accounts': harness.id },
+    el('legend', { class: 'ds-fieldset__legend', text: 'Accounts' }),
+    note ? el('p', { class: 'ds-fieldset__hint', text: note }) : null,
+    check('auto_switch', 'Switch to another account when one reaches its limit'),
+    check('auto_continue', 'Go on by itself when the limit renews'),
+    el('div', { class: 'ds-form-grid ds-form-grid--2' },
+      select('pick', 'A new chat starts on', [['most_left', 'The account with the most left'], ['first', 'The first account']],
+        'Also the account a switch at a limit goes to, and a recurring task’s run starts on.'),
+      select('continue_with', 'At a limit, Continue with offers',
+        [['any', 'Every other account'], ['api_keys', 'API keys only']], 'The account picker always offers them all.')),
   );
 }
 

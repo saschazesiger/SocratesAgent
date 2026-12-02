@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/saschazesiger/SocratesAgent/internal/config"
 )
 
 func at(now time.Time, d time.Duration) string { return now.Add(d).UTC().Format(time.RFC3339) }
@@ -87,27 +89,32 @@ func TestRankAccounts(t *testing.T) {
 	if want := "most some key soon late out"; strings.Join(got, " ") != want {
 		t.Fatalf("ranked %v, want %s", got, want)
 	}
-	if r := recommendAccount(views, "claude", "", now); r != "most" {
+	if r := recommendAccount(views, "claude", config.PickMostLeft, "", now); r != "most" {
 		t.Fatalf("recommended %q", r)
 	}
-	if r := recommendAccount(views, "claude", "most", now); r != "some" {
+	if r := recommendAccount(views, "claude", config.PickMostLeft, "most", now); r != "some" {
 		t.Fatalf("recommended past the excluded one: %q", r)
 	}
-	if r := recommendAccount(views[:2], "claude", "", now); r != "" {
+	if r := recommendAccount(views[:2], "claude", config.PickMostLeft, "", now); r != "" {
 		t.Fatalf("an account at its limit was recommended: %q", r)
 	}
-	// Antigravity's is the person's first signed-in account, at its limit
-	// or not: never another Google account because one ran out.
+	// With Pick at "first" (Antigravity's default) it is the person's first
+	// signed-in account, at its limit or not: never another Google account
+	// because one ran out.
 	agy := []accountView{
 		{ID: "out", Agent: "antigravity", State: "needs_sign_in", Order: 1},
 		{ID: "first", Agent: "antigravity", State: "signed_in", Order: 2, LimitedUntil: now.Add(time.Hour).UnixMilli()},
 		{ID: "fresh", Agent: "antigravity", State: "signed_in", Order: 3, Limits: week(0)},
 	}
-	if r := recommendAccount(agy, "antigravity", "", now); r != "first" {
+	if r := recommendAccount(agy, "antigravity", config.PickFirst, "", now); r != "first" {
 		t.Fatalf("antigravity recommended %q", r)
 	}
-	if r := recommendAccount(agy, "antigravity", "first", now); r != "fresh" {
+	if r := recommendAccount(agy, "antigravity", config.PickFirst, "first", now); r != "fresh" {
 		t.Fatalf("antigravity past the excluded one: %q", r)
+	}
+	// Set to "most left", Antigravity picks as every other agent does.
+	if r := recommendAccount(agy, "antigravity", config.PickMostLeft, "", now); r != "fresh" {
+		t.Fatalf("antigravity at most left recommended %q", r)
 	}
 }
 
@@ -136,10 +143,10 @@ func TestAnUnusedAccountIsRecommendedFirst(t *testing.T) {
 	if want := "fresh half touched burst key resting gone"; strings.Join(got, " ") != want {
 		t.Fatalf("ranked %v, want %s", got, want)
 	}
-	if r := recommendAccount(views, "claude", "", now); r != "fresh" {
+	if r := recommendAccount(views, "claude", config.PickMostLeft, "", now); r != "fresh" {
 		t.Fatalf("recommended %q", r)
 	}
-	if r := recommendAccount(views, "claude", "fresh", now); r != "half" {
+	if r := recommendAccount(views, "claude", config.PickMostLeft, "fresh", now); r != "half" {
 		t.Fatalf("recommended past the unused one: %q", r)
 	}
 	// Two unused: the one whose week renews first, whose allowance would
@@ -148,7 +155,7 @@ func TestAnUnusedAccountIsRecommendedFirst(t *testing.T) {
 		{ID: "long", Agent: "claude", State: "signed_in", Order: 1, Limits: reading(0, 0, 150*time.Hour)},
 		{ID: "short", Agent: "claude", State: "signed_in", Order: 2, Limits: reading(0, 0, 20*time.Hour)},
 	}
-	if r := recommendAccount(two, "claude", "", now); r != "short" {
+	if r := recommendAccount(two, "claude", config.PickMostLeft, "", now); r != "short" {
 		t.Fatalf("of two unused, recommended %q", r)
 	}
 }

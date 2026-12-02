@@ -284,20 +284,43 @@ effort are the session's `model` and `thought_level` options.
 `--cloud_code_endpoint`, no base URL. Socrates never reads, copies or refreshes the login file;
 it only checks that the file is there. The sign-in is agy's own `agy acp --login`.
 
-**Accounts: the "Safe" policy** (the owner's choice, 2026-12-02). Several Google accounts are
+**Accounts: settings like every agent's, with "Safe" defaults.** Several Google accounts are
 fine, each one person's own. A chat may be moved between them by hand in the account picker, and
-different chats may run on different accounts. Socrates never makes such a move by itself:
+different chats may run on different accounts. Google's terms forbid rotating accounts to get past
+a quota. Antigravity has the same account settings as every agent with accounts (Admin → Programs
+→ Accounts, `config.AccountPolicy`, "Accounts" below), and its defaults
+(`config.AntigravityAccountPolicy`, the owner's "Safe" choice of 2026-12-02) keep to those terms:
 
-- An Antigravity chat has no automatic switch at a limit (`accounts.SwitchesAtLimit`). The server
-  ignores `auto_switch` for it, and its ⋮ menu does not offer it.
-- A limit card's "Continue with…" lists only API-key accounts besides the chat's own
-  (`accounts.ContinuesAtLimitWith`, `accounts.js` `continuesWith`). The server refuses a continue
-  to another Google sign-in with 409.
-- A new chat that names no account, and every run of a recurring task, takes the person's first
-  signed-in Antigravity account in their order, whatever its usage (`recommendAccount`). It never
-  takes the one with the most left, which would move work to another Google account because one
-  ran out.
-- The Accounts card says why, in the Antigravity group.
+- **Switch to another account at a limit: off.** A new chat, a task's run and a subagent start
+  without the automatic switch.
+- **A new chat starts on: the first account.** A new chat that names no account, every run of a
+  recurring task and an automatic switch take the first signed-in Antigravity account in the
+  person's order, whatever its usage (`recommendAccount`).
+- **Continue with offers: API keys only.** A limit card's "Continue with…" lists only API-key
+  accounts besides the chat's own (`accounts.ContinuesWith`, `accounts.js` `continuesWith`). The
+  server refuses a continue to another Google sign-in with 409.
+- **Go on when the limit renews: on**, as for every agent.
+
+The person may change each of them (the owner asked for that on 2026-12-02). Admin's card and the
+Accounts group say what Google's terms say.
+
+## Accounts
+
+Every agent with accounts (Claude Code, Codex, OpenCode, Antigravity) has the same four account
+settings, in `settings.harnesses.<agent>.accounts`, each defaulting to what is best for that
+agent:
+
+| Setting | Values | Claude Code, Codex, OpenCode | Antigravity |
+|---|---|---|---|
+| `auto_switch`: switch to another account at a limit | on, off | on | off |
+| `auto_continue`: go on by itself when the limit renews | on, off | on | on |
+| `pick`: the account a new chat, a task's run and an automatic switch take | `most_left`, `first` | `most_left` | `first` |
+| `continue_with`: what a limit card's "Continue with…" offers | `any`, `api_keys` | `any` | `api_keys` |
+
+`auto_switch` and `auto_continue` are a new chat's defaults: the new-chat sheet's box and the
+chat's ⋮ change them per chat, and `POST /api/chats` without them takes the setting. A task's run
+and a subagent take `auto_switch` from the setting and always go on by themselves (nobody waits on
+them). `GET /api/accounts` carries every agent's settings as `policies`.
 
 ## MCP servers of a folder
 

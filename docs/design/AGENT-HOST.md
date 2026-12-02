@@ -1739,17 +1739,18 @@ recommended account of an agent is, of its signed-in accounts that have not run 
 one still unused (every window of its reading at 0%, `unused`; of several, the most headroom),
 else the one with the most headroom: what is left of the week per hour until it renews, times what is
 left of the five hours (`headroom`); one with no reading is recommended only when every account
-with one is at its limit. Antigravity's is the person's first signed-in account in their order,
-whatever its usage (HARNESS-POLICY.md "Antigravity").
+with one is at its limit. With the agent's `pick` setting at `first` (Antigravity's default) it is
+the person's first signed-in account in their order, whatever its usage (HARNESS-POLICY.md
+"Accounts").
 
 **At a limit** (`turn.ended{limited}`): the limit renews when the turn's end says (`resets_at`),
 else when the latest of the account's windows read as used up renews (`limitRenews`, the same time
 the chat's brief keeps for the automatic continue and the limit card says); that is the account's
-`limited_until` (an hour when nothing says). A chat with `auto_switch` (off unless set, from the
-sheet or the chat's ⋮) is switched by the server to the recommended other account, `when: now`,
-`continue: true`, `client_id` `auto-<turn>`, reason "The limit of <label> was reached.". Never an
-Antigravity chat (`accounts.SwitchesAtLimit`; Google treats it as rotating accounts,
-HARNESS-POLICY.md "Antigravity"). A chat the
+`limited_until` (an hour when nothing says). A chat with `auto_switch` (its agent's setting unless
+the sheet or the chat's ⋮ set it: on for Claude Code, Codex and OpenCode, off for Antigravity,
+HARNESS-POLICY.md "Accounts") is switched by the server to the recommended other account, `when:
+now`, `continue: true`, `client_id` `auto-<turn>`, reason "The limit of <label> was reached.". A
+chat the
 person already moves to another account (a switch to it in the outbox, as an "After this turn"
 stays until the host makes it at the limit, or the journal on it already: `chatPeer.movingFrom`)
 is left to that switch: neither the automatic switch nor the push. Without
@@ -1757,9 +1758,9 @@ it, or with no account to go to, the person is told by push and on the page ("Li
 in … (<label>)", §3 "Badge and push"; not for a chat filed Background) and the limit card offers
 "Continue with…", a menu of every account of the agent in `rank` order with all its windows and
 when its limit renews, the chat's own listed and not to be chosen (the same switch, sent by the
-browser; an account not signed in is signed in first). For an Antigravity chat the menu lists
-API-key accounts only, besides its own, and the server refuses another Google sign-in there
-(409, `accounts.ContinuesAtLimitWith`). Codex
+browser; an account not signed in is signed in first). With the agent's `continue_with` setting at
+`api_keys` (Antigravity's default) the menu lists API-key accounts only, besides its own, and the
+server refuses another account there (409, `accounts.ContinuesWith`). Codex
 and OpenCode hold their queue meanwhile (§5.2, §5.3), so the messages queued behind the limit do not
 each run into it - also on a new adapter on that account (`StartSpec.Held`, §4.3: a host that died
 while holding, or the automatic switch failing to start the other account), while one the switch
