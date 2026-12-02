@@ -1,0 +1,442 @@
+//go:build linux
+
+package antigravity
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/saschazesiger/SocratesAgent/internal/agent"
+)
+
+// TestTurns drives the adapter through the fake agy: a plain answer with its
+// thinking and usage, a command, an edit, the plan, and the palette.
+func TestTurns(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	if r.conversation() == "" {
+		t.Fatal("no conversation")
+	}
+	id := r.send("hello there")
+	if got := r.waitTurns(1); got[0] != agent.OutcomeCompleted {
+		t.Fatalf("turn 1: %v", got)
+	}
+	if r.messageState(id) != agent.MessageDelivered {
+		t.Fatalf("message state %s", r.messageState(id))
+	}
+	if got := r.lastText(); got != "echo: hello there" {
+		t.Fatalf("text %q", got)
+	}
+	r.rec.view(func(p *agent.Projection, events []agent.Event) {
+		if p.LastTurn.Usage == nil || p.LastTurn.Usage.Output != 300 || p.LastTurn.Usage.CacheRead != 200 || p.LastTurn.Usage.Input != 1000 {
+			t.Fatalf("usage %+v", p.LastTurn.Usage)
+		}
+		if p.LastTurn.Usage.Window != 1000000 {
+			t.Fatalf("window %+v", p.LastTurn.Usage)
+		}
+		kinds := map[string]int{}
+		for _, m := range p.Messages {
+			for _, part := range m.Parts {
+				kinds[part.Kind]++
+				if part.State == agent.PartStreaming || part.State == agent.PartRunning {
+					t.Fatalf("part left open: %+v", part)
+				}
+			}
+		}
+		if kinds[agent.PartReasoning] != 1 || kinds[agent.PartText] != 1 {
+			t.Fatalf("parts %v", kinds)
+		}
+		names := map[string]bool{}
+		for _, c := range p.Palette() {
+			names[c.Name] = true
+		}
+		if !names["compact"] || !names["review"] || !names["mode"] {
+			t.Fatalf("palette %v", p.Palette())
+		}
+	})
+
+	r.send("/tool")
+	r.waitTurns(2)
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		part := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartTool })
+		if part == nil || part.State != agent.PartDone || part.Text != "hello" {
+			t.Fatalf("tool part %+v", part)
+		}
+		c := decode[map[string]any](t, part.Content)
+		if c["tool"] != "Command" || c["command"] != "echo hello" {
+			t.Fatalf("tool content %v", c)
+		}
+	})
+
+	r.send("/edit")
+	r.waitTurns(3)
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		part := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartDiff })
+		if part == nil || part.State != agent.PartDone {
+			t.Fatalf("diff part %+v", part)
+		}
+		c := decode[struct {
+			Files []fileDiff `json:"files"`
+		}](t, part.Content)
+		if len(c.Files) != 1 || c.Files[0].Additions != 2 || c.Files[0].Status != "added" || !strings.Contains(c.Files[0].Patch, "+line two") {
+			t.Fatalf("files %+v", c.Files)
+		}
+	})
+
+	r.send("/plan")
+	r.waitTurns(4)
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		part := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartTodo })
+		if part == nil || !strings.Contains(string(part.Content), "Write the fix") {
+			t.Fatalf("todo part %+v", part)
+		}
+	})
+
+	r.send("/permission")
+	r.waitTurns(5)
+	if got := r.lastText(); !strings.Contains(got, `"optionId":"always"`) {
+		t.Fatalf("permission answered %q", got)
+	}
+}
+
+// TestQueueAndInterrupt: a message sent during a turn waits in the adapter
+// and runs after it; an interrupt ends the turn interrupted; a queued
+// message can be withdrawn.
+func TestQueueAndInterrupt(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/slow 200")
+	eventually(t, 5*time.Second, "streaming", func() bool { return strings.HasPrefix(r.lastText(), "w1") })
+	queued := r.send("after the slow one")
+	gone := r.send("withdrawn")
+	if r.messageState(queued) != agent.MessageQueued {
+		t.Fatalf("state %s", r.messageState(queued))
+	}
+	if ok, err := r.a.Withdraw(context.Background(), gone); !ok || err != nil {
+		t.Fatalf("withdraw: %v %v", ok, err)
+	}
+	if err := r.a.Interrupt(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := r.waitTurns(2)
+	if got[0] != agent.OutcomeInterrupted || got[1] != agent.OutcomeCompleted {
+		t.Fatalf("outcomes %v", got)
+	}
+	if r.lastText() != "echo: after the slow one" {
+		t.Fatalf("text %q", r.lastText())
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := len(r.rec.turns()); n != 2 {
+		t.Fatalf("%d turns: the withdrawn message ran", n)
+	}
+}
+
+// TestLimitHolds: a turn the quota ends is limited, and what was queued
+// behind it waits until a message written after it lets it go.
+func TestLimitHolds(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/slow 5")
+	r.send("/limit")
+	held := r.send("queued behind the limit")
+	got := r.waitTurns(2)
+	if got[1] != agent.OutcomeLimited {
+		t.Fatalf("outcomes %v", got)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if r.messageState(held) != agent.MessageQueued || len(r.rec.turns()) != 2 {
+		t.Fatalf("the held message ran: %s %v", r.messageState(held), r.rec.turns())
+	}
+	r.send("go on")
+	got = r.waitTurns(4)
+	if got[2] != agent.OutcomeCompleted || got[3] != agent.OutcomeCompleted {
+		t.Fatalf("outcomes %v", got)
+	}
+}
+
+// TestErrors: a failed prompt, a refused sign-in, and agy dying mid-turn.
+func TestErrors(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/fail")
+	if got := r.waitTurns(1); got[0] != agent.OutcomeFailed {
+		t.Fatalf("outcomes %v", got)
+	}
+	r.send("/auth")
+	r.waitTurns(2)
+	if n := r.rec.count(agent.TypeError, func(ev agent.Event) bool { return ev.Code == agent.ErrorAuth }); n != 1 {
+		t.Fatalf("%d auth errors", n)
+	}
+	r.send("/crash")
+	select {
+	case err := <-r.rec.exited:
+		if err == nil {
+			t.Fatal("exited without an error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("no exit reported")
+	}
+	if got := r.waitTurns(3); got[2] != agent.OutcomeFailed {
+		t.Fatalf("outcomes %v", got)
+	}
+}
+
+// TestResumeAndRebuild: a parked session resumes on a new adapter, and one
+// whose journal was lost is rebuilt from agy's replay.
+func TestResumeAndRebuild(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	sid := r.conversation()
+	r.send("first message")
+	r.waitTurns(1)
+	if err := r.a.Park(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r.mustStart(sid)
+	if r.conversation() != sid {
+		t.Fatalf("resumed %q, want %q", r.conversation(), sid)
+	}
+	r.send("second")
+	r.waitTurns(1)
+	if r.lastText() != "echo: second" {
+		t.Fatalf("text %q", r.lastText())
+	}
+	_ = r.a.Park(context.Background())
+
+	spec := r.spec(sid)
+	spec.Rebuild = true
+	if err := r.start(spec); err != nil {
+		t.Fatal(err)
+	}
+	r.rec.view(func(p *agent.Projection, events []agent.Event) {
+		var users, texts []string
+		for _, m := range p.Messages {
+			if m.Role == agent.RoleUser {
+				users = append(users, m.Text)
+			}
+			for _, part := range m.Parts {
+				if part.Kind == agent.PartText {
+					texts = append(texts, part.Text)
+				}
+			}
+		}
+		if strings.Join(users, "|") != "first message|second" || strings.Join(texts, "|") != "echo: first message|echo: second" {
+			t.Fatalf("rebuilt users %q texts %q", users, texts)
+		}
+		// The conversation is written after the history it belongs to: a
+		// host that dies while it reads leaves a journal the next rebuilds.
+		rebuilt, conv := -1, -1
+		for i, ev := range events {
+			if ev.Type == agent.TypeNotice && ev.Code == agent.NoticeRebuilt {
+				rebuilt = i
+			}
+			if ev.Type == agent.TypeConversation {
+				conv = i
+			}
+		}
+		if rebuilt < 0 || conv < rebuilt {
+			t.Fatalf("the rebuilt notice at %d, the conversation at %d", rebuilt, conv)
+		}
+	})
+
+	if err := r.start(r.spec("no-such-session")); err == nil || !strings.Contains(err.Error(), agent.ErrConversationNotFound.Error()) {
+		t.Fatalf("unknown session: %v", err)
+	}
+}
+
+// TestModelAndMode: the start's model and effort reach agy, SetModel
+// changes them, and /plan switches the mode.
+func TestModelAndMode(t *testing.T) {
+	r := newRig(t)
+	spec := r.spec("")
+	spec.Model, spec.Effort = "gemini-4-hydrogen", "low"
+	if err := r.start(spec); err != nil {
+		t.Fatal(err)
+	}
+	r.send("/model")
+	r.waitTurns(1)
+	if got := r.lastText(); got != "model gemini-4-hydrogen thought low mode default" {
+		t.Fatalf("text %q", got)
+	}
+	if err := r.a.SetModel(context.Background(), "gemini-4-neon", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.a.Command(context.Background(), "mode", "plan"); err != nil {
+		t.Fatal(err)
+	}
+	r.send("/model")
+	r.waitTurns(2)
+	if got := r.lastText(); got != "model gemini-4-neon thought medium mode plan" {
+		t.Fatalf("text %q", got)
+	}
+	if err := r.a.SetModel(context.Background(), "no-such-model", ""); err == nil {
+		t.Fatal("an unknown model was taken")
+	}
+	if err := r.a.Command(context.Background(), "nothing", ""); err != agent.ErrUnknownCommand {
+		t.Fatalf("unknown command: %v", err)
+	}
+	if err := r.a.Command(context.Background(), "compact", ""); err != nil {
+		t.Fatal(err)
+	}
+	r.waitTurns(3)
+	if got := r.lastText(); got != "The conversation was compacted." {
+		t.Fatalf("text %q", got)
+	}
+}
+
+// TestSystemPromptAndImages: the guidance reaches agy's system prompt, and
+// an image goes inline.
+func TestSystemPromptAndImages(t *testing.T) {
+	r := newRig(t)
+	spec := r.spec("")
+	spec.Concise = true
+	spec.Model = "gemini-4-neon"
+	spec.Instructions = map[string]string{"gemini-4-neon": "Always answer in haiku."}
+	spec.AskCommand = []string{"/bin/false"}
+	if err := r.start(spec); err != nil {
+		t.Fatal(err)
+	}
+	r.send("/system")
+	r.waitTurns(1)
+	got := r.lastText()
+	for _, want := range []string{"socrates's ask_user", "Always answer in haiku.", "Reply style: concise"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("the system prompt has no %q:\n%s", want, got)
+		}
+	}
+	img := filepath.Join(r.data, "dot.png")
+	if err := os.WriteFile(img, []byte("\x89PNG\r\n\x1a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id := r.journal("look")
+	if err := r.a.Send(context.Background(), agent.Outgoing{MessageID: id, Text: "look",
+		Attachments: []agent.Attachment{{Name: "dot.png", Path: img, Mime: "image/png", Size: 8}, {Name: "a.txt", Path: "/tmp/a.txt", Mime: "text/plain"}}}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitTurns(2)
+	if got := r.lastText(); got != "echo: look [image image/png, file file:///tmp/a.txt]" {
+		t.Fatalf("text %q", got)
+	}
+}
+
+// TestQuestion: agy's own question (elicitation) is asked in the chat and
+// answered with what the person chose.
+func TestQuestion(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/question")
+	var ask agent.Event
+	eventually(t, 5*time.Second, "the ask", func() bool {
+		var ok bool
+		ask, ok = r.rec.first(agent.TypeAsk, nil)
+		return ok
+	})
+	payload := decode[struct {
+		Questions []struct {
+			ID      string `json:"id"`
+			Options []struct {
+				ID string `json:"id"`
+			} `json:"options"`
+		} `json:"questions"`
+	}](t, ask.Payload)
+	if len(payload.Questions) != 1 || len(payload.Questions[0].Options) != 2 {
+		t.Fatalf("payload %s", ask.Payload)
+	}
+	answer, _ := json.Marshal(map[string]any{"answers": map[string]any{payload.Questions[0].ID: map[string]any{
+		"selected": []string{payload.Questions[0].Options[1].ID}}}})
+	if err := r.a.Answer(context.Background(), ask.AskID, answer); err != nil {
+		t.Fatal(err)
+	}
+	r.waitTurns(1)
+	if got := r.lastText(); got != `answer: accept {"db":"sqlite"}` {
+		t.Fatalf("text %q", got)
+	}
+}
+
+// TestAPIKey: an API-key account is authenticated with its key in the
+// authenticate call, never through agy's environment.
+func TestAPIKey(t *testing.T) {
+	r := newRig(t)
+	if err := os.Remove(filepath.Join(GeminiDir(r.home), appDir, loginFiles[0])); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.start(r.spec("")); err == nil || !strings.Contains(err.Error(), "Authentication required") {
+		t.Fatalf("no login: %v", err)
+	}
+	r.env = append(r.env, KeyEnv+"=bad-key")
+	if err := r.start(r.spec("")); err == nil || !strings.Contains(err.Error(), "API key") {
+		t.Fatalf("bad key: %v", err)
+	}
+	r.env = append(r.env, KeyEnv+"=good-key")
+	r.mustStart("")
+	r.send("hi")
+	if got := r.waitTurns(1); got[0] != agent.OutcomeCompleted {
+		t.Fatalf("outcomes %v", got)
+	}
+}
+
+func TestProcessEnv(t *testing.T) {
+	env := processEnv([]string{"PATH=/bin", "HOME=/h", HomeEnv + "=/acct", KeyEnv + "=k", "GEMINI_API_KEY=x",
+		"DBUS_SESSION_BUS_ADDRESS=unix:x", "AGY_CLI_THEME=dark", "LANG=C"})
+	got := strings.Join(env, " ")
+	want := "PATH=/bin HOME=/h LANG=C AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"
+	if got != want {
+		t.Fatalf("env %q", got)
+	}
+	cmd := strings.Join(CommandEnv([]string{"PATH=/bin", "HOME=/h", HomeEnv + "=/acct"}), " ")
+	if cmd != "PATH=/bin AGY_CLI_DISABLE_AUTO_UPDATE=true AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 HOME=/acct" {
+		t.Fatalf("command env %q", cmd)
+	}
+}
+
+func TestPrepareHome(t *testing.T) {
+	dir := t.TempDir()
+	home, shared := filepath.Join(dir, "a"), filepath.Join(dir, "shared")
+	conv := filepath.Join(GeminiDir(home), appDir, "conversations")
+	if err := os.MkdirAll(conv, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(conv, "x.pb"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := PrepareHome(home, shared); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(shared, "conversations", "x.pb")); err != nil || string(raw) != "x" {
+		t.Fatalf("moved: %q %v", raw, err)
+	}
+	if fi, err := os.Lstat(conv); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("not a link: %v", err)
+	}
+	if SignedIn(home) {
+		t.Fatal("signed in without a login")
+	}
+}
+
+func findPart(p *agent.Projection, match func(*agent.Part) bool) *agent.Part {
+	var found *agent.Part
+	for _, m := range p.Messages {
+		for _, part := range m.Parts {
+			if match(part) {
+				found = part
+			}
+		}
+	}
+	return found
+}
+
+func decode[T any](t *testing.T, raw json.RawMessage) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("decode %s: %v", raw, err)
+	}
+	return v
+}

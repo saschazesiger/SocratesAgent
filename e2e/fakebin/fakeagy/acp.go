@@ -1,0 +1,597 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The ACP server: JSON-RPC 2.0 on stdio, one message per line.
+
+type rpcMsg struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   *rpcErr         `json:"error,omitempty"`
+}
+
+type rpcErr struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type server struct {
+	geminiDir string
+	out       *bufio.Writer
+	wmu       sync.Mutex
+
+	mu       sync.Mutex
+	next     int
+	waiting  map[string]chan rpcMsg
+	sessions map[string]*session
+	apiKey   bool
+}
+
+// session is one conversation, kept on disk as agy keeps its own.
+type session struct {
+	ID      string  `json:"id"`
+	CWD     string  `json:"cwd"`
+	Model   string  `json:"model"`
+	Thought string  `json:"thought"`
+	Mode    string  `json:"mode"`
+	System  string  `json:"system,omitempty"`
+	History []entry `json:"history"`
+
+	mcp     map[string]*mcpClient
+	cancel  chan struct{}
+	running bool
+}
+
+type entry struct {
+	Role string `json:"role"`
+	Text string `json:"text"`
+}
+
+func serve(geminiDir string) {
+	s := &server{geminiDir: geminiDir, out: bufio.NewWriter(os.Stdout), waiting: map[string]chan rpcMsg{},
+		sessions: map[string]*session{}}
+	_ = os.MkdirAll(filepath.Join(geminiDir, "antigravity-cli", "conversations"), 0o700)
+	in := bufio.NewScanner(os.Stdin)
+	in.Buffer(make([]byte, 64<<10), 64<<20)
+	for in.Scan() {
+		var m rpcMsg
+		if json.Unmarshal(in.Bytes(), &m) != nil {
+			continue
+		}
+		switch {
+		case m.Method != "" && len(m.ID) > 0:
+			go s.request(m)
+		case m.Method != "":
+			s.notification(m)
+		case len(m.ID) > 0:
+			s.mu.Lock()
+			ch := s.waiting[string(m.ID)]
+			delete(s.waiting, string(m.ID))
+			s.mu.Unlock()
+			if ch != nil {
+				ch <- m
+			}
+		}
+	}
+	// stdin closed: agy saves and exits.
+	s.mu.Lock()
+	for _, sess := range s.sessions {
+		for _, c := range sess.mcp {
+			c.close()
+		}
+	}
+	s.mu.Unlock()
+}
+
+func (s *server) write(m rpcMsg) {
+	m.JSONRPC = "2.0"
+	raw, _ := json.Marshal(m)
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	_, _ = s.out.Write(append(raw, '\n'))
+	_ = s.out.Flush()
+}
+
+func (s *server) reply(id json.RawMessage, v any) {
+	raw, _ := json.Marshal(v)
+	s.write(rpcMsg{ID: id, Result: raw})
+}
+
+func (s *server) fail(id json.RawMessage, code int, msg string) {
+	s.write(rpcMsg{ID: id, Error: &rpcErr{Code: code, Message: msg}})
+}
+
+func (s *server) notify(method string, v any) {
+	raw, _ := json.Marshal(v)
+	s.write(rpcMsg{Method: method, Params: raw})
+}
+
+// ask sends a request to the client and waits for its answer.
+func (s *server) ask(method string, v any) rpcMsg {
+	s.mu.Lock()
+	s.next++
+	id := json.RawMessage(strconv.Quote("srv-" + strconv.Itoa(s.next)))
+	ch := make(chan rpcMsg, 1)
+	s.waiting[string(id)] = ch
+	s.mu.Unlock()
+	raw, _ := json.Marshal(v)
+	s.write(rpcMsg{ID: id, Method: method, Params: raw})
+	return <-ch
+}
+
+func (s *server) update(sid string, u map[string]any) {
+	s.notify("session/update", map[string]any{"sessionId": sid, "update": u})
+}
+
+func (s *server) path(id string) string {
+	return filepath.Join(s.geminiDir, "antigravity-cli", "conversations", id+".json")
+}
+
+func (s *server) save(sess *session) { _ = writeJSON(s.path(sess.ID), sess) }
+
+func (s *server) notification(m rpcMsg) {
+	if m.Method != "session/cancel" {
+		return
+	}
+	var p struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	s.mu.Lock()
+	sess := s.sessions[p.SessionID]
+	if sess != nil && sess.cancel != nil {
+		select {
+		case <-sess.cancel:
+		default:
+			close(sess.cancel)
+		}
+	}
+	s.mu.Unlock()
+}
+
+var modelValues = []map[string]any{
+	{"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+	{"value": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"},
+}
+
+var thoughtValues = []map[string]any{
+	{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"}, {"value": "high", "name": "High"},
+}
+
+func options(sess *session) []map[string]any {
+	return []map[string]any{
+		{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": sess.Model, "options": modelValues},
+		{"id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": sess.Thought, "options": thoughtValues},
+		{"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": sess.Mode,
+			"options": []map[string]any{{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}}},
+	}
+}
+
+func sessionResult(sess *session) map[string]any {
+	return map[string]any{"sessionId": sess.ID, "configOptions": options(sess),
+		"modes": map[string]any{"currentModeId": sess.Mode, "availableModes": []map[string]any{
+			{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}}}}
+}
+
+type sessionParams struct {
+	SessionID  string    `json:"sessionId"`
+	CWD        string    `json:"cwd"`
+	MCPServers []mcpSpec `json:"mcpServers"`
+	Meta       struct {
+		Antigravity struct {
+			SystemPrompt struct {
+				Append string `json:"append"`
+			} `json:"systemPrompt"`
+		} `json:"antigravity"`
+	} `json:"_meta"`
+}
+
+func (s *server) request(m rpcMsg) {
+	switch m.Method {
+	case "initialize":
+		s.reply(m.ID, map[string]any{
+			"protocolVersion": 1,
+			"agentCapabilities": map[string]any{"loadSession": true,
+				"promptCapabilities":  map[string]any{"image": true, "audio": false, "embeddedContext": true},
+				"sessionCapabilities": map[string]any{"resume": map[string]any{}, "close": map[string]any{}, "load": map[string]any{}, "list": map[string]any{}},
+				"_meta":               map[string]any{"antigravity": map[string]any{"tier": true, "systemPrompt": map[string]any{"append": true}}}},
+			"agentInfo":   map[string]any{"name": "Antigravity ACP Server", "version": version},
+			"authMethods": []map[string]any{{"id": "oauth-personal", "name": "Log in with Google"}, {"id": "gemini-api-key", "name": "Gemini API key"}},
+		})
+	case "authenticate":
+		var p struct {
+			MethodID string         `json:"methodId"`
+			Meta     map[string]any `json:"_meta"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		key, _ := p.Meta["api-key"].(string)
+		if p.MethodID != "gemini-api-key" || key == "" || key == "bad-key" {
+			s.fail(m.ID, -32000, "API key not valid. Please pass a valid API key.")
+			return
+		}
+		s.mu.Lock()
+		s.apiKey = true
+		s.mu.Unlock()
+		s.reply(m.ID, map[string]any{})
+	case "session/new", "session/load", "session/resume":
+		s.mu.Lock()
+		authed := s.apiKey
+		s.mu.Unlock()
+		if !authed && !signedIn(s.geminiDir) {
+			s.fail(m.ID, -32000, "Authentication required")
+			return
+		}
+		var p sessionParams
+		_ = json.Unmarshal(m.Params, &p)
+		var sess *session
+		if m.Method == "session/new" {
+			sess = &session{ID: newID(), CWD: p.CWD, Model: "gemini-4-neon", Thought: "high", Mode: "default"}
+		} else {
+			raw, err := os.ReadFile(s.path(p.SessionID))
+			if err != nil {
+				s.fail(m.ID, -32002, "Session not found: "+p.SessionID)
+				return
+			}
+			sess = &session{}
+			if json.Unmarshal(raw, sess) != nil {
+				s.fail(m.ID, -32603, "the conversation is damaged")
+				return
+			}
+		}
+		sess.System = p.Meta.Antigravity.SystemPrompt.Append
+		sess.mcp = map[string]*mcpClient{}
+		for _, spec := range p.MCPServers {
+			if spec.Type != "" && spec.Type != "stdio" {
+				continue
+			}
+			c, err := startMCP(spec)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "mcp %s: %v\n", spec.Name, err)
+				continue
+			}
+			sess.mcp[spec.Name] = c
+		}
+		s.mu.Lock()
+		s.sessions[sess.ID] = sess
+		s.mu.Unlock()
+		s.save(sess)
+		if m.Method == "session/load" {
+			for _, e := range sess.History {
+				kind := "agent_message_chunk"
+				if e.Role == "user" {
+					kind = "user_message_chunk"
+				}
+				s.update(sess.ID, map[string]any{"sessionUpdate": kind, "content": map[string]any{"type": "text", "text": e.Text}})
+			}
+		}
+		s.reply(m.ID, sessionResult(sess))
+		s.update(sess.ID, map[string]any{"sessionUpdate": "available_commands_update", "availableCommands": []map[string]any{
+			{"name": "compact", "description": "Compact the conversation"},
+			{"name": "review", "description": "Review the changes", "input": map[string]any{"hint": "what to review"}},
+		}})
+	case "session/set_config_option":
+		var p struct {
+			SessionID string `json:"sessionId"`
+			ConfigID  string `json:"configId"`
+			Value     string `json:"value"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		s.mu.Lock()
+		sess := s.sessions[p.SessionID]
+		s.mu.Unlock()
+		if sess == nil {
+			s.fail(m.ID, -32002, "Session not found")
+			return
+		}
+		switch p.ConfigID {
+		case "model":
+			if p.Value != "gemini-4-neon" && p.Value != "gemini-4-hydrogen" {
+				s.fail(m.ID, -32602, "unknown model "+p.Value)
+				return
+			}
+			sess.Model = p.Value
+		case "thought_level":
+			sess.Thought = p.Value
+		case "mode":
+			sess.Mode = p.Value
+			s.update(sess.ID, map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": p.Value})
+		}
+		s.save(sess)
+		s.reply(m.ID, map[string]any{"configOptions": options(sess)})
+	case "session/prompt":
+		s.prompt(m)
+	default:
+		s.fail(m.ID, -32601, "Method not found: "+m.Method)
+	}
+}
+
+type promptParams struct {
+	SessionID string `json:"sessionId"`
+	Prompt    []struct {
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		MimeType string `json:"mimeType"`
+		Data     string `json:"data"`
+		URI      string `json:"uri"`
+	} `json:"prompt"`
+}
+
+func (s *server) prompt(m rpcMsg) {
+	var p promptParams
+	_ = json.Unmarshal(m.Params, &p)
+	s.mu.Lock()
+	sess := s.sessions[p.SessionID]
+	if sess != nil && sess.running {
+		s.mu.Unlock()
+		s.fail(m.ID, -32000, "a prompt is already running")
+		return
+	}
+	if sess != nil {
+		sess.running = true
+		sess.cancel = make(chan struct{})
+	}
+	s.mu.Unlock()
+	if sess == nil {
+		s.fail(m.ID, -32002, "Session not found")
+		return
+	}
+	defer func() {
+		s.mu.Lock()
+		sess.running = false
+		s.mu.Unlock()
+	}()
+	var text strings.Builder
+	var extras []string
+	for _, b := range p.Prompt {
+		switch b.Type {
+		case "text":
+			text.WriteString(b.Text)
+		case "image":
+			extras = append(extras, "image "+b.MimeType)
+		case "resource_link":
+			extras = append(extras, "file "+b.URI)
+		}
+	}
+	t := &turn{s: s, sess: sess, user: text.String()}
+	sess.History = append(sess.History, entry{Role: "user", Text: t.user})
+	stop, errMsg := t.play(lastLine(t.user), extras)
+	sess.History = append(sess.History, entry{Role: "assistant", Text: t.said.String()})
+	s.save(sess)
+	if errMsg != "" {
+		s.fail(m.ID, -32603, errMsg)
+		return
+	}
+	s.update(sess.ID, map[string]any{"sessionUpdate": "usage_update", "used": 12000 + len(t.user), "size": 1000000})
+	s.reply(m.ID, map[string]any{"stopReason": stop, "usage": map[string]any{"totalTokens": 1500, "inputTokens": 1200,
+		"outputTokens": 250, "thoughtTokens": 50, "cachedReadTokens": 200}})
+}
+
+// lastLine is the prompt's last line: Socrates may put notes before the
+// person's words.
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndex(s, "\n"); i >= 0 {
+		return strings.TrimSpace(s[i+1:])
+	}
+	return s
+}
+
+type turn struct {
+	s    *server
+	sess *session
+	user string
+	said strings.Builder
+	n    int
+}
+
+func (t *turn) cancelled() bool {
+	select {
+	case <-t.sess.cancel:
+		return true
+	default:
+		return false
+	}
+}
+
+func (t *turn) sleep(d time.Duration) bool {
+	select {
+	case <-t.sess.cancel:
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+func (t *turn) say(text string) {
+	t.said.WriteString(text)
+	t.s.update(t.sess.ID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": text}})
+}
+
+func (t *turn) think(text string) {
+	t.s.update(t.sess.ID, map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": text}})
+}
+
+func (t *turn) tool(u map[string]any) {
+	u["sessionUpdate"] = "tool_call"
+	t.s.update(t.sess.ID, u)
+}
+
+func (t *turn) toolUpdate(u map[string]any) {
+	u["sessionUpdate"] = "tool_call_update"
+	t.s.update(t.sess.ID, u)
+}
+
+func (t *turn) callID() string {
+	t.n++
+	return fmt.Sprintf("call_%d_%s", t.n, newID()[:8])
+}
+
+// play runs the script the prompt's first word picks, and answers the stop
+// reason, or the error the prompt fails with.
+func (t *turn) play(text string, extras []string) (string, string) {
+	word, rest, _ := strings.Cut(text, " ")
+	switch word {
+	case "/slow":
+		n, _ := strconv.Atoi(strings.TrimSpace(rest))
+		if n == 0 {
+			n = 50
+		}
+		for i := 1; i <= n; i++ {
+			if !t.sleep(100 * time.Millisecond) {
+				return "cancelled", ""
+			}
+			t.say(fmt.Sprintf("w%d ", i))
+		}
+	case "/tool":
+		id := t.callID()
+		t.tool(map[string]any{"toolCallId": id, "title": "echo hello", "kind": "execute", "status": "pending",
+			"rawInput": map[string]any{"CommandLine": "echo hello"}})
+		t.toolUpdate(map[string]any{"toolCallId": id, "status": "in_progress"})
+		t.toolUpdate(map[string]any{"toolCallId": id, "status": "completed",
+			"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "hello"}}}})
+		t.say("The command printed hello.")
+	case "/edit":
+		file := filepath.Join(t.sess.CWD, "notes.txt")
+		old, err := os.ReadFile(file)
+		oldText := any(nil)
+		if err == nil {
+			oldText = string(old)
+		}
+		newText := "line one\nline two\n"
+		if err == nil {
+			newText = string(old) + "another line\n"
+		}
+		_ = os.WriteFile(file, []byte(newText), 0o644)
+		id := t.callID()
+		t.tool(map[string]any{"toolCallId": id, "title": "Edit notes.txt", "kind": "edit", "status": "in_progress",
+			"locations": []map[string]any{{"path": file}}})
+		t.toolUpdate(map[string]any{"toolCallId": id, "status": "completed",
+			"content": []map[string]any{{"type": "diff", "path": file, "oldText": oldText, "newText": newText}}})
+		t.say("Edited notes.txt.")
+	case "/ask", "/chats", "/questions":
+		c := t.sess.mcp["socrates"]
+		if c == nil {
+			t.say("No socrates MCP server.")
+			break
+		}
+		tool, args := "ask_user", any(map[string]any{"question": "Which colour?", "blocks": "the colour",
+			"options": []map[string]any{{"id": "red", "label": "Red"}, {"id": "blue", "label": "Blue", "recommended": true}}})
+		switch word {
+		case "/chats":
+			tool, args = "list_chats", map[string]any{}
+		case "/questions":
+			tool, args = "check_questions", map[string]any{}
+		}
+		id := t.callID()
+		t.tool(map[string]any{"toolCallId": id, "title": "socrates/" + tool, "kind": "other", "status": "in_progress", "rawInput": args})
+		res, err := c.call(tool, args)
+		if err != nil {
+			t.toolUpdate(map[string]any{"toolCallId": id, "status": "failed",
+				"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": err.Error()}}}})
+			t.say("The tool failed: " + err.Error())
+			break
+		}
+		t.toolUpdate(map[string]any{"toolCallId": id, "status": "completed",
+			"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": res}}}})
+		t.say(tool + ": " + res)
+	case "/question":
+		res := t.s.ask("elicitation/create", map[string]any{"sessionId": t.sess.ID, "mode": "form",
+			"message": "Which database should I use?",
+			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{
+				"db": map[string]any{"type": "string", "title": "Database", "enum": []string{"postgres", "sqlite"}}},
+				"required": []string{"db"}}})
+		if res.Error != nil {
+			t.say("The question failed: " + res.Error.Message)
+			break
+		}
+		var ans struct {
+			Action  string         `json:"action"`
+			Content map[string]any `json:"content"`
+		}
+		_ = json.Unmarshal(res.Result, &ans)
+		raw, _ := json.Marshal(ans.Content)
+		t.say("answer: " + ans.Action + " " + string(raw))
+	case "/permission":
+		res := t.s.ask("session/request_permission", map[string]any{"sessionId": t.sess.ID,
+			"toolCall": map[string]any{"toolCallId": "perm1", "title": "rm -rf build"},
+			"options": []map[string]any{{"optionId": "no", "name": "Reject", "kind": "reject_once"},
+				{"optionId": "once", "name": "Allow once", "kind": "allow_once"},
+				{"optionId": "always", "name": "Always allow", "kind": "allow_always"}}})
+		t.say("permission: " + string(res.Result))
+	case "/plan":
+		t.s.update(t.sess.ID, map[string]any{"sessionUpdate": "plan", "entries": []map[string]any{
+			{"content": "Read the code (~1m)", "priority": "high", "status": "completed"},
+			{"content": "Write the fix (~5m)", "priority": "medium", "status": "in_progress"}}})
+		t.say("Planned.")
+	case "/think":
+		t.think("Let me think about this. ")
+		t.think("Done thinking.")
+		t.say("Thought it through.")
+	case "/limit":
+		t.say("Starting… ")
+		return "", "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Your quota will reset after 2h0m0s."
+	case "/fail":
+		return "", "Internal error: the model backend failed"
+	case "/auth":
+		return "", "Authentication required"
+	case "/crash":
+		t.say("about to crash")
+		os.Exit(3)
+	case "/refuse":
+		return "refusal", ""
+	case "/model":
+		t.say("model " + t.sess.Model + " thought " + t.sess.Thought + " mode " + t.sess.Mode)
+	case "/system":
+		t.say("system: " + t.sess.System)
+	case "/note":
+		t.say("prompt: " + t.user)
+	case "/compact":
+		t.say("The conversation was compacted.")
+	case "/image":
+		t.s.update(t.sess.ID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "image",
+			"mimeType": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}})
+		t.say("Here is an image.")
+	default:
+		t.think("The person wrote something. ")
+		reply := "echo: " + text
+		if len(extras) > 0 {
+			reply += " [" + strings.Join(extras, ", ") + "]"
+		}
+		for _, chunk := range chunks(reply, 6) {
+			if t.cancelled() {
+				return "cancelled", ""
+			}
+			t.say(chunk)
+		}
+	}
+	if t.cancelled() {
+		return "cancelled", ""
+	}
+	return "end_turn", ""
+}
+
+func chunks(s string, n int) []string {
+	var out []string
+	r := []rune(s)
+	for len(r) > n {
+		out = append(out, string(r[:n]))
+		r = r[n:]
+	}
+	if len(r) > 0 {
+		out = append(out, string(r))
+	}
+	return out
+}
