@@ -1,0 +1,186 @@
+// livesubagents: subagents on any agent (docs/design/SUBAGENTS.md) with the
+// real CLIs, end to end. A server whose Claude Code and Codex accounts are
+// links to signed-in accounts' folders (never copies: a token refresh in a
+// copy would sign the original out) and whose OpenCode account is an
+// OpenRouter key; chats of every agent asked, in the person's words, to have
+// a subagent on another agent do a small job in their folder. Each case
+// checks what the agent chose (agent, model), that the subagent's report came
+// back to it once, and that it told its person what the subagent found.
+//
+//	SOCRATES_LIVE_AGENTS=1 SOCRATES_LIVE_CLAUDE_CONFIG=/var/lib/socrates/accounts/<claude> \
+//	SOCRATES_LIVE_CODEX_HOME=/var/lib/socrates/accounts/<codex> \
+//	SOCRATES_LIVE_OPENROUTER_KEY=sk-or-… [SOCRATES_LIVE_SUBAGENT_CASES=a,b] node e2e/run.mjs livesubagents
+//
+// Spends tokens: haiku, gpt-6-luna and deepseek-v4-flash for the chats, and
+// whatever model a case asks the subagent to run on.
+
+import { start, setup, ok, wait, scratchDir, shot } from './harness.mjs';
+import { execFileSync } from 'node:child_process';
+import { rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const CODE = 'PELICAN-42';
+const LINES = 7;
+
+export async function livesubagents() {
+  const s = await start({ viewport: { width: 1280, height: 860 }, live: true });
+  const dir = scratchDir('livesubagents-');
+  execFileSync('sh', ['-c', 'git init -q -b main && git config user.email t@t && git config user.name t'], { cwd: dir });
+  writeFileSync(join(dir, 'secret.txt'), 'Notes of the team.\nThe code word is ' + CODE + '.\n');
+  writeFileSync(join(dir, 'numbers.txt'), Array.from({ length: LINES }, (_, i) => String((i + 1) * 3)).join('\n') + '\n');
+  execFileSync('sh', ['-c', 'git add -A && git commit -q -m init'], { cwd: dir });
+  const req = s.context.request;
+  const post = (path, data) => req.post(s.url + path, { data, headers: { 'X-Z-Dash': '1' } });
+  const getJSON = async (path) => (await req.get(s.url + path)).json();
+  const chatOf = (id) => getJSON('/api/chats/' + encodeURIComponent(id));
+  const historyOf = async (id) => ((await getJSON('/api/chats/' + encodeURIComponent(id) + '?history=1')).messages) || { messages: [] };
+  const sessionOf = async (id) => (await getJSON('/api/sessions/' + encodeURIComponent(id))).session || {};
+  const idle = (b) => b.chat && !b.chat.turn_running && !b.chat.queued;
+  const makeChat = async (harness, extra) => {
+    const res = await post('/api/chats', { client_id: 'live-' + Math.random().toString(36).slice(2), harness, workdir_mode: 'custom', workdir: dir, ...extra });
+    if (res.status() !== 201) throw new Error('could not make a ' + harness + ' chat: ' + res.status() + ' ' + await res.text());
+    return (await res.json()).session.id;
+  };
+  const message = async (id, text) => {
+    const res = await post('/api/chats/' + id + '/messages', { client_id: 'live-' + Math.random().toString(36).slice(2), text });
+    if (res.status() >= 300) throw new Error('send: ' + res.status() + ' ' + await res.text());
+  };
+  // settled waits until the chat is idle and none of its subagents runs or
+  // has a report on its way, twice in a row a few seconds apart: a report
+  // that arrives wakes the agent again.
+  const settled = async (id, timeout = 15 * 60000) => {
+    const end = Date.now() + timeout;
+    let calm = 0;
+    while (Date.now() < end) {
+      const body = await chatOf(id);
+      const subs = (await sessionOf(id)).subagents || [];
+      const busy = subs.some((x) => x.state === 'running' || !x.delivered);
+      calm = idle(body) && !busy ? calm + 1 : 0;
+      if (calm >= 3) return { body, subs };
+      await wait(3000);
+    }
+    return { body: await chatOf(id), subs: (await sessionOf(id)).subagents || [] };
+  };
+  const accountOf = async (agent) => {
+    for (let i = 0; i < 100; i++) {
+      const found = ((await getJSON('/api/accounts')).accounts || []).find((a) => a.agent === agent);
+      if (found) return found;
+      await wait(200);
+    }
+    throw new Error('no ' + agent + ' account');
+  };
+  const link = async (agent, folder) => {
+    const acct = await accountOf(agent);
+    const own = join(s.data, 'accounts', acct.id);
+    rmSync(own, { recursive: true, force: true });
+    execFileSync('ln', ['-s', folder, own]);
+  };
+  const answersOf = (h) => (h.messages || []).filter((m) => m.role === 'assistant')
+    .map((m) => (m.parts || []).filter((p) => p.kind === 'text').map((p) => p.text).join(' ')).join('\n');
+  const toolsOf = (h) => JSON.stringify((h.messages || []).filter((m) => m.role === 'assistant').map((m) => m.parts || []));
+  try {
+    await setup(s.page, s.url);
+    const claudeConf = process.env.SOCRATES_LIVE_CLAUDE_CONFIG;
+    const codexHome = process.env.SOCRATES_LIVE_CODEX_HOME;
+    const orKey = process.env.SOCRATES_LIVE_OPENROUTER_KEY;
+    if (!claudeConf || !codexHome || !orKey) {
+      throw new Error('set SOCRATES_LIVE_CLAUDE_CONFIG, SOCRATES_LIVE_CODEX_HOME and SOCRATES_LIVE_OPENROUTER_KEY');
+    }
+    // The accounts come with the first chats that need them.
+    await makeChat('claude', { title: 'Claude account', model: 'haiku' });
+    await makeChat('codex', { title: 'Codex account', model: 'gpt-6-luna' });
+    await link('claude', claudeConf);
+    await link('codex', codexHome);
+    const or = await post('/api/accounts', { agent: 'opencode', kind: 'api_key', label: 'OpenRouter', key: orKey, provider: 'openrouter' });
+    ok(or.status() === 201, 'an OpenCode account on an OpenRouter key', String(or.status()));
+    // The catalogue learns every agent's models, and the accounts their
+    // sign-ins.
+    await post('/api/harnesses/refresh', {});
+    for (let i = 0; i < 60; i++) {
+      const list = (await getJSON('/api/harnesses')).agents || (await getJSON('/api/harnesses')).harnesses || [];
+      const codex = list.find((a) => a.id === 'codex');
+      if (codex && (codex.models || []).length) break;
+      await wait(1000);
+    }
+
+    const cases = [
+      {
+        name: 'claude-codex-named', harness: 'claude', model: 'haiku', title: 'Claude asks Codex by model',
+        text: 'Starte einen Subagenten mit Codex, Modell GPT-6.1-Sol, Effort low, der herausfindet, welches Codewort in '
+          + 'secret.txt steht. Sag mir dann das Codewort.',
+        want: { harness: 'codex', model: 'gpt-6.1-sol' }, answer: CODE,
+      },
+      {
+        name: 'claude-codex-best', harness: 'claude', model: 'haiku', title: 'Claude asks the best Codex model',
+        text: 'Lass einen Subagenten mit dem besten Modell von Codex (Effort low) zählen, wie viele Zeilen numbers.txt hat, '
+          + 'und sag mir die Zahl.',
+        want: { harness: 'codex', model: 'gpt-6.2-astra' }, answer: String(LINES), listed: true,
+      },
+      {
+        name: 'codex-claude', harness: 'codex', model: 'gpt-6-luna', effort: 'low', title: 'Codex asks Claude',
+        text: 'Start a Claude Code subagent on the model haiku that reads secret.txt and reports the code word in it. '
+          + 'Wait for its report, then tell me the code word.',
+        want: { harness: 'claude', model: 'haiku' }, answer: CODE,
+      },
+      {
+        name: 'opencode-claude', harness: 'opencode', model: 'openrouter/deepseek/deepseek-v4-flash', title: 'OpenCode asks Claude',
+        text: 'Start a subagent on Claude Code with the haiku model that counts the lines of numbers.txt. When its report '
+          + 'is there, tell me the number.',
+        want: { harness: 'claude', model: 'haiku' }, answer: String(LINES),
+      },
+      {
+        name: 'claude-opencode', harness: 'claude', model: 'haiku', title: 'Claude asks OpenCode',
+        text: 'Starte einen OpenCode-Subagenten mit dem Modell deepseek v4 flash über OpenRouter, der das Codewort aus '
+          + 'secret.txt liest. Sag mir das Codewort.',
+        want: { harness: 'opencode', model: 'openrouter/deepseek/deepseek-v4-flash' }, answer: CODE,
+      },
+      {
+        name: 'claude-parallel', harness: 'claude', model: 'haiku', title: 'Two subagents at once',
+        text: 'Starte zwei Subagenten gleichzeitig, beide Claude Code mit haiku: einer zählt die Zeilen von numbers.txt, '
+          + 'der andere liest das Codewort aus secret.txt. Warte auf beide und sag mir beides.',
+        want: { harness: 'claude', model: 'haiku', count: 2 }, answer: CODE, also: String(LINES),
+      },
+    ];
+    const only = (process.env.SOCRATES_LIVE_SUBAGENT_CASES || '').split(',').map((x) => x.trim()).filter(Boolean);
+    let last = null;
+    for (const c of cases) {
+      if (only.length && !only.includes(c.name)) continue;
+      const id = await makeChat(c.harness, { title: c.title, model: c.model, ...(c.effort ? { effort: c.effort } : {}) });
+      last = id;
+      await message(id, c.text);
+      const { body, subs } = await settled(id);
+      const h = await historyOf(id);
+      const said = answersOf(h);
+      const tools = toolsOf(h);
+      const what = c.name + ': ' + JSON.stringify(subs.map((x) => ({ h: x.harness, m: x.model, e: x.effort, s: x.state, d: x.delivered, err: x.error })));
+      ok(subs.length === (c.want.count || 1), what + ' - started ' + (c.want.count || 1) + ' subagent(s)', String(subs.length));
+      ok(subs.length > 0 && subs.every((x) => x.harness === c.want.harness && x.model === c.want.model),
+        c.name + ': on ' + c.want.harness + ' / ' + c.want.model, what);
+      ok(subs.length > 0 && subs.every((x) => x.state === 'done' && x.delivered), c.name + ': each report came back', what);
+      if (c.listed) ok(/list_agent_models/.test(tools), c.name + ': it looked the models up', tools.slice(0, 300));
+      ok(!/sleep \d/.test(tools), c.name + ': it never polled with sleep', '');
+      ok(said.includes(c.answer) && (!c.also || said.includes(c.also)), c.name + ': it told its person what the subagent found',
+        JSON.stringify(said.slice(-400)) + ' ' + (body.chat || {}).last_outcome);
+      // The subagent's chat: no question to the person, a report as its
+      // final answer.
+      for (const x of subs) {
+        const sh = await historyOf(x.child);
+        const asked = JSON.stringify(sh).includes('ask_user');
+        ok(!asked, c.name + ': its subagent asked nobody', x.id);
+      }
+      // The report reached the parent once: as a wait's answer or as one
+      // message.
+      const reports = (h.messages || []).filter((m) => m.role === 'user' && m.sender && m.sender.subagent);
+      ok(subs.every((x) => reports.filter((m) => m.sender.subagent === x.id).length === (x.delivered === 'message' ? 1 : 0)),
+        c.name + ': each report came once', JSON.stringify(subs.map((x) => x.delivered)) + ' ' + reports.length);
+    }
+    if (last) {
+      await s.page.evaluate((id) => { location.hash = id; }, last);
+      await wait(2500);
+      await shot(s.page, 'livesubagents');
+    }
+  } finally {
+    await s.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
