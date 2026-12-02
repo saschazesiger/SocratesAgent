@@ -12,7 +12,12 @@
 //
 //	SOCRATES_LIVE_AGENTS=1 SOCRATES_LIVE_CLAUDE_CONFIG=/var/lib/socrates/accounts/<claude> \
 //	SOCRATES_LIVE_CODEX_AUTH=/var/lib/socrates/accounts/<codex>/auth.json \
-//	SOCRATES_LIVE_OPENROUTER_KEY=sk-or-… [SOCRATES_LIVE_SUBAGENT_CASES=a,b] node e2e/run.mjs livesubagents
+//	SOCRATES_LIVE_OPENROUTER_KEY=sk-or-… [SOCRATES_LIVE_SUBAGENT_CASES=a,b] \
+//	[SOCRATES_LIVE_AGY_TOKEN=<home>/.gemini/antigravity-cli/antigravity-oauth-token] node e2e/run.mjs livesubagents
+//
+// With SOCRATES_LIVE_AGY_TOKEN the server gets an Antigravity account too, a
+// copy of that sign-in (Google's refresh tokens stay valid when the copy
+// renews its access), and the cases with Antigravity run.
 //
 // Copy auth.json only while its token's refresh is days away (Codex renews
 // it when it is old): a renewal in the copy would sign the original out.
@@ -21,17 +26,20 @@
 
 import { start, setup, ok, wait, scratchDir, shot } from './harness.mjs';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const CODE = 'PELICAN-42';
 const LINES = 7;
+const SLOW = 'HERON-7';
 
 export async function livesubagents() {
   const s = await start({ viewport: { width: 1280, height: 860 }, live: true });
   const dir = scratchDir('livesubagents-');
   execFileSync('sh', ['-c', 'git init -q -b main && git config user.email t@t && git config user.name t'], { cwd: dir });
   writeFileSync(join(dir, 'secret.txt'), 'Notes of the team.\nThe code word is ' + CODE + '.\n');
+  // slow.sh takes longer than one wait_for_subagents call (4 minutes).
+  writeFileSync(join(dir, 'slow.sh'), '#!/bin/sh\nsleep 290\necho "slow result: ' + SLOW + '"\n', { mode: 0o755 });
   writeFileSync(join(dir, 'numbers.txt'), Array.from({ length: LINES }, (_, i) => String((i + 1) * 3)).join('\n') + '\n');
   execFileSync('sh', ['-c', 'git add -A && git commit -q -m init'], { cwd: dir });
   const req = s.context.request;
@@ -100,6 +108,15 @@ export async function livesubagents() {
     codexAuthCopy = join(s.data, 'accounts', codexAcct.id, 'auth.json');
     copyFileSync(codexAuth, codexAuthCopy);
     chmodSync(codexAuthCopy, 0o600);
+    const agyToken = process.env.SOCRATES_LIVE_AGY_TOKEN;
+    if (agyToken) {
+      await makeChat('antigravity', { title: 'Antigravity account', model: 'gemini-4-hydrogen-low' });
+      const acct = await accountOf('antigravity');
+      const app = join(s.data, 'accounts', acct.id, '.gemini', 'antigravity-cli');
+      mkdirSync(app, { recursive: true });
+      copyFileSync(agyToken, join(app, 'antigravity-oauth-token'));
+      chmodSync(join(app, 'antigravity-oauth-token'), 0o600);
+    }
     const or = await post('/api/accounts', { agent: 'opencode', kind: 'api_key', label: 'OpenRouter', key: orKey, provider: 'openrouter' });
     ok(or.status() === 201, 'an OpenCode account on an OpenRouter key', String(or.status()));
     // The catalogue learns every agent's models, and the accounts their
@@ -163,19 +180,65 @@ export async function livesubagents() {
           + 'der andere liest das Codewort aus secret.txt. Warte auf beide und sag mir beides.',
         want: { harness: 'claude', model: 'haiku', count: 2 }, answer: CODE, also: String(LINES),
       },
+
+      // The long cases (SOCRATES_LIVE_SUBAGENT_CASES only): a subagent's job
+      // outlasts one wait of 4 minutes, with each agent waiting for it.
+      ...['claude', 'codex', 'opencode'].map((h) => ({
+        name: 'long-' + h, slow: true, harness: h,
+        model: { claude: 'haiku', codex: 'gpt-6-luna', opencode: 'openrouter/deepseek/deepseek-v4-flash' }[h],
+        ...(h === 'codex' ? { effort: 'low' } : {}), title: 'A long job, waited for by ' + h,
+        // Claude Code waits for one on OpenCode: asked for a Claude Code
+        // subagent, it takes its own Agent tool, which is right.
+        text: h === 'claude'
+          ? 'Start an OpenCode subagent on deepseek v4 flash (OpenRouter) that runs ./slow.sh in this folder (it takes '
+            + 'about 5 minutes: give the command a timeout of 10 minutes) and reports what it printed. Wait until its '
+            + 'report is there, then tell me what slow.sh printed.'
+          : 'Start a Claude Code subagent on haiku that runs ./slow.sh in this folder (it takes about 5 minutes: give '
+            + 'the command a timeout of 10 minutes) and reports what it printed. Wait until its report is there, then tell '
+            + 'me what slow.sh printed.',
+        want: h === 'claude' ? { harness: 'opencode', model: /deepseek-v4-flash/ } : { harness: 'claude', model: 'haiku' },
+        answer: SLOW, timeout: 25 * 60000,
+      })),
+      // Antigravity (SOCRATES_LIVE_AGY_TOKEN only): Claude Code starts it by a
+      // model named loosely, and it starts Claude Code.
+      {
+        name: 'claude-antigravity', agy: true, harness: 'claude', model: 'haiku', title: 'Claude asks Antigravity',
+        text: 'Starte einen Antigravity-Subagenten mit Gemini 4 Hydrogen (Effort low), der das Codewort aus secret.txt '
+          + 'liest. Sag mir das Codewort.',
+        want: { harness: 'antigravity', model: /^gemini-4-hydrogen/ }, answer: CODE,
+      },
+      {
+        name: 'antigravity-claude', agy: true, harness: 'antigravity', model: 'gemini-4-hydrogen-low', title: 'Antigravity asks Claude',
+        text: 'Start a Claude Code subagent (agent "claude") on the model haiku that counts the lines of numbers.txt. '
+          + 'When its report is there, tell me the number.',
+        want: { harness: 'claude', model: 'haiku' }, answer: String(LINES),
+      },
+      // A model nobody has: the agent is told so, starts nothing on it, and
+      // tells its person.
+      {
+        name: 'claude-nomodel', slow: true, harness: 'claude', model: 'haiku', title: 'A model nobody has',
+        text: 'Starte einen Codex-Subagenten mit dem Modell gpt-9-ultra, der secret.txt liest.',
+        want: { none: true }, answer: /gpt-9-ultra/i,
+      },
     ];
     const only = (process.env.SOCRATES_LIVE_SUBAGENT_CASES || '').split(',').map((x) => x.trim()).filter(Boolean);
     let last = null;
     for (const c of cases) {
-      if (only.length && !only.includes(c.name)) continue;
+      if (only.length ? !only.includes(c.name) : c.slow || (c.agy && !process.env.SOCRATES_LIVE_AGY_TOKEN)) continue;
       const id = await makeChat(c.harness, { title: c.title, model: c.model, ...(c.effort ? { effort: c.effort } : {}) });
       last = id;
       await message(id, c.text);
-      const { body, subs } = await settled(id);
+      const { body, subs } = await settled(id, c.timeout);
       const h = await historyOf(id);
       const said = answersOf(h);
       const tools = toolsOf(h);
       const what = c.name + ': ' + JSON.stringify(subs.map((x) => ({ h: x.harness, m: x.model, e: x.effort, s: x.state, d: x.delivered, err: x.error })));
+      const told = (x) => (x instanceof RegExp ? x.test(said) : said.includes(x));
+      if (c.want.none) {
+        ok(subs.length === 0, c.name + ': no subagent started on a model nobody has', what);
+        ok(told(c.answer), c.name + ': it told its person that the model is not there', JSON.stringify(said.slice(-400)));
+        continue;
+      }
       ok(subs.length === (c.want.count || 1), what + ' - started ' + (c.want.count || 1) + ' subagent(s)', String(subs.length));
       const modelOk = (m) => (c.want.model instanceof RegExp ? c.want.model.test(m || '') : m === c.want.model);
       ok(subs.length > 0 && subs.every((x) => x.harness === c.want.harness && modelOk(x.model)),
@@ -184,7 +247,7 @@ export async function livesubagents() {
       if (c.want.jobs) ok(subs.length > 0 && subs[0].jobs === c.want.jobs, c.name + ': it sent a follow-up to the same subagent', what + ' jobs ' + (subs[0] || {}).jobs);
       if (c.listed) ok(/list_agent_models/.test(tools), c.name + ': it looked the models up', tools.slice(0, 300));
       ok(!/sleep \d/.test(tools), c.name + ': it never polled with sleep', '');
-      ok(said.includes(c.answer) && (!c.also || said.includes(c.also)), c.name + ': it told its person what the subagent found',
+      ok(told(c.answer) && (!c.also || told(c.also)), c.name + ': it told its person what the subagent found',
         JSON.stringify(said.slice(-400)) + ' ' + (body.chat || {}).last_outcome);
       // The subagent's chat: no question to the person, a report as its
       // final answer.
