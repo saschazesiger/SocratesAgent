@@ -104,7 +104,7 @@ func TestLiveAgentAsksForAnMCPServerOnlyWhenItNeedsOne(t *testing.T) {
 	bin := os.Getenv("SOCRATES_LIVE_BIN")
 	harness := firstOf(os.Getenv("SOCRATES_LIVE_HARNESS"), "claude")
 	model := firstOf(os.Getenv("SOCRATES_LIVE_MODEL"), "haiku")
-	cli, err := exec.LookPath(harness)
+	cli, err := exec.LookPath(liveCLI(harness))
 	if err != nil || bin == "" {
 		t.Fatalf("SOCRATES_LIVE_BIN %q, %s: %v", bin, harness, err)
 	}

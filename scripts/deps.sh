@@ -17,6 +17,7 @@
 #   Claude Code     the native install: ~/.local/bin/claude
 #   Codex           the standalone install: ~/.local/bin/codex
 #   OpenCode        /opt/socrates/opencode/<version>, linked as ~/.local/bin/opencode
+#   Antigravity     /opt/socrates/antigravity/<version>, linked as ~/.local/bin/agy
 #   code-server     /opt/socrates/code-server/<version>, linked into /usr/local/bin
 #   cloudflared     <data>/bin/cloudflared, the copy Socrates downloaded itself
 
@@ -43,10 +44,11 @@ outcome() {
 	if [ -z "$2" ]; then echo installed; elif [ "$2" = "$3" ]; then echo current; else echo updated; fi
 }
 
-# install_versioned NAME VERSION URL SHA256 STRIP SMOKE... unpacks the tarball
+# install_versioned NAME VERSION URL SUM STRIP SMOKE... unpacks the tarball
 # at URL into /opt/socrates/NAME/VERSION and points NAME/current at it. SMOKE
 # is a command, relative to the unpacked directory, that has to succeed
-# before the new version is used; an empty SHA256 skips the checksum. A
+# before the new version is used. SUM is the tarball's SHA-256, or its
+# SHA-512 as sha512:<hex>; an empty SUM skips the checksum. A
 # version already unpacked and working is reused. Older versions are kept
 # while anything runs from them, and the newest two otherwise.
 install_versioned() {
@@ -57,7 +59,10 @@ install_versioned() {
 	if ! { [ -d "$final" ] && (cd "$final" && timeout 120 "$@") >/dev/null 2>&1 </dev/null; }; then
 		file=$CACHE/downloads/$name-$version-${url##*/}
 		fetch "$url" "$file" || { rm -f "$file.part"; echo "could not download $url" >&2; return 1; }
-		if [ -n "$sum" ] && [ "$(sha256_of "$file")" != "$sum" ]; then
+		if [ -n "$sum" ] && { case $sum in
+			sha512:*) [ "$(sha512sum "$file" | cut -d' ' -f1)" != "${sum#sha512:}" ] ;;
+			*) [ "$(sha256_of "$file")" != "$sum" ] ;;
+			esac; }; then
 			rm -f "$file"
 			echo "$url does not match its published checksum" >&2
 			return 1
@@ -423,6 +428,56 @@ dep_opencode() {
 	record opencode "$after" "$before" "$(outcome opencode "$before" "$after")" ""
 }
 
+# Antigravity: Google's agy, from the manifest its own updater reads (the
+# version, the tarball and its SHA-512), unpacked here and checked. Its own
+# updater is off in every chat Socrates starts (AGY_CLI_DISABLE_AUTO_UPDATE),
+# so the copy here is the one that runs, and it moves only with this.
+dep_antigravity() {
+	local mode=$1 before after manifest latest url sum platform
+	before=$(first_line "$LOCAL_BIN/agy" --version || true)
+	if [ "$mode" = repair ] && [ -n "$before" ]; then
+		record antigravity "$before" "" current ""
+		return
+	fi
+	case $ARCH in
+	amd64) platform=linux_amd64 ;;
+	arm64) platform=linux_arm64 ;;
+	*)
+		record antigravity "" "" skipped "" "no Antigravity CLI for $ARCH"
+		return
+		;;
+	esac
+	manifest=$(fetch_text "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/$platform.json" || true)
+	latest=$(jq -r '.version // empty' <<<"$manifest" 2>/dev/null || true)
+	url=$(jq -r '.url // empty' <<<"$manifest" 2>/dev/null || true)
+	sum=$(jq -r '.sha512 // empty' <<<"$manifest" 2>/dev/null || true)
+	case $url in https://storage.googleapis.com/*) ;; *) url='' ;; esac
+	if [ -z "$latest" ] || [ -z "$url" ] || [ -z "$sum" ]; then
+		if [ -n "$before" ]; then
+			record antigravity "$before" "" current "" "the release manifest could not be read; keeping $before"
+			return
+		fi
+		record antigravity "" "" failed "the Antigravity CLI's release manifest could not be read"
+		return 1
+	fi
+	if [ "$before" != "$latest" ] || ! [ -x "$OPT/antigravity/current/antigravity" ]; then
+		if ! install_versioned antigravity "$latest" "$url" "sha512:$sum" 0 ./antigravity --version; then
+			record antigravity "$before" "" failed "could not install $latest"
+			return 1
+		fi
+	fi
+	mkdir -p "$LOCAL_BIN"
+	if ours "$LOCAL_BIN/agy"; then
+		swap_link "$OPT/antigravity/current/antigravity" "$LOCAL_BIN/agy"
+	fi
+	after=$(first_line "$LOCAL_BIN/agy" --version || true)
+	if [ -z "$after" ]; then
+		record antigravity "$before" "" failed "the Antigravity CLI does not run after installing it"
+		return 1
+	fi
+	record antigravity "$after" "$before" "$(outcome antigravity "$before" "$after")" ""
+}
+
 # code-server, for the VS Code sessions: its release tarball, which carries
 # its own Node. SOCRATES_CODE_SERVER_VERSION pins it; the default follows the
 # newest release.
@@ -497,4 +552,4 @@ dep_cloudflared() {
 	record cloudflared "$after" "$before" updated ""
 }
 
-DEPS=(packages tmux go node claude codex opencode code_server cloudflared)
+DEPS=(packages tmux go node claude codex opencode antigravity code_server cloudflared)

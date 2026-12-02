@@ -29,7 +29,7 @@ import (
 //
 //	SOCRATES_LIVE_QUESTIONS=1
 //	SOCRATES_LIVE_BIN        the socrates binary (go build -o … .)
-//	SOCRATES_LIVE_HARNESS    claude (default), opencode or codex
+//	SOCRATES_LIVE_HARNESS    claude (default), opencode, codex or antigravity
 //	SOCRATES_LIVE_MODEL      the model (haiku by default)
 //	SOCRATES_LIVE_EFFORT     the effort, if any
 //	SOCRATES_LIVE_ENV        more of the agent's environment, one KEY=value a
@@ -51,6 +51,18 @@ import (
 //     base_url = "https://openrouter.ai/api/v1", env_key =
 //     "OPENROUTER_API_KEY", wire_api = "responses". Never a real account's
 //     CODEX_HOME: its login would be refreshed under the server's feet.
+
+//   - Antigravity on Gemini (gemini-4-hydrogen, effort low):
+//     SOCRATES_LIVE_ENV=SOCRATES_ANTIGRAVITY_HOME=<an account's folder>, its
+//     .gemini signed in by `agy acp --login --gemini-dir`.
+
+// liveCLI is the command a harness runs.
+func liveCLI(harness string) string {
+	if harness == "antigravity" {
+		return "agy"
+	}
+	return harness
+}
 
 // liveStep is one thing the person does once the agent is idle: write a
 // message, or answer the question `ask` names (a word of its text).
@@ -317,7 +329,7 @@ func TestLiveQuestionsStayCurrent(t *testing.T) {
 	bin := os.Getenv("SOCRATES_LIVE_BIN")
 	harness := firstOf(os.Getenv("SOCRATES_LIVE_HARNESS"), "claude")
 	model := firstOf(os.Getenv("SOCRATES_LIVE_MODEL"), "haiku")
-	cli, err := exec.LookPath(harness)
+	cli, err := exec.LookPath(liveCLI(harness))
 	if err != nil || bin == "" {
 		t.Fatalf("SOCRATES_LIVE_BIN %q, %s: %v", bin, harness, err)
 	}
