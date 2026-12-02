@@ -73,7 +73,8 @@ func (r *replay) last() *replayTurn {
 }
 
 func (r *replay) open() *replayTurn {
-	t := &turnState{id: newTurnID(), answer: newMessageID(), texts: map[string]*strings.Builder{}, tools: map[string]*toolPart{}}
+	t := &turnState{id: newTurnID(), answer: newMessageID(), texts: map[string]*strings.Builder{}, tools: map[string]*toolPart{},
+		shown: true}
 	rt := &replayTurn{t: t}
 	r.turns = append(r.turns, rt)
 	return rt

@@ -131,11 +131,42 @@ grill-me, teamwork, learn, boost, agy-customizations, antigravity-guide, run-wor
 
 | name | args | Socrates shows |
 |---|---|---|
-| `run_command` | `CommandLine`, `toolSummary` | a command with its output and exit code |
-| `write_file` | `Path`, `Content`, `Overwrite` | a diff (a `diff` content without `oldText`; added when not `Overwrite`) |
+| `run_command` | `CommandLine`, `WaitMsBeforeAsync`, `toolSummary` | a command with its output and exit code |
+| `read_file` | `Path` | a read (Read), the file's text once |
+| `edit_file` | `Path`, `Target`, `Replacement` | a diff (Edit) |
+| `write_file` | `Path`, `Content`, `Overwrite`, `ArtifactMetadata{RequestFeedback, Summary}` | a diff (a `diff` content without `oldText`; added when not `Overwrite`), or the plan card (below) |
+| `search_web` | `query` | a web search (WebSearch); agy reports no result. agy has no tool that fetches a page |
+| `invoke_subagent` | `Prompt`, `Role`, `TypeName` | one of agy's subagents (Agent), its role and task |
 | `update_steps` | `steps[{title, status: pending\|in_progress\|done}]` | the turn's task list |
 | `mcp_<server>_<tool>` | the tool's arguments | the MCP call, e.g. `mcp_socrates_ask_user` |
 | `ask_question` | (arrives as `elicitation/create`) | a question in the person's Questions |
+
+`run_command`'s output (in `content` and in `rawOutput.output`) is a report, not just what the
+command printed:
+
+```
+Created At: 2026-12-02T12:02:50Z
+Completed At: 2026-12-02T12:02:51Z
+Command exited with code 0.
+
+Command output:
+notes.txt\r
+```
+
+The command runs on a terminal (CRLF line ends). Without output the last part is
+"No output from the command.". A command a `session/cancel` cuts short ends `failed`, exit code -1,
+"Command was terminated by signal or canceled.", before the prompt answers `cancelled`. The chat
+shows only what was printed, and a cut-short command as interrupted.
+
+**Plan mode.** In mode `plan`, agy writes its plan with `write_file` to
+`<gemini>/antigravity-cli/brain/<session>/implementation_plan.md` with
+`ArtifactMetadata.RequestFeedback: true`, and ends the turn. Socrates shows it as the plan card
+(the plan's text, Approve or Keep planning), and the person's choice goes to agy as the next
+message ("Answer to your plan: approved. Go ahead with it."). agy then carries the plan out
+(`TestLiveAntigravityPlan`).
+
+**`/compact`** compacts without a word: no text, no update, `end_turn`. The chat says it with a
+compaction notice.
 
 **elicitation/create** (agy's own `ask_question`) holds the turn until it is answered:
 `{sessionId, toolCallId, mode: "form", message: "The agent has a question.", requestedSchema:
@@ -160,6 +191,10 @@ system prompt append.
   everything after it as the turn's failure: a limit for `RESOURCE_EXHAUSTED` or a quota (its
   renewal read from "reset after 2h17m58s"), a refused sign-in for an invalid key or a 401, and a
   plain failure otherwise. The person reads "API key not valid. … (INVALID_ARGUMENT)".
+
+**AI credits.** agy's `/config` has "Use AI Credits": with it on, a Google account's model keeps
+running on paid credits after its quota instead of stopping. Socrates leaves the setting to the
+person (it is the account's own, in its gemini dir), and an API key never uses credits.
 
 ## 7. Usage
 

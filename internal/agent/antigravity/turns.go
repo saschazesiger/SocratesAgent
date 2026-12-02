@@ -54,7 +54,12 @@ type turnState struct {
 	usage    agent.Usage
 	cost     float64
 	model    string
-	ended    bool
+	effort   string
+	// shown is set once the answer message is in the journal. A message's
+	// turn shows it at once; a command's only when the command says
+	// something, so /compact leaves no empty answer behind.
+	shown bool
+	ended bool
 }
 
 func newTurnID() string { return "t_" + randomHex(8) }
@@ -65,6 +70,17 @@ func randomHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// answerLocked is the event that puts the turn's answer message into the
+// journal, the first time a part is about to go into it.
+func (a *Adapter) answerLocked(t *turnState) []agent.Event {
+	if t.shown {
+		return nil
+	}
+	t.shown = true
+	return []agent.Event{{Type: agent.TypeMessage, MessageID: t.answer, Role: agent.RoleAssistant,
+		State: agent.MessageStreaming, TurnID: t.id, Model: t.model, Effort: t.effort}}
 }
 
 // partID is the turn's next part id.
@@ -169,23 +185,19 @@ func (a *Adapter) runLocked(j job) error {
 		return err
 	}
 	t := &turnState{id: newTurnID(), user: j.msg.MessageID, answer: newMessageID(), texts: map[string]*strings.Builder{},
-		tools: map[string]*toolPart{}, model: a.model}
+		tools: map[string]*toolPart{}, model: a.model, effort: a.effort}
 	t.compact = strings.TrimSpace(j.text) == "/compact"
 	a.turn, a.prompting, a.promptFor = t, true, t
+	// A command's turn has no user message: the chat shows the command
+	// line the host journaled when it was given.
 	var events []agent.Event
 	if j.msg.MessageID != "" {
 		events = append(events, agent.Event{Type: agent.TypeMessageState, MessageID: j.msg.MessageID, State: agent.MessageDelivered})
-	} else if j.display != "" {
-		// A command's turn shows what it ran as its user message.
-		user := "u_" + randomHex(8)
-		t.user = user
-		events = append(events, agent.Event{Type: agent.TypeMessage, MessageID: user, Role: agent.RoleUser,
-			State: agent.MessageDelivered, Text: j.display})
 	}
-	events = append(events,
-		agent.Event{Type: agent.TypeTurnStarted, TurnID: t.id, MessageID: t.user},
-		agent.Event{Type: agent.TypeMessage, MessageID: t.answer, Role: agent.RoleAssistant, State: agent.MessageStreaming,
-			TurnID: t.id, Model: a.model, Effort: a.effort})
+	events = append(events, agent.Event{Type: agent.TypeTurnStarted, TurnID: t.id, MessageID: t.user})
+	if j.msg.MessageID != "" {
+		events = append(events, a.answerLocked(t)...)
+	}
 	a.out.Emit(events...)
 	a.mu.Unlock()
 	go a.prompt(p, session, t, blocks)
@@ -300,10 +312,8 @@ func (a *Adapter) endTurnLocked(reason string) {
 	var events []agent.Event
 	events = append(events, a.closeOpenLocked(t, outcome == agent.OutcomeCompleted)...)
 	if t.compact && outcome == agent.OutcomeCompleted {
-		// agy compacts without a word; the chat says it, as for Codex.
-		content, _ := json.Marshal(map[string]any{"notice": "compacted"})
-		events = append(events, agent.Event{Type: agent.TypePart, MessageID: t.answer, PartID: t.partID(),
-			Kind: agent.PartNotice, State: agent.PartDone, Text: "The conversation was compacted.", Content: content})
+		// agy compacts without a word; the chat says it, as for Claude Code.
+		events = append(events, agent.Event{Type: agent.TypeNotice, Code: NoticeCompacted, Text: "The conversation was compacted."})
 	}
 	for _, id := range t.toolOrder {
 		tp := t.tools[id]
@@ -325,8 +335,10 @@ func (a *Adapter) endTurnLocked(reason string) {
 	if outcome == agent.OutcomeFailed || outcome == agent.OutcomeLimited {
 		text = t.failure
 	}
+	if t.shown {
+		events = append(events, agent.Event{Type: agent.TypeMessageState, MessageID: t.answer, State: state})
+	}
 	events = append(events,
-		agent.Event{Type: agent.TypeMessageState, MessageID: t.answer, State: state},
 		agent.Event{Type: agent.TypeTurnEnded, TurnID: t.id, Outcome: outcome, Usage: &usage, CostUSD: t.cost, Text: text,
 			ResetsAt: t.renews})
 	a.held = ""

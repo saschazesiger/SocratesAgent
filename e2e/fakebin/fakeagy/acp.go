@@ -481,9 +481,23 @@ func (t *turn) play(text string, extras []string) (string, string) {
 		t.tool(map[string]any{"toolCallId": id, "name": "run_command", "args": args, "title": "echo hello", "kind": "execute",
 			"status": "in_progress", "rawInput": args})
 		t.toolUpdate(map[string]any{"toolCallId": id, "name": "run_command", "args": args, "status": "completed", "kind": "execute",
-			"rawInput": args, "rawOutput": map[string]any{"output": "hello", "exit_code": 0},
-			"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "hello"}}}})
+			"rawInput": args, "rawOutput": map[string]any{"output": commandReport(0, "hello\r\n"), "exit_code": 0},
+			"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": commandReport(0, "hello\r\n")}}}})
 		t.say("The command printed hello.")
+	case "/sleepcmd":
+		// A command the turn's Stop cuts short: agy ends it failed, with
+		// exit code -1, before it answers the prompt cancelled.
+		id := t.callID()
+		args := map[string]any{"CommandLine": "sleep 60", "toolSummary": "Wait a minute"}
+		t.tool(map[string]any{"toolCallId": id, "name": "run_command", "args": args, "title": "sleep 60", "kind": "execute",
+			"status": "in_progress", "rawInput": args})
+		if !t.sleep(60 * time.Second) {
+			out := "Command was terminated by signal or canceled.\n\nNo output from the command."
+			t.toolUpdate(map[string]any{"toolCallId": id, "name": "run_command", "args": args, "status": "failed", "kind": "execute",
+				"rawInput": args, "rawOutput": map[string]any{"output": out, "exit_code": -1},
+				"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": out}}}})
+			return "cancelled", ""
+		}
 	case "/edit":
 		file := filepath.Join(t.sess.CWD, "notes.txt")
 		old, err := os.ReadFile(file)
@@ -684,4 +698,15 @@ func chunks(s string, n int) []string {
 		out = append(out, string(r))
 	}
 	return out
+}
+
+// commandReport is a command's output as agy 1.5.22 reports it: when it ran,
+// how it ended, then what it printed on its terminal.
+func commandReport(exit int, output string) string {
+	now := time.Now().UTC().Format(time.RFC3339)
+	head := fmt.Sprintf("Created At: %s\nCompleted At: %s\nCommand exited with code %d.\n\n", now, now, exit)
+	if output == "" {
+		return head + "No output from the command."
+	}
+	return head + "Command output:\n" + output
 }

@@ -151,6 +151,7 @@ func (a *Adapter) chunkLocked(t *turnState, kind string, raw json.RawMessage) {
 			}
 		}
 		if t.open == "" || t.openKind != kind {
+			a.out.Emit(a.answerLocked(t)...)
 			a.out.Emit(a.closeOpenLocked(t, true)...)
 			t.open, t.openKind = t.partID(), kind
 			t.texts[t.open] = &strings.Builder{}
@@ -159,6 +160,7 @@ func (a *Adapter) chunkLocked(t *turnState, kind string, raw json.RawMessage) {
 		t.texts[t.open].WriteString(c.Text)
 		a.out.Delta(t.answer, t.open, c.Text)
 	case "image":
+		a.out.Emit(a.answerLocked(t)...)
 		a.out.Emit(a.closeOpenLocked(t, true)...)
 		a.out.Emit(imageEvents(a.spec.StateDir, t.answer, "", t.partID(), []contentBlock{c})...)
 	}
@@ -188,8 +190,11 @@ func (a *Adapter) planLocked(t *turnState, raw json.RawMessage) {
 	}
 	content, _ := json.Marshal(map[string]any{"todos": list})
 	id := t.answer + "_plan"
+	a.out.Emit(a.answerLocked(t)...)
 	a.out.Emit(a.closeOpenLocked(t, true)...)
-	a.out.Emit(agent.Event{Type: agent.TypePart, MessageID: t.answer, PartID: id, Kind: agent.PartTodo, State: agent.PartRunning, Content: content})
+	// The list is done as a part, as Claude Code's is: its items say what
+	// is still open. A running part would stay running after the turn.
+	a.out.Emit(agent.Event{Type: agent.TypePart, MessageID: t.answer, PartID: id, Kind: agent.PartTodo, State: agent.PartDone, Content: content})
 }
 
 // permission allows whatever agy asks for, as every chat's agent may do
@@ -395,8 +400,7 @@ func (tp *toolPart) event(msg string) agent.Event {
 	if len(tp.output) > 0 && string(tp.output) != "null" {
 		// A result that is only the text the part already carries (a file
 		// read, a command's output) is not kept twice.
-		var plain string
-		if json.Unmarshal(tp.output, &plain) != nil || strings.TrimSpace(plain) != strings.TrimSpace(tp.text) {
+		if !tp.resultIsText() {
 			c["result"] = clipJSON(tp.output)
 		}
 	}
@@ -453,6 +457,75 @@ func (tp *toolPart) event(msg string) agent.Event {
 	content, _ := json.Marshal(c)
 	return agent.Event{Type: agent.TypePart, MessageID: msg, PartID: tp.id, ParentPartID: tp.parent, Kind: kind,
 		State: tp.state, Text: clipText(tp.text), Content: content}
+}
+
+// resultIsText reports whether the call's raw result says nothing the part
+// does not show already: a string that is its text, or a command's
+// {output, exit_code}, whose output is its text and exit code its own.
+func (tp *toolPart) resultIsText() bool {
+	var plain string
+	if json.Unmarshal(tp.output, &plain) == nil {
+		return strings.TrimSpace(plain) == strings.TrimSpace(tp.text)
+	}
+	var out map[string]json.RawMessage
+	if json.Unmarshal(tp.output, &out) != nil {
+		return false
+	}
+	for key, v := range out {
+		switch key {
+		case "exit_code":
+		case "output":
+			if json.Unmarshal(v, &plain) != nil {
+				return false
+			}
+			if tp.name == "run_command" {
+				plain = commandOutput(plain)
+			}
+			if strings.TrimSpace(plain) != strings.TrimSpace(tp.text) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// commandOutput is what a command printed, from agy's report of it:
+//
+//	Created At: 2026-12-02T12:02:50Z
+//	Completed At: 2026-12-02T12:02:51Z
+//	Command exited with code 0.
+//
+//	Command output:
+//	notes.txt
+//
+// The times and the exit code are the part's own, and "No output from the
+// command." is an empty output. The command ran on a terminal: its line
+// ends are made plain, and the newline it ended on is dropped.
+func commandOutput(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	rest := s
+	for {
+		line, after, ok := strings.Cut(rest, "\n")
+		if !ok || !(strings.HasPrefix(line, "Created At: ") || strings.HasPrefix(line, "Completed At: ") ||
+			strings.HasPrefix(line, "Command exited with code ")) {
+			break
+		}
+		rest = after
+	}
+	if rest != s {
+		rest = strings.TrimLeft(rest, "\n")
+		rest = strings.TrimPrefix(rest, "Command output:\n")
+	}
+	rest = strings.TrimRight(rest, "\n")
+	if strings.TrimSpace(rest) == "No output from the command." {
+		return ""
+	}
+	if head, ok := strings.CutSuffix(rest, "\n\nNo output from the command."); ok {
+		return head
+	}
+	return rest
 }
 
 // maxToolText is the most of a call's output a part keeps: a file read or a
@@ -589,6 +662,7 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 	}
 	tp := t.tools[u.ToolCallID]
 	if tp == nil {
+		a.out.Emit(a.answerLocked(t)...)
 		a.out.Emit(a.closeOpenLocked(t, true)...)
 		tp = &toolPart{workdir: a.spec.Workdir, id: t.answer + "_" + safeID(u.ToolCallID), callID: u.ToolCallID,
 			state: agent.PartRunning, started: time.Now()}
@@ -680,6 +754,9 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 			}
 			if text.Len() > 0 {
 				tp.text = text.String()
+				if tp.name == "run_command" {
+					tp.text = commandOutput(tp.text)
+				}
 			}
 			if len(diffs) > 0 {
 				tp.diffs = diffs
@@ -691,6 +768,12 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 		tp.state, tp.ended = agent.PartDone, time.Now()
 	case "failed":
 		tp.state, tp.ended = agent.PartError, time.Now()
+		if t.cancelled {
+			// A call agy ended because the turn was stopped ("Command was
+			// terminated by signal or canceled."): it was cut short, it
+			// did not fail.
+			tp.state = agent.PartInterrupted
+		}
 	case "in_progress", "pending":
 		tp.state = agent.PartRunning
 	}

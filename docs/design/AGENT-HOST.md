@@ -1081,9 +1081,14 @@ Updates become parts:
 
 - `agent_message_chunk` and `agent_thought_chunk` become text and reasoning with deltas;
 - `tool_call` / `_update` become a tool part, with agy's `name` and `args`, the command line of
-  `run_command`, the output and exit code. A `diff` becomes a diff part with a unified patch
-  (`diff.go`, Myers; checked against patch(1));
-- `update_steps` and ACP's `plan` become the turn's task list (`<answer>_plan`);
+  `run_command`, its output and exit code. The output is what the command printed: agy's header
+  (`Created At`, `Completed At`, `Command exited with code N.`, `Command output:`) and
+  "No output from the command." are dropped (`commandOutput`). A raw result that is only that
+  output is not kept a second time. A call agy reports `failed` after an interrupt was cut short:
+  it ends `interrupted`. A `diff` becomes a diff part with a unified patch (`diff.go`, Myers;
+  checked against patch(1));
+- `update_steps` and ACP's `plan` become the turn's task list (`<answer>_plan`), a `done` part as
+  Claude Code's is (its items say what is open);
 - `usage_update` becomes the context and its window, and `current_mode_update` a notice.
 
 The prompt's `usage` is the turn's: input without the cache, output with the thinking, the
@@ -1106,7 +1111,10 @@ waited for like any blocking question. The answer goes back as the form's values
 one's own go into `qN_other`. A `session/request_permission` is allowed at once
 (`allow_always`) with a notice.
 
-**Commands.** `compact` sends `/compact`. `mode <id>` switches agy's mode (default, accept-edits,
+**Commands.** A command is a turn without a user message: the host journals its command line. Its
+answer message is made only when the command says something, so a silent one leaves no empty
+answer. `compact` sends `/compact`, which agy does without a word: a completed one emits
+`notice{compacted}`. `mode <id>` switches agy's mode (default, accept-edits,
 plan). agy's own commands from `available_commands_update` are in the palette and are sent as
 `/<name> <args>`. `agent.info` carries the CLI's version, the palette, the mode and the plan
 (`_meta.antigravity.tier`, e.g. "Google AI Pro"). The plan also goes as `account.plan`, which the
@@ -1119,8 +1127,8 @@ leaves the messages queued in the adapter queued, not delivered, and the adapter
 next sends them. An exit before Start succeeded is only Start's error, not an `Exited`.
 
 **Tests.** `adapter_test.go` against `e2e/fakebin/fakeagy` (an ACP server with scripts per
-message: /tool, /edit, /ask, /question, /permission, /plan, /limit, /quota, /badkey, /auth,
-/crash …, conversations kept as agy keeps them). The server's `antigravity_test.go` and the
+message: /tool, /sleepcmd, /edit, /ask, /question, /permission, /plan, /limit, /quota, /badkey,
+/auth, /crash …, conversations kept as agy keeps them). The server's `antigravity_test.go` and the
 rebuild test run it through a real host. `TestLiveAntigravity` and `TestLiveAntigravitySwitch`
 (`SOCRATES_REAL_AGY=1`) run the real agy on real accounts. The agent host's live question and
 task tests take `SOCRATES_LIVE_HARNESS=antigravity`.

@@ -71,6 +71,9 @@ func TestTurns(t *testing.T) {
 			t.Fatalf("tool part %+v", part)
 		}
 		c := decode[map[string]any](t, part.Content)
+		if c["result"] != nil {
+			t.Fatalf("the command's output is kept twice: %v", c["result"])
+		}
 		if c["tool"] != "Command" || c["agy_tool"] != "run_command" || c["command"] != "echo hello" || c["exit_code"] != float64(0) {
 			t.Fatalf("tool content %v", c)
 		}
@@ -97,6 +100,12 @@ func TestTurns(t *testing.T) {
 		part := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartTodo })
 		if part == nil || !strings.Contains(string(part.Content), "Write the fix") {
 			t.Fatalf("todo part %+v", part)
+		}
+		// Done as a part, as Claude Code's list is: a running one would
+		// stay running after its turn, and the next Stop would mark it
+		// interrupted.
+		if part.State != agent.PartDone {
+			t.Fatalf("todo part state %q", part.State)
 		}
 	})
 
@@ -339,11 +348,24 @@ func TestModelAndMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitTurns(3)
-	// agy compacts without a word: the chat says it.
-	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
-		if findPart(p, func(part *agent.Part) bool {
-			return part.Kind == agent.PartNotice && part.Text == "The conversation was compacted."
-		}) == nil {
+	// agy compacts without a word: the chat says it, with a notice as for
+	// Claude Code. The command's turn makes no message of its own: the
+	// host shows the command line, and an empty answer would be a blank
+	// bubble.
+	r.rec.view(func(_ *agent.Projection, events []agent.Event) {
+		noticed := false
+		started := false
+		for _, ev := range events {
+			switch {
+			case ev.Type == agent.TypeNotice && ev.Code == NoticeCompacted:
+				noticed = true
+			case ev.Type == agent.TypeTurnStarted:
+				started = ev.MessageID == ""
+			case started && ev.Type == agent.TypeMessage:
+				t.Fatalf("the command's turn made a message: %+v", ev)
+			}
+		}
+		if !noticed {
 			t.Fatal("no notice of the compaction")
 		}
 	})
@@ -640,6 +662,50 @@ func TestInterruptAnswersAgysQuestion(t *testing.T) {
 	r.send("after the interrupt")
 	if got := r.waitTurns(2); got[1] != agent.OutcomeCompleted {
 		t.Fatalf("outcomes %v", got)
+	}
+}
+
+// TestStopCutsTheCommandShort: a command running when the person stops the
+// turn ends interrupted, not failed, though agy reports it failed.
+func TestStopCutsTheCommandShort(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/sleepcmd")
+	eventually(t, 5*time.Second, "the command", func() bool {
+		found := false
+		r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+			found = findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartTool }) != nil
+		})
+		return found
+	})
+	if err := r.a.Interrupt(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.waitTurns(1); got[0] != agent.OutcomeInterrupted {
+		t.Fatalf("outcomes %v", got)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		part := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartTool })
+		if part.State != agent.PartInterrupted {
+			t.Fatalf("the command is %q: %q", part.State, part.Text)
+		}
+	})
+}
+
+// TestCommandOutput: agy's report of a command, as the chat shows it.
+func TestCommandOutput(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"Created At: 2026-12-02T12:02:50Z\nCompleted At: 2026-12-02T12:02:51Z\nCommand exited with code 0.\n\nCommand output:\nnotes.txt\r\nb.txt\r\n", "notes.txt\nb.txt"},
+		{"Created At: 2026-12-02T12:02:50Z\nCompleted At: 2026-12-02T12:02:51Z\nCommand exited with code 2.\n\nCommand output:\nls: cannot access 'x'\r\n", "ls: cannot access 'x'"},
+		{"Created At: 2026-12-02T12:02:50Z\nCompleted At: 2026-12-02T12:02:51Z\nCommand exited with code 0.\n\nNo output from the command.", ""},
+		{"Command was terminated by signal or canceled.\n\nNo output from the command.", "Command was terminated by signal or canceled."},
+		// Output that only looks like the header is the command's own.
+		{"Command output:\nmine", "Command output:\nmine"},
+		{"plain", "plain"},
+	} {
+		if got := commandOutput(c.in); got != c.want {
+			t.Errorf("commandOutput(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 

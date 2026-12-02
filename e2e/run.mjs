@@ -16665,6 +16665,47 @@ async function antigravityscenario() {
     await say(page, 'hello antigravity');
     ok(await awaitLog(page, 'echo: hello antigravity', 30000), 'an Antigravity chat answers over ACP', oneLine(await lastAnswer(page)));
 
+    // A command shows what it printed, not agy's report around it.
+    await say(page, '/tool');
+    await awaitLog(page, 'The command printed hello.', 20000);
+    let h = await historyOf(s, id);
+    const parts = (h.messages || []).flatMap((m) => m.parts || []);
+    const cmd = parts.find((p) => p.kind === 'tool' && (p.content || {}).tool === 'Command');
+    ok(!!cmd && cmd.text === 'hello' && !(cmd.content || {}).result, 'a command shows its output only, once, without agy’s header',
+      JSON.stringify(cmd && { text: cmd.text, result: (cmd.content || {}).result }));
+
+    // The task list is done with its turn, not left running.
+    await say(page, '/plan');
+    await awaitLog(page, 'Planned.', 20000);
+    await awaitChat(s, id, (body) => idle(body), 20000);
+    h = await historyOf(s, id);
+    const todo = (h.messages || []).flatMap((m) => m.parts || []).filter((p) => p.kind === 'todo').pop();
+    ok(!!todo && todo.state === 'done', 'the task list is done with its turn', JSON.stringify(todo && { state: todo.state }));
+
+    // A plan agy wants reviewed is the plan card, and Approve tells agy.
+    await say(page, '/planfile');
+    await page.waitForSelector('#chat .so-plan[data-decision="pending"] [data-action="plan-approve"]', { timeout: 20000 });
+    const planText = await page.$eval('#chat .so-plan', (n) => n.innerText).catch(() => '');
+    ok(/Add a README/.test(planText), 'a plan agy asks to review is the plan card, with the plan', oneLine(planText).slice(0, 120));
+    await shot(page, 'antigravity-plan');
+    await page.click('#chat .so-plan[data-decision="pending"] [data-action="plan-approve"]');
+    ok(await awaitLog(page, 'echo: Answer to your plan: approved.', 20000), 'and Approve goes to agy as the next message',
+      oneLine(await lastAnswer(page)));
+    await awaitChat(s, id, (body) => idle(body) && (body.asks || []).length === 0, 20000);
+
+    // /compact: its command line and a notice, no bubble and no empty answer.
+    const before = (await historyOf(s, id)).messages.length;
+    await sessionMenu(page);
+    await page.click(MENU + ' [data-action="compact"]');
+    const said = await page.waitForFunction(() => /The conversation was compacted/.test(document.querySelector('#chat .so-chat__log').innerText),
+      null, { timeout: 20000 }).then(() => true, () => false);
+    await awaitChat(s, id, (body) => idle(body), 20000);
+    h = await historyOf(s, id);
+    const added = (h.messages || []).slice(before).map((m) => ({ role: m.role, text: m.text, parts: (m.parts || []).length }));
+    const users = await page.$$eval('#chat .so-chat__log .so-msg[data-role="user"]', (n) => n.map((x) => x.innerText.trim()));
+    ok(said && !users.includes('/compact') && !added.some((m) => m.role === 'assistant' && !m.parts),
+      '/compact says the conversation was compacted, with no bubble of its own and no empty answer', JSON.stringify({ said, added }));
+
     // Its menu has no automatic switch.
     await sessionMenu(page);
     await page.waitForSelector(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="auto-continue"]', { timeout: 5000 });
