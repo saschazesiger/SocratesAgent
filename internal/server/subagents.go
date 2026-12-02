@@ -207,6 +207,18 @@ func subOfRow(row *store.Session) *subOptions {
 	return o.Sub
 }
 
+// subRepo is the GitHub repository a subagent works in: the worktree of the
+// chat that started it, whose git asks for that chat's credentials (repos.go
+// credential); nil for a parent in a folder.
+func (s *Server) subRepo(o *subOptions) *chattools.Repo {
+	parent, err := s.store.GetSession(o.Parent)
+	if err != nil || parent.Repo == "" {
+		return nil
+	}
+	return &chattools.Repo{FullName: parent.Repo, Branch: parent.Branch, Base: parent.Base,
+		Worktree: parent.Workdir, URL: s.repoURL(parent.Repo)}
+}
+
 // unattended is whether nobody reads the chat: a run of a recurring task or
 // a subagent. It gets no verdict, pushes nothing and stays in the background.
 func unattended(row *store.Session) bool { return taskOfRow(row) != nil || subOfRow(row) != nil }

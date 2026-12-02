@@ -469,3 +469,127 @@ func TestSubagentsAreStoppedAndGoWithTheirChat(t *testing.T) {
 		}
 	}
 }
+
+// A subagent outlives a restart of the server: its job goes on in its host,
+// the new server's clock finds it from its document, and its report reaches
+// the parent once.
+func TestASubagentOutlivesARestart(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	c.withAgents(t)
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	if res := ep.Call(context.Background(), chattools.StartSubagent,
+		json.RawMessage(`{"prompt":"Across a restart.\n/do /sleep 3","title":"Restart","agent":"`+fakeOther+`"}`)); res.Error {
+		t.Fatalf("start: %+v", res)
+	}
+	sub := c.onlySubagent(t, parent)
+	c.waitJournal(t, sub.Child, 30*time.Second, "its turn started", func(evs []agent.Event) bool {
+		return count(evs, func(ev agent.Event) bool { return ev.Type == agent.TypeTurnStarted }) > 0
+	})
+	c.restart(t, 100*time.Millisecond, nil)
+	sub = c.subPassed(t, sub.ID, "the report after the restart", func(s store.Subagent) bool { return s.Delivered != "" && s.DeliveredAt > 0 })
+	if sub.State != store.SubagentDone || sub.Delivered != store.DeliveredMessage || !strings.Contains(sub.Report, "slept") {
+		t.Fatalf("after the restart: %+v", sub)
+	}
+	evs := c.waitJournal(t, parent, 30*time.Second, "the report", func(evs []agent.Event) bool { return len(reportsIn(evs)) == 1 })
+	for i := 0; i < 3; i++ {
+		c.srv.subs.pass(context.Background())
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := len(reportsIn(c.journal(t, parent))); n != 1 {
+		t.Fatalf("the report came %d times: %v", n, reportsIn(evs))
+	}
+}
+
+// A message claimed for delivery whose send a restart cut short is sent at
+// the next pass, once.
+func TestAReportClaimedButNotSentGoesOnce(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	c.withAgents(t)
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	if res := ep.Call(context.Background(), chattools.StartSubagent, json.RawMessage(`{"prompt":"Quick.","title":"Claimed"}`)); res.Error {
+		t.Fatalf("start: %+v", res)
+	}
+	sub := c.onlySubagent(t, parent)
+	release := c.srv.subs.hold([]string{sub.ID})
+	c.subPassed(t, sub.ID, "the job done", func(s store.Subagent) bool { return !s.Running() })
+	// As a server that died between its claim and its send left it.
+	if _, err := c.srv.store.UpdateSubagent(sub.ID, func(x *store.Subagent) error {
+		x.Delivered, x.DeliveredAt = store.DeliveredMessage, 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	sub = c.subPassed(t, sub.ID, "sent", func(s store.Subagent) bool { return s.DeliveredAt > 0 })
+	c.waitJournal(t, parent, 30*time.Second, "the report", func(evs []agent.Event) bool { return len(reportsIn(evs)) == 1 })
+	// Sent again (a pass that read it before it was marked): one message.
+	c.srv.subs.deliver(context.Background(), sub.ID)
+	_, _ = c.srv.store.UpdateSubagent(sub.ID, func(x *store.Subagent) error { x.DeliveredAt = 0; return nil })
+	c.srv.subs.deliver(context.Background(), sub.ID)
+	time.Sleep(500 * time.Millisecond)
+	if n := len(reportsIn(c.journal(t, parent))); n != 1 {
+		t.Fatalf("the report came %d times", n)
+	}
+}
+
+// A wait the parent's turn gives up (its person stopped it) takes nothing:
+// the report arrives as a message once the subagent is done.
+func TestAWaitThatIsStoppedLeavesTheReportToAMessage(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	c.withAgents(t)
+	start, _ := json.Marshal(map[string]any{"prompt": "Long.\n/do /sleep 6", "title": "Waited"})
+	c.send(t, parent, "start-and-wait", "/calltool "+chattools.StartSubagent+" "+string(start)+"\n/calltool "+chattools.WaitSubagents+" {}")
+	var sub store.Subagent
+	deadline := time.Now().Add(20 * time.Second)
+	for sub.ID == "" && time.Now().Before(deadline) {
+		if subs, _ := c.srv.store.ListSubagents(); len(subs) == 1 {
+			sub = subs[0]
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if sub.ID == "" {
+		t.Fatal("no subagent started")
+	}
+	time.Sleep(time.Second)
+	if code, body := c.post(t, "/api/chats/"+parent+"/interrupt", map[string]any{"client_id": "stop-wait"}); code >= 300 {
+		t.Fatalf("interrupt: %d %v", code, body)
+	}
+	sub = c.subPassed(t, sub.ID, "the report delivered", func(s store.Subagent) bool { return s.Delivered != "" && s.DeliveredAt > 0 })
+	if sub.State != store.SubagentDone || sub.Delivered != store.DeliveredMessage {
+		t.Fatalf("after the stopped wait: %+v", sub)
+	}
+	c.waitJournal(t, parent, 30*time.Second, "the report as a message", func(evs []agent.Event) bool { return len(reportsIn(evs)) == 1 })
+}
+
+// A chat runs at most subsPerChat subagents at once; a subagent of a chat
+// in a GitHub repository works in its worktree with its credentials.
+func TestSubagentBoundsAndTheParentsRepository(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	c.withAgents(t)
+	for i := 0; i < subsPerChat; i++ {
+		if err := c.srv.store.CreateSubagent(&store.Subagent{ID: "sub_busy" + string(rune('a'+i)), Chat: parent, Child: "none",
+			Title: "Busy", Harness: agent.FakeHarness, State: store.SubagentRunning, Jobs: 1, TurnAt: time.Now().UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	res := ep.Call(context.Background(), chattools.StartSubagent, json.RawMessage(`{"prompt":"One more."}`))
+	if !res.Error || !strings.Contains(res.Text, "the most it may at once") {
+		t.Fatalf("a ninth subagent: %+v", res)
+	}
+	// The repository: a subagent's tools carry its parent's, and its git
+	// credentials are asked for as the parent's.
+	repoChat := &store.Session{ID: "repochat000000000000000000000001", ClientID: "repo-chat", Title: "In a repository",
+		Harness: agent.FakeHarness, Kind: store.KindChat, State: store.StateRunning, Workdir: c.data,
+		Repo: "acme/widget", Branch: "socrates/x", Base: "main"}
+	if err := c.srv.store.CreateSession(repoChat); err != nil {
+		t.Fatal(err)
+	}
+	repo := c.srv.subRepo(&subOptions{ID: "sub_x", Parent: repoChat.ID})
+	if repo == nil || repo.FullName != "acme/widget" || repo.Branch != "socrates/x" || repo.Base != "main" || repo.Worktree != c.data {
+		t.Fatalf("the subagent's repository: %+v", repo)
+	}
+	if c.srv.subRepo(&subOptions{ID: "sub_x", Parent: "gone"}) != nil || c.srv.subRepo(&subOptions{ID: "sub_x", Parent: parent}) != nil {
+		t.Fatal("a parent that is gone, or in a folder, has a repository")
+	}
+}
