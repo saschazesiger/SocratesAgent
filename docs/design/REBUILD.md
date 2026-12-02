@@ -266,6 +266,28 @@ Limits are read per account (Claude OAuth usage endpoint per config dir, Codex
 transcript folders; each turn's account is recorded in the journal so costs can be split per
 account.
 
+### 4.5 Deleting an account a chat runs on
+
+Decided 2026-12-02: deleting an account is always possible (except the agent's own sign-in the
+migration moved in from HOME). Its chats are not moved anywhere by themselves - another account may
+bill differently (a subscription or a key paid by use), and an Antigravity chat must never be moved
+between Google accounts on its own - nor deleted: they are left **without an account**.
+
+- The delete dialog says how many chats run on it and that they stay, with their history, without
+  an account until one is chosen in each; the snackbar says the same afterwards.
+- A chat at work finishes its turn on the deleted account and is then put to rest (park). The
+  account's row goes at once; its folder (the sign-in, the CLI's own settings) goes once no agent of
+  its chats runs on it any more, kept as a waiting removal across a restart. The conversations live
+  in the agent's shared folder, so nothing of the history goes with it.
+- The chat's row says `account_removed` (the deleted account's name) instead of `account`. The line
+  over the chat says "No account" with a warning sign, as a link that opens the account menu with
+  however many accounts there are. Send keeps the message in the composer, opens the menu and says
+  why in the dock. The server refuses a message or a command (409, `code: no_account`) and starts
+  no agent for such a chat; a message refused there (a page that did not know yet) is "Not sent",
+  and goes again by itself once an account is chosen.
+- Choosing an account is a switch as in §4.3: the row has the account at once, the agent starts on
+  it with the same conversation, and the journal gets the `account.switched` divider.
+
 ## 5. `ask_user` — Socrates' own question tool
 
 Yes, it has to be ours: Claude's AskUserQuestion is capped at 4 questions × 4 options with a 12-char

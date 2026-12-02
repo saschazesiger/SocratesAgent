@@ -2637,8 +2637,10 @@ again" account for each agent its sessions used, and a Claude Code one when it h
 
 **WP7 — deleting an account removes its folder.** Socrates never writes, refreshes or deletes a
 login, except here: an account is its folder, and the person asked for it to go. The server
-refuses while a chat runs on it, and for an account the migration moved in from HOME, which HOME's
-links point at (one made of a profile goes, with the link left in the profile's place).
+refuses an account the migration moved in from HOME, which HOME's links point at (one made of a
+profile goes, with the link left in the profile's place). It refused one a chat ran on, too, until
+2026-12-02: now its chats are left without an account until one is chosen, and the folder goes
+once no agent runs on it (REBUILD.md §4.5).
 
 **WP7 — a chat that names no account gets one at launch.** A chat made by a client that does not
 send `account` (the API, PreStart's "Automatic", a chat from before WP7) runs on its agent's

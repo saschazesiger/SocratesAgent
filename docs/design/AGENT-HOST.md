@@ -1656,8 +1656,9 @@ Antigravity: `<data>/accounts/<acct>/` is `SOCRATES_ANTIGRAVITY_HOME`, its `.gem
 `--gemini-dir`, prepared with `antigravity.PrepareHome` (`conversations` and `brain` shared through
 `<data>/agents/antigravity`; §5.4). The
 login in a folder is written by the agent's own sign-in, and read, never written, refreshed or
-deleted, by Socrates — except that deleting an account removes its folder, which the server refuses
-while a chat runs on it and for an account the migration moved in (a link in HOME points at it).
+deleted, by Socrates — except that deleting an account removes its folder, once no agent runs on it
+any more (REBUILD.md §4.5), and never for an account the migration moved in (a link in HOME points at
+it).
 
 **Environment** (`accounts.Env`, what `host.json`'s `env` holds). From the server's own
 environment only an allow-list passes: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`,
@@ -1716,14 +1717,18 @@ out `host.json`'s `env` and `secret_env` (`paths.Redacted`), takes `secrets.key`
 | `GET /api/accounts` | – | `{accounts: [<account>], recommended: {<agent>: <id>}, agents}`; each with `limits` (5h/7d windows), `chats` (how many run on it), `recommended`, `rank` (its place among its agent's accounts in the order to take them, from 1: room left, the most first; no reading; at a limit, the soonest renewal first; not signed in - `rankAccounts`, whose first that can be taken is the recommendation), `signin` (a flow under way) |
 | `POST /api/accounts` | `agent`, `kind`, `label`, `key`?, `provider`? | 201 `{account}` |
 | `PATCH /api/accounts/{id}` | `label`?, `key`?, `provider`? | `{account}` |
-| `DELETE /api/accounts/{id}` | – | `{ok}`; 409 while a chat runs on it or for one that holds an agent's own sign-in from HOME (`origin` `~/.claude`, `~/.codex`, `~/.local/share/opencode`); one made of a profile goes, with the link left in the profile's place |
+| `DELETE /api/accounts/{id}` | – | `{ok, chats}`: the chats that ran on it are left without an account (`account_removed`, REBUILD.md §4.5) and parked once idle; its folder goes once none runs on it (a removal that waits is kept in the kv table as `accounts.removals`). 409 for one that holds an agent's own sign-in from HOME (`origin` `~/.claude`, `~/.codex`, `~/.local/share/opencode`); one made of a profile goes, with the link left in the profile's place |
 | `PUT /api/accounts/order` | `order`: every id | `{ok}`; 409 when the list changed |
 | `POST`/`GET`/`DELETE /api/accounts/{id}/signin`, `POST …/signin/code` | above | `{signin: <flow>}` or `{session}` |
 
 **A chat's account.** Kept in its row's options (`account`, `auto_switch`). A chat that names none
-(or one deleted since) gets the recommended account of its agent at launch, else its first, else a
-new "Default" subscription; the choice is written back. The launch puts the newest
-`switch_account` still in the outbox into `host.json` (§4.3: a switch asked for while parked).
+(or one gone otherwise) gets the recommended account of its agent at launch, else its first, else a
+new "Default" subscription; the choice is written back. A chat whose account was deleted has
+`account_removed` (its name) instead: it has no account, its launch fails with `errNoAccount`
+(the pump stops rather than retries), and `send` and `command` are refused with 409 `code:
+no_account` until a `switch_account` gives it one (REBUILD.md §4.5). The launch puts the newest
+`switch_account` still in the outbox into `host.json` (§4.3: a switch asked for while parked),
+before it looks at the row.
 
 **Limits and the recommendation.** Claude Code's windows are read for the account's folder as the
 dashboard reads usage; Codex's with `account/rateLimits/read` (a short-lived app-server, every 5
