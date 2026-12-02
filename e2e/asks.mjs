@@ -37,7 +37,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // fakes builds the three scripted CLIs under the names the adapters run.
 function fakes() {
   const dir = scratchDir('socrates-e2e-asks-bin-');
-  for (const [name, pkg] of [['claude', 'fakeclaude'], ['codex', 'fakecodex'], ['opencode', 'fakeopencode']]) {
+  for (const [name, pkg] of [['claude', 'fakeclaude'], ['codex', 'fakecodex'], ['opencode', 'fakeopencode'], ['agy', 'fakeagy']]) {
     execFileSync('go', ['build', '-o', join(dir, name), './e2e/fakebin/' + pkg], { cwd: REPO });
   }
   return dir;

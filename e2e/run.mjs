@@ -16261,6 +16261,102 @@ async function chatultracode() {
   } finally { await s.stop(); }
 }
 
+// antigravity: Antigravity's accounts and a chat on one, against the scripted
+// agy (e2e/fakebin/fakeagy) on the PATH - a Google account signed in from the
+// Accounts card by the code Google's page shows (one it refuses asked again),
+// its address and its windows, the note on why a chat never changes Google
+// account by itself; a chat that answers over ACP; and at its limit a
+// "Continue with" that offers an API key, never the other Google account,
+// with no automatic switch in the chat's menu.
+async function antigravityscenario() {
+  const s = await start({ viewport: { width: 1280, height: 900 } });
+  const { page } = s;
+  const post = async (path, data) => (await s.context.request.post(s.url + path, { data })).json();
+  try {
+    await setup(page, s.url);
+    await page.goto(s.url + '/admin', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#accountList .so-account-group[data-agent="antigravity"]', { timeout: 20000 });
+    const note = await page.$eval('#accountList .so-account-group[data-agent="antigravity"]', (n) => n.innerText);
+    ok(/never moves an Antigravity chat to another Google account/.test(note), 'the Antigravity group says why a chat keeps its Google account',
+      oneLine(note).slice(0, 200));
+
+    // A Google account, signed in by the code its page shows.
+    await page.click('.so-account-group[data-agent="antigravity"] .ds-add-row');
+    await page.waitForSelector('dialog.ds-dialog .so-account-form', { timeout: 5000 });
+    await page.fill('#accountLabel', 'Google A');
+    await page.click('dialog.ds-dialog .ds-btn--filled');
+    await page.waitForSelector('dialog.ds-dialog #signinCode', { timeout: 20000 });
+    const link = await page.$eval('dialog.ds-dialog a[href]', (a) => a.href).catch(() => '');
+    ok(link.startsWith('https://accounts.google.com/'), 'Add opens Google’s sign-in page and asks for its code', link.slice(0, 80));
+    await shot(page, 'antigravity-signin');
+    await page.fill('#signinCode', 'bad');
+    await page.press('#signinCode', 'Enter');
+    const refused = await page.waitForFunction(() => /Invalid/.test([...document.querySelectorAll('.ds-toast, .ds-snackbar, [role="status"], [role="alert"]')]
+      .map((n) => n.textContent).join(' ')), null, { timeout: 10000 }).then(() => true, () => false);
+    ok(refused && !!(await page.$('dialog.ds-dialog #signinCode')), 'a code Google refuses is said, and another is asked for', String(refused));
+    await page.fill('#signinCode', '4/0Afake-e2e-code');
+    await page.press('#signinCode', 'Enter');
+    await page.waitForSelector('dialog.ds-dialog', { state: 'detached', timeout: 20000 });
+    let a;
+    for (let i = 0; i < 50; i++) {
+      a = (await accountsOf(s)).find((x) => x.label === 'Google A');
+      if (a && a.state === 'signed_in' && a.email && a.limits && a.limits.length) break;
+      await wait(200);
+    }
+    ok(a && a.state === 'signed_in' && a.email === 'fake@example.com', 'once the code is taken the account is signed in, as the address agy says',
+      JSON.stringify({ state: a && a.state, email: a && a.email }));
+    const labels = ((a && a.limits) || []).map((w) => w.label + ' ' + Math.round(w.used_percent) + '%').join(', ');
+    ok(/5h 12%/.test(labels) && /7d 30%/.test(labels), 'and its windows are agy’s own reading', labels);
+    await page.waitForSelector(accountRowSel(a.id) + ' [data-state="signed_in"]', { timeout: 10000 });
+    await shot(page, 'antigravity-accounts');
+
+    // A second Google account (signed in the same way, over the API), and a
+    // Gemini API key.
+    const b = (await post('/api/accounts', { agent: 'antigravity', kind: 'subscription', label: 'Google B' })).account;
+    await post('/api/accounts/' + b.id + '/signin', {});
+    await post('/api/accounts/' + b.id + '/signin/code', { code: '4/0Afake-e2e-code-b' });
+    const key = (await post('/api/accounts', { agent: 'antigravity', kind: 'api_key', label: 'Gemini key', key: 'AIza-e2e-' + 'k'.repeat(20) })).account;
+    let list = await accountsOf(s);
+    ok(list.filter((x) => x.agent === 'antigravity' && x.state === 'signed_in').length === 3, 'two Google accounts and a key, all usable',
+      list.map((x) => x.label + ':' + x.state).join(','));
+
+    // A chat on Google A answers over ACP.
+    const made = await post('/api/chats', { client_id: 'e2e-agy-chat', harness: 'antigravity', account: a.id, workdir_mode: 'dynamic' });
+    const id = made.session.id;
+    await open(s);
+    await openChat(page, id);
+    await say(page, 'hello antigravity');
+    ok(await awaitLog(page, 'echo: hello antigravity', 30000), 'an Antigravity chat answers over ACP', oneLine(await lastAnswer(page)));
+
+    // Its menu has no automatic switch.
+    await sessionMenu(page);
+    await page.waitForSelector(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="auto-continue"]', { timeout: 5000 });
+    const autoSwitch = await page.$(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="auto-switch"]');
+    ok(!autoSwitch, 'its menu offers no automatic switch of accounts', String(!autoSwitch));
+    await page.keyboard.press('Escape');
+
+    // At its limit, Continue with offers the key and not Google B.
+    await say(page, '/limit');
+    await page.waitForSelector('#chat [data-kind="limit"] [data-action="continue-with"]', { timeout: 20000 });
+    await page.click('#chat [data-kind="limit"] [data-action="continue-with"]');
+    await page.waitForSelector('.so-account-menu:not([hidden]) [data-account="' + key.id + '"]', { timeout: 5000 });
+    const choices = await page.$$eval('.so-account-menu:not([hidden]) [data-account]', (n) => n.map((x) => ({
+      id: x.dataset.account, off: x.getAttribute('aria-disabled') === 'true' })));
+    ok(choices.length === 2 && choices.some((c) => c.id === key.id && !c.off) && choices.some((c) => c.id === a.id && c.off)
+      && !choices.some((c) => c.id === b.id), 'Continue with offers the API key, never the other Google account', JSON.stringify(choices));
+    await shot(page, 'antigravity-limit-menu');
+    await page.click('.so-account-menu:not([hidden]) [data-account="' + key.id + '"]');
+    ok(await awaitLog(page, 'Switched from Google A to Gemini key', 20000), 'and with the key the chat goes on', '');
+    const after = await awaitChat(s, id, (body) => idle(body) && body.chat.account === key.id, 20000);
+    ok(after.chat.account === key.id, 'on the key', JSON.stringify({ account: after.chat.account }));
+    const holding = filesHolding(s.data, 'AIza-e2e-' + 'k'.repeat(20));
+    ok(holding.length === 0, 'and no file holds the key in the clear', holding.join(',') || 'none');
+    // The refused code is a 400 the browser logs: no other error.
+    const others = unexpected(s.errors, /status of 400 .*\/signin\/code/);
+    ok(others.length === 0, 'no console errors', others.join(' | ') || '0');
+  } finally { await s.stop(); }
+}
+
 /* -------------------------------------------------------------- accounts */
 
 // fakeCodexBin builds the scripted Codex app-server (e2e/fakebin/fakecodex),
@@ -16873,6 +16969,7 @@ const ALL = [
   ['menufit', 'a session\u2019s ⋮ is a menu where it is seen whole and the action sheet where it is not: a desk, a car\u2019s short screen', menufit],
   ['chat-ultracode', 'Ultracode for Claude Code alone: in the sheet, and in a Claude chat\u2019s menu', chatultracode],
   ['accounts', 'the Accounts card: an API key, a Codex device code, OpenCode signing in in a Shell, rename, order, a delete refused then taken, a phone', accountsscenario],
+  ['antigravity', 'Antigravity: a Google account signed in by its code, its windows, a chat over ACP, and at its limit an API key but never another Google account', antigravityscenario],
   ['chat-account', 'a chat\u2019s account: from the sheet, switched idle and after a turn, a limit\u2019s Continue with, the automatic switch, a phone', chataccount],
   ['backup', 'the Backup card: a bucket configured, a backup on demand, a failure and the warning, and the next good run', backup],
   ['restore', 'a machine that is gone, and a new one restored from its backup on the setup page', restore],
