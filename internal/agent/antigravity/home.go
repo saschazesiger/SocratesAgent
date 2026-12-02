@@ -44,6 +44,19 @@ func PrepareHome(home, shared string) error {
 	if err := os.MkdirAll(app, 0o700); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(shared, 0o700); err != nil {
+		return err
+	}
+	// A link is resolved from where it physically is: with a folder on the
+	// way that is itself a link, a path relative to the named one would
+	// point elsewhere (agy then fails every save with "file exists").
+	var err error
+	if app, err = filepath.EvalSymlinks(app); err != nil {
+		return err
+	}
+	if shared, err = filepath.EvalSymlinks(shared); err != nil {
+		return err
+	}
 	for _, name := range SharedDirs {
 		target := filepath.Join(shared, name)
 		if err := os.MkdirAll(target, 0o700); err != nil {

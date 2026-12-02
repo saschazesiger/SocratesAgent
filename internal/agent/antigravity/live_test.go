@@ -1,0 +1,227 @@
+//go:build linux
+
+package antigravity
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/saschazesiger/SocratesAgent/internal/agent"
+)
+
+// TestLiveAntigravity runs the installed agy on a real Google account. It is
+// off unless SOCRATES_REAL_AGY=1:
+//
+//	SOCRATES_REAL_AGY=1           run it
+//	SOCRATES_REAL_AGY_HOME=<dir>  the account's folder: its .gemini holds a
+//	                              login made by `agy acp --login --gemini-dir`
+//	SOCRATES_REAL_AGY_MODEL=<m>   the model (default gemini-4-hydrogen, low)
+//
+// It makes about a dozen model calls on the account's quota.
+func TestLiveAntigravity(t *testing.T) {
+	if os.Getenv("SOCRATES_REAL_AGY") != "1" {
+		t.Skip("SOCRATES_REAL_AGY=1 runs the real agy")
+	}
+	home := os.Getenv("SOCRATES_REAL_AGY_HOME")
+	if home == "" || !SignedIn(home) {
+		t.Fatalf("SOCRATES_REAL_AGY_HOME (%q) has no agy login", home)
+	}
+	model := os.Getenv("SOCRATES_REAL_AGY_MODEL")
+	if model == "" {
+		model = "gemini-4-hydrogen"
+	}
+	data := t.TempDir()
+	if err := PrepareHome(home, filepath.Join(filepath.Dir(home), "shared")); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(data, "work")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{t: t, data: data, work: work, home: home,
+		env: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8", HomeEnv + "=" + home}}
+	spec := r.spec("")
+	spec.Model, spec.Effort = model, "low"
+	// A stand-in for `socrates mcp-ask`: ask_user and list_chats that
+	// answer at once.
+	spec.AskCommand = []string{"python3", "-I", writeFakeMCP(t, data)}
+	start := time.Now()
+	if err := r.start(spec); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	sid := r.conversation()
+	t.Logf("started in %s, session %s", time.Since(start), sid)
+	wait := func(n int) string {
+		t.Helper()
+		eventually(t, 4*time.Minute, "turn", func() bool { return len(r.rec.turns()) >= n })
+		return r.rec.turns()[n-1]
+	}
+	info := func() map[string]any {
+		var out map[string]any
+		r.rec.view(func(p *agent.Projection, _ []agent.Event) { _ = json.Unmarshal(p.Agent, &out) })
+		return out
+	}
+
+	// 1. A plain answer, its usage, the palette and the plan.
+	r.send("Reply with exactly the word PONG and nothing else.")
+	if o := wait(1); o != agent.OutcomeCompleted {
+		t.Fatalf("turn 1: %s", o)
+	}
+	if !strings.Contains(strings.ToUpper(r.lastText()), "PONG") {
+		t.Fatalf("turn 1 text %q", r.lastText())
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		u := p.LastTurn.Usage
+		if u == nil || u.Input+u.CacheRead == 0 || u.Output == 0 || u.Window == 0 {
+			t.Fatalf("usage %+v", u)
+		}
+		t.Logf("turn 1 usage %+v; palette %d commands", *u, len(p.Palette()))
+	})
+	t.Logf("agent.info %v", info())
+
+	// 2. A command and a file, as parts.
+	r.send("Run the shell command `echo socrates-live-check` and then create the file live.txt containing the single line: hello. Reply in one short sentence.")
+	if o := wait(2); o != agent.OutcomeCompleted {
+		t.Fatalf("turn 2: %s", o)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		cmd := findPart(p, func(part *agent.Part) bool {
+			return part.Kind == agent.PartTool && strings.Contains(string(part.Content), "socrates-live-check")
+		})
+		if cmd == nil || cmd.State != agent.PartDone || !strings.Contains(cmd.Text, "socrates-live-check") {
+			t.Fatalf("command part %+v", cmd)
+		}
+		diff := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartDiff })
+		if diff == nil || !strings.Contains(string(diff.Content), "+hello") {
+			t.Fatalf("diff part %+v", diff)
+		}
+	})
+
+	// 3. ask_user, through the MCP server, by its name.
+	r.send("Ask me which colour I like, with the options red and blue. Then stop.")
+	if o := wait(3); o != agent.OutcomeCompleted {
+		t.Fatalf("turn 3: %s", o)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		ask := findPart(p, func(part *agent.Part) bool {
+			return part.Kind == agent.PartTool && strings.Contains(string(part.Content), "mcp_socrates_ask_user")
+		})
+		if ask == nil {
+			t.Fatalf("no ask_user call")
+		}
+		t.Logf("ask_user called with %s", ask.Content)
+	})
+
+	// 4. The task list.
+	r.send("Make a task list of exactly two steps (\"Count to three (~30s)\" and \"Say done (~30s)\"), work through it, keeping the list current, then reply done.")
+	if o := wait(4); o != agent.OutcomeCompleted {
+		t.Fatalf("turn 4: %s", o)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		todo := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartTodo })
+		if todo == nil {
+			t.Fatalf("no task list")
+		}
+		t.Logf("task list %s", todo.Content)
+	})
+
+	// 5. An interrupt while a command runs.
+	r.send("Run the shell command `sleep 45` and wait for it to finish.")
+	eventually(t, 2*time.Minute, "the sleep running", func() bool {
+		found := false
+		r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+			found = findPart(p, func(part *agent.Part) bool {
+				return part.Kind == agent.PartTool && part.State == agent.PartRunning && strings.Contains(string(part.Content), "sleep 45")
+			}) != nil
+		})
+		return found
+	})
+	if err := r.a.Interrupt(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if o := wait(5); o != agent.OutcomeInterrupted {
+		t.Fatalf("turn 5: %s", o)
+	}
+
+	// 6. Another model, then a park and a resume that remembers.
+	if err := r.a.SetModel(context.Background(), "gemini-4-neon", "medium"); err != nil {
+		t.Fatal(err)
+	}
+	r.send("Remember the word TANGERINE. Reply OK.")
+	if o := wait(6); o != agent.OutcomeCompleted {
+		t.Fatalf("turn 6: %s", o)
+	}
+	if err := r.a.Park(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	spec = r.spec(sid)
+	spec.Model, spec.Effort = model, "low"
+	if err := r.start(spec); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	r.send("Which word did I ask you to remember? Reply with the word only.")
+	if o := wait(1); o != agent.OutcomeCompleted {
+		t.Fatalf("resumed turn: %s", o)
+	}
+	if !strings.Contains(strings.ToUpper(r.lastText()), "TANGERINE") {
+		t.Fatalf("resumed text %q", r.lastText())
+	}
+	_ = r.a.Park(context.Background())
+
+	// 7. A lost journal, rebuilt from agy's conversation.
+	spec = r.spec(sid)
+	spec.Rebuild = true
+	if err := r.start(spec); err != nil {
+		t.Fatalf("rebuild: %v", err)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		users := 0
+		for _, m := range p.Messages {
+			if m.Role == agent.RoleUser {
+				users++
+			}
+		}
+		if users < 6 {
+			t.Fatalf("rebuilt %d user messages", users)
+		}
+		t.Logf("rebuilt %d messages", len(p.Messages))
+	})
+	_ = r.a.Park(context.Background())
+
+	// 8. An unknown session.
+	if err := r.start(r.spec("00000000-1111-2222-3333-444444444444")); err == nil || !strings.Contains(err.Error(), agent.ErrConversationNotFound.Error()) {
+		t.Fatalf("unknown session: %v", err)
+	}
+}
+
+// writeFakeMCP writes a stdio MCP server with ask_user and list_chats that
+// answer at once, and answers its path.
+func writeFakeMCP(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "fakemcp.py")
+	src := `import sys, json
+for line in sys.stdin:
+    m = json.loads(line)
+    if 'id' not in m: continue
+    meth = m['method']
+    if meth == 'initialize':
+        r = {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}}, 'serverInfo': {'name': 'socrates', 'version': '1'}}
+    elif meth == 'tools/list':
+        r = {'tools': [{'name': 'ask_user', 'description': 'Put one question to the person. It returns at once.',
+                        'inputSchema': {'type': 'object', 'properties': {'question': {'type': 'string'}, 'options': {'type': 'array', 'items': {'type': 'object'}}}, 'required': ['question']}}]}
+    elif meth == 'tools/call':
+        r = {'content': [{'type': 'text', 'text': 'Question ask_1 is now with the person; the answer arrives later as a message.'}]}
+    else:
+        r = {}
+    sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}) + '\n'); sys.stdout.flush()
+`
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}

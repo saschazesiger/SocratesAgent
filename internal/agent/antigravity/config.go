@@ -164,4 +164,6 @@ func CommandEnv(base []string) []string {
 // LoginArgs is the argv after the binary of agy's own sign-in into an
 // account's folder: the Google login on a terminal, the page printed and the
 // code it shows read back.
-func LoginArgs(home string) []string { return []string{"acp", "--login", "--gemini-dir", GeminiDir(home)} }
+func LoginArgs(home string) []string {
+	return []string{"acp", "--login", "--gemini-dir", GeminiDir(home)}
+}

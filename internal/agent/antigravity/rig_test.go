@@ -327,4 +327,3 @@ func (r *rig) conversation() string {
 	r.rec.view(func(p *agent.Projection, _ []agent.Event) { id = p.ConversationID })
 	return id
 }
-
