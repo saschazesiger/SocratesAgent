@@ -161,6 +161,10 @@ func (m *MCP) call(ctx context.Context, msg rpcMessage) json.RawMessage {
 		}
 		return rpcError(msg.ID, -32602, "socrates has no tool "+p.Name)
 	}
+	// Nobody reads this chat: nothing to ask, however the call is made.
+	if text := UnattendedText(m.Chats); text != "" {
+		return rpcResult(msg.ID, toolResult(text, true))
+	}
 	payload, err := Parse(p.Arguments)
 	if err != nil {
 		return rpcResult(msg.ID, toolResult(err.Error(), true))

@@ -154,5 +154,6 @@ DELETE /api/tasks/{id}             204
   what it needs itself, without the chat's GitHub credentials.
 - An agent that lists no models (Codex) takes any id: a wrong one fails its runs, and after five the task
   pauses and its chat is told.
-- A run that asks the person anyway (ask_user) asks nobody: a chat filed in the background or done puts no
-  question in the person's way. Its turn ends, and the run with it.
+- A run that calls ask_user anyway asks nobody: the call is answered at once that nobody reads the run, to decide
+  itself and to put what the person must know into an update (`askuser.UnattendedText`, since 2026-12-02; a
+  subagent is told the same, with its report instead).

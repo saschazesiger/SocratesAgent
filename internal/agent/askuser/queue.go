@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
 )
 
 // ask_user never waits (REBUILD.md §5.3): a call puts its question into the
@@ -140,6 +142,25 @@ func questionLine(raw json.RawMessage) string {
 // asked, because an answer would reach only the main agent.
 const SubagentText = "Nothing was asked: only the main agent can ask the person, because the answer reaches only the main agent. " +
 	"Put this question into your result for the main agent instead, and go on with what does not depend on it."
+
+// UnattendedText is what ask_user answers in a chat nobody reads (a
+// subagent Socrates started for another chat's agent, or a run of a
+// recurring task): nothing is asked, because nobody would answer, and the
+// agent decides itself. "" for a chat somebody reads.
+func UnattendedText(e chattools.Endpoint) string {
+	switch {
+	case !e.Usable():
+		return ""
+	case e.Sub != nil:
+		return "Nothing was asked: you are a subagent, and nobody reads this chat. Decide it yourself with a sensible " +
+			"choice and go on. If the job cannot be done without an answer, end your turn with a report that says what " +
+			"you need to know and why: the agent that started you reads it and can answer with a follow-up."
+	case e.Run != nil:
+		return "Nothing was asked: this is a run of a recurring task, and nobody reads it. Decide it yourself with a " +
+			"sensible choice; what the person must know goes into an update (" + chattools.PostUpdate + ")."
+	}
+	return ""
+}
 
 // The states of a question as check_questions names them.
 const (

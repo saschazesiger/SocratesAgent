@@ -78,6 +78,13 @@ func arguments(c *Call) json.RawMessage {
 // message; one that does not goes back to the model to fix, and a subagent
 // thread's is refused.
 func askUserTool(ctx context.Context, c *Call) (any, error) {
+	// Nobody reads this chat: nothing to ask, however the call is made.
+	c.a.mu.Lock()
+	unattended := askuser.UnattendedText(c.a.spec.ChatTools)
+	c.a.mu.Unlock()
+	if unattended != "" {
+		return toolResult(unattended, false), nil
+	}
 	payload, err := askuser.Parse(arguments(c))
 	if err != nil {
 		return toolResult(err.Error(), false), nil
