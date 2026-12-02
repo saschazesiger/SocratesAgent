@@ -197,6 +197,22 @@ its token refresh would sign the original out):
 SOCRATES_LIVE_AGENTS=1 SOCRATES_LIVE_CLAUDE_CONFIG=/var/lib/socrates/accounts/<id> node e2e/run.mjs livechats
 ```
 
+`liveantigravity` spends about a dozen turns on `gemini-4-hydrogen` (one on
+`gemini-4-neon`): an Antigravity chat against the real `agy` on two signed-in
+Google accounts, whose server accounts become links to folders agy takes as
+its HOME (their login is in `.gemini`). In the browser: Admin's two accounts
+with their windows; a command and a diff; a task list; an ask_user question
+answered in the dialog; Stop in the middle of a command; another model from the
+composer; Compact from the ⋮; a switch to the other Google account in the
+account picker; and a server restart, the chat remembering what it was told
+through all of it. The server makes each account's `conversations` and `brain`
+links into its own data folder; the scenario gives the folders theirs back
+when it ends.
+
+```
+SOCRATES_LIVE_AGENTS=1 SOCRATES_LIVE_AGY_HOME=<folder> SOCRATES_LIVE_AGY_HOME2=<folder> node e2e/run.mjs liveantigravity
+```
+
 ## Artefacts
 
 Screenshots and anything else the run writes go to `e2e/out/`, which is

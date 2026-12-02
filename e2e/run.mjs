@@ -24,7 +24,7 @@ import { subagents as chatSubagents } from './subagents.mjs';
 import { livesubagents } from './livesubagents.mjs';
 import http from 'node:http';
 import net from 'node:net';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 // The one thing the harness cannot hand over: when a session was last used is
@@ -1320,6 +1320,341 @@ async function livechats() {
     ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
   } finally {
     await s.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// liveantigravity is an Antigravity chat against the real agy with two real,
+// signed-in Google accounts (SOCRATES_LIVE_AGY_HOME and _HOME2, each a folder
+// that agy takes as its HOME: its login is in .gemini). The server's accounts
+// become links to those folders - never copies, whose token refresh would
+// sign the originals out. In the browser: Admin's two accounts with their
+// windows; a chat on the cheapest model that runs a command, writes a file,
+// works through a task list, asks a question that is answered in the dialog,
+// is stopped in a command, moves to another model, is compacted, moves to the
+// other Google account and outlives a server restart, remembering what it was
+// told through all of it. SOCRATES_LIVE_AGENTS=1 only; about a dozen turns
+// on gemini-4-hydrogen (and one on gemini-4-neon).
+async function liveantigravity() {
+  const s = await start({ viewport: { width: 1280, height: 860 }, live: true });
+  const { page } = s;
+  const dir = scratchDir('liveagy-');
+  execFileSync('sh', ['-c', 'git init -q -b main && git config user.email t@t && git config user.name t && git commit -q --allow-empty -m init'], { cwd: dir });
+  const homeA = process.env.SOCRATES_LIVE_AGY_HOME || '/root/agy-lab/live';
+  const homeB = process.env.SOCRATES_LIVE_AGY_HOME2 || '/root/agy-lab/acct2h';
+  // The server makes the conversations and brain folders of every account
+  // links into its own data folder (antigravity.PrepareHome), moving what
+  // was there into it: the signed-in folders get theirs back at the end.
+  const keep = scratchDir('liveagy-keep-');
+  const kept = [];
+  for (const [n, home] of [homeA, homeB].entries()) {
+    for (const name of ['conversations', 'brain']) {
+      const at = join(home, '.gemini', 'antigravity-cli', name);
+      let was = null;
+      try { was = lstatSync(at); } catch { /* not there */ }
+      const one = { at, link: was && was.isSymbolicLink() ? readlinkSync(at) : '', dir: !!was && was.isDirectory(), copy: join(keep, n + '-' + name) };
+      if (one.dir) execFileSync('cp', ['-a', at, one.copy]);
+      kept.push(one);
+    }
+  }
+  const giveBack = () => {
+    for (const one of kept) {
+      rmSync(one.at, { recursive: true, force: true });
+      if (one.link) execFileSync('ln', ['-s', one.link, one.at]);
+      else if (one.dir) execFileSync('mv', [one.copy, one.at]);
+    }
+    rmSync(keep, { recursive: true, force: true });
+  };
+  const req = s.context.request;
+  const post = (path, data) => req.post(s.url + path, { data, headers: { 'X-Z-Dash': '1' } });
+  const TURN = 240000;
+  // partsOf is every part of a list of messages, nested ones too.
+  const partsOf = (msgs) => {
+    const out = [];
+    const walk = (p) => { out.push(p); (p.children || []).forEach(walk); };
+    for (const m of msgs) (m.parts || []).forEach(walk);
+    return out;
+  };
+  const contentOf = (p) => { try { return typeof p.content === 'string' ? JSON.parse(p.content) : (p.content || {}); } catch { return {}; } };
+  const saidIn = (msgs) => msgs.filter((m) => m.role === 'assistant').map(textOf).join('\n');
+  let id = '';
+  // settled waits for the chat to be idle at the same event twice, a moment
+  // apart, with the message `text` in its history, and answers what came
+  // after that message.
+  const settled = async (text, timeout = TURN) => {
+    const end = Date.now() + timeout;
+    let last = null;
+    while (Date.now() < end) {
+      const before = await chatOf(s, id);
+      const h = await historyOf(s, id);
+      const msgs = h.messages || [];
+      const at = msgs.map((m) => m.role === 'user' && (m.text || '').trim() === text.trim()).lastIndexOf(true);
+      await wait(1500);
+      const after = await chatOf(s, id);
+      last = { body: after, history: h, after: at >= 0 ? msgs.slice(at + 1) : [], at };
+      if (at >= 0 && before.chat && after.chat && idle(before) && idle(after) && before.chat.last_seq === after.chat.last_seq) return last;
+    }
+    return last;
+  };
+  const turn = async (text, timeout = TURN) => {
+    await say(page, text);
+    const got = await settled(text, timeout);
+    got.text = saidIn(got.after);
+    return got;
+  };
+  const brief = (got) => JSON.stringify({ outcome: got.body.chat.last_outcome, said: (got.text || '').slice(-240),
+    error: (got.history.last_turn || {}).error || '' });
+  try {
+    await setup(page, s.url);
+    // Two Google accounts whose folders are links to signed-in ones.
+    const make = async (label, home) => {
+      const res = await post('/api/accounts', { agent: 'antigravity', kind: 'subscription', label });
+      if (res.status() !== 201) throw new Error('account ' + label + ': ' + res.status() + ' ' + await res.text());
+      const acct = (await res.json()).account;
+      const own = join(s.data, 'accounts', acct.id);
+      rmSync(own, { recursive: true, force: true });
+      execFileSync('ln', ['-s', home, own]);
+      return acct;
+    };
+    const a = await make('Google A', homeA);
+    const b = await make('Google B', homeB);
+    let list = [];
+    for (let i = 0; i < 90; i++) {
+      list = await accountsOf(s);
+      const both = [a, b].map((x) => list.find((y) => y.id === x.id));
+      if (both.every((x) => x && x.state === 'signed_in' && (x.limits || []).some((w) => w.label === '5h'))) break;
+      await wait(1000);
+    }
+    const view = (x) => { const y = list.find((z) => z.id === x.id) || {}; return { state: y.state, limits: (y.limits || []).map((w) => w.label + ' ' + Math.round(w.used_percent) + '%'), plan: y.plan || '', email: y.email || '' }; };
+    ok([a, b].every((x) => view(x).state === 'signed_in'), 'both Google accounts are signed in', JSON.stringify([view(a), view(b)]));
+    ok([a, b].every((x) => view(x).limits.some((w) => /^5h /.test(w)) && view(x).limits.some((w) => /^7d /.test(w))),
+      'and agy usage gave each its 5-hour and 7-day windows', JSON.stringify([view(a).limits, view(b).limits]));
+    await page.goto(s.url + '/admin', { waitUntil: 'domcontentloaded' });
+    const rows = {};
+    for (const x of [a, b]) {
+      await page.waitForSelector(accountRowSel(x.id) + ' [data-state="signed_in"]', { timeout: 20000 }).catch(() => {});
+      await page.waitForSelector(accountRowSel(x.id) + ' .so-limits__row', { timeout: 20000 }).catch(() => {});
+      rows[x.label] = await page.$$eval(accountRowSel(x.id) + ' .so-limits__row', (n) => n.map((r) => r.textContent.replace(/\s+/g, ' ').trim())).catch(() => []);
+    }
+    ok(Object.values(rows).every((r) => r.length === 2), 'Admin shows both accounts signed in, each with its two meters', JSON.stringify(rows));
+    await page.$eval('#accountList .so-account-group[data-agent="antigravity"]', (n) => n.scrollIntoView()).catch(() => {});
+    await shot(page, 'liveagy-accounts');
+
+    // A chat on Google A, on the cheapest model, in a git folder of its own.
+    id = await makeChat(s, 'antigravity', { account: a.id, model: 'gemini-4-hydrogen', effort: 'low', title: 'Live Antigravity',
+      workdir_mode: 'custom', workdir: dir });
+    await open(s);
+    await openChat(page, id);
+
+    // 1. A command and a file.
+    const t1 = await turn('Remember the code word MARIGOLD. Now create the file notes.txt in the working directory containing exactly '
+      + 'the line alpha, then run `ls` in a shell, then reply DONE.');
+    const p1 = partsOf(t1.after);
+    const cmd = p1.find((p) => p.kind === 'tool' && /\bls\b/.test(contentOf(p).command || ''));
+    const diff = p1.find((p) => p.kind === 'diff' && JSON.stringify(contentOf(p).files || []).includes('notes.txt'));
+    ok(t1.body.chat.last_outcome === 'completed' && /DONE/.test(t1.text), 'the first turn completes and says DONE', brief(t1));
+    ok(existsSync(join(dir, 'notes.txt')) && /alpha/.test(readFileSync(join(dir, 'notes.txt'), 'utf8')), 'notes.txt holds alpha on disk',
+      existsSync(join(dir, 'notes.txt')) ? JSON.stringify(readFileSync(join(dir, 'notes.txt'), 'utf8')) : 'missing');
+    ok(!!cmd && /notes\.txt/.test((cmd.text || '') + JSON.stringify(contentOf(cmd).result || '')), 'ls is a command part with its output',
+      JSON.stringify(cmd ? { state: cmd.state, c: contentOf(cmd).command, text: (cmd.text || '').slice(0, 120) } : p1.map((p) => p.kind + ':' + (contentOf(p).tool || ''))));
+    ok(!!diff, 'and writing notes.txt is a diff part', JSON.stringify(diff ? contentOf(diff).files : p1.map((p) => p.kind + ':' + (contentOf(p).tool || ''))));
+    await openWork(page, { last: true });
+    const drawn1 = await page.evaluate(() => {
+      const msg = [...document.querySelectorAll('#chat .so-msg[data-role="assistant"]')].pop();
+      if (!msg) return null;
+      return {
+        tools: [...msg.querySelectorAll('.so-tool')].map((n) => (n.dataset.kind || '') + ':' + ((n.querySelector('.so-tool__summary') || {}).textContent || '')),
+        diffs: [...msg.querySelectorAll('.so-tool[data-kind="diff"] .so-diff__path')].map((n) => n.textContent),
+        text: msg.innerText.slice(-200),
+      };
+    });
+    ok(!!drawn1 && drawn1.tools.some((t) => /\bls\b/.test(t)) && drawn1.diffs.some((d) => /notes\.txt/.test(d)) && /DONE/.test(drawn1.text),
+      'the chat view draws the command, the diff of notes.txt and the answer', JSON.stringify(drawn1));
+    await shot(page, 'liveagy-first-turn');
+    let acctA = {};
+    for (let i = 0; i < 30; i++) {
+      acctA = (await accountsOf(s)).find((x) => x.id === a.id) || {};
+      if (acctA.plan) break;
+      await wait(1000);
+    }
+    ok(acctA.plan === 'Google AI Pro', 'after the first session the account knows its plan', JSON.stringify({ plan: acctA.plan, email: acctA.email || '' }));
+
+    // 2. A task list.
+    const t2 = await turn('Make a task list with exactly two steps, "count files" and "say the count", using your task-list tool, '
+      + 'then work through both steps (count the files with ls) and mark them done. Reply with the count.');
+    const todo = partsOf(t2.after).filter((p) => p.kind === 'todo').pop();
+    ok(!!todo, 'the task list is a todo part', JSON.stringify(todo ? contentOf(todo) : partsOf(t2.after).map((p) => p.kind + ':' + (contentOf(p).tool || ''))));
+    // A list the turn completed is done with it: a part left running would
+    // be marked interrupted by the next turn that is stopped.
+    ok(!!todo && todo.state === 'done' && t2.body.chat.last_outcome === 'completed', 'and it is done with its completed turn, not left running',
+      JSON.stringify({ part: todo && todo.state, outcome: t2.body.chat.last_outcome }));
+    await openWork(page, { last: true });
+    const items = await page.$$eval('#chat .so-msg[data-role="assistant"] .so-todo__item', (n) => n.map((x) => x.dataset.status + ':' + x.textContent.replace(/\s+/g, ' ').trim()))
+      .catch(() => []);
+    ok(items.length >= 2, 'and the chat view shows its steps', JSON.stringify(items));
+    await shot(page, 'liveagy-todo');
+
+    // 3. ask_user, answered in the dialog.
+    const askText = 'Use the ask_user tool to ask me which colour I like, with the two options red and blue. Then stop and wait for the answer.';
+    const t3 = await turn(askText);
+    const askId = await awaitQuestion(s, id, page, 1);
+    const qs = await questionsOf(page);
+    ok(!!askId && qs.count === 1, 'the question waits on the top bar’s Questions', JSON.stringify({ askId, qs, after: brief(t3),
+      tools: partsOf(t3.after).map((p) => p.kind + ':' + (contentOf(p).tool || '')) }));
+    if (askId) {
+      await openQuestions(page);
+      await shot(page, 'liveagy-question');
+      const options = await page.$$eval('dialog.so-askdlg .so-q-option', (n) => n.map((x) => ({ id: x.dataset.option, text: x.innerText.trim() })));
+      const blue = options.find((o) => /blue/i.test(o.text));
+      if (blue) await page.click('dialog.so-askdlg .so-q-option[data-option="' + blue.id + '"]');
+      else await page.fill('dialog.so-askdlg [id$="-other"]', 'blue');
+      await page.click('dialog.so-askdlg [data-action="send"]');
+      ok(true, 'answered blue in the dialog', JSON.stringify(options));
+      // The answer reaches the agent as a message that starts a turn.
+      let answered = null;
+      const end = Date.now() + TURN;
+      while (Date.now() < end) {
+        const body = await chatOf(s, id);
+        const h = await historyOf(s, id);
+        const ask = (h.asks || []).find((x) => x.id === askId);
+        const msgs = h.messages || [];
+        const at = msgs.findIndex((m) => m.role === 'user' && m.answer_to === askId);
+        if (ask && ask.answered && at >= 0 && idle(body) && body.chat.last_seq) {
+          await wait(1500);
+          const again = await chatOf(s, id);
+          if (idle(again) && again.chat.last_seq === body.chat.last_seq) { answered = { body: again, text: saidIn(msgs.slice(at + 1)), ask }; break; }
+        }
+        await wait(1000);
+      }
+      ok(!!answered && /blue/i.test(answered.text), 'the agent’s next turn takes blue',
+        JSON.stringify(answered ? { said: answered.text.slice(-200), delivered: answered.ask.delivered, outcome: answered.body.chat.last_outcome } : null));
+      const gone = await awaitQuestions(page, 0);
+      ok(gone.ok, 'and Questions is empty again', JSON.stringify(gone.seen));
+    }
+
+    // 4. A command stopped from the composer.
+    const sleepText = 'Run the shell command `sleep 60` (in the foreground, wait for it), then reply SLEPT.';
+    await say(page, sleepText);
+    let running = null;
+    for (let i = 0; i < 240 && !running; i++) {
+      const msgs = (await historyOf(s, id)).messages || [];
+      running = partsOf(msgs.slice(-3)).find((p) => p.kind === 'tool' && /sleep 60/.test(contentOf(p).command || '') && p.state === 'running') || null;
+      if (!running) await wait(500);
+    }
+    ok(!!running, 'sleep 60 runs as a command part', JSON.stringify(running ? { state: running.state, c: contentOf(running).command } : null));
+    await shot(page, 'liveagy-sleeping');
+    const stopAt = Date.now();
+    await page.click('#chat .so-composer__stop:not([hidden])').catch((e) => ok(false, 'the composer has a stop', String(e)));
+    const stopped = await awaitChat(s, id, (body) => idle(body), 30000);
+    const tookMs = Date.now() - stopAt;
+    const h4 = await historyOf(s, id);
+    ok(idle(stopped) && tookMs < 20000 && stopped.chat.last_outcome === 'interrupted', 'Stop ends the turn interrupted within 20 s',
+      JSON.stringify({ ms: tookMs, outcome: stopped.chat.last_outcome, last: h4.last_turn,
+        part: partsOf((h4.messages || []).slice(-2)).filter((p) => p.kind === 'tool').map((p) => p.state + ':' + contentOf(p).command) }));
+    const stoppedCmd = partsOf((h4.messages || []).slice(-2)).find((p) => p.kind === 'tool' && /sleep 60/.test(contentOf(p).command || ''));
+    ok(!!stoppedCmd && stoppedCmd.state === 'interrupted', 'the command a Stop cut short is interrupted, not a failed call',
+      JSON.stringify(stoppedCmd ? { state: stoppedCmd.state, text: (stoppedCmd.text || '').slice(0, 80) } : null));
+    await shot(page, 'liveagy-stopped');
+    const t5 = await turn('Reply with just the word READY.');
+    ok(t5.body.chat.last_outcome === 'completed' && /READY/.test(t5.text), 'and the next message is answered', brief(t5));
+
+    // 5. Another model, from the composer.
+    await page.click('#chat .so-composer__model');
+    const listed = await page.waitForSelector('.so-model-menu:not([hidden]) [data-model="gemini-4-neon"]', { timeout: 10000 }).then(() => true, () => false);
+    const models = await page.$$eval('.so-model-menu [data-model]', (n) => n.map((x) => x.dataset.model)).catch(() => []);
+    ok(listed, 'the model picker offers gemini-4-neon', JSON.stringify(models));
+    if (listed) await page.click('.so-model-menu [data-model="gemini-4-neon"]');
+    if (await page.$('.so-model-menu:not([hidden])')) await page.keyboard.press('Escape');
+    const face = await page.$eval('#chat .so-composer__model-text', (n) => n.textContent).catch(() => '');
+    const t6 = await turn('Remember a second code word: KESTREL. Reply OK.');
+    const lastModel = (t6.after.filter((m) => m.role === 'assistant').pop() || {}).model;
+    ok(lastModel === 'gemini-4-neon' && t6.history.model === 'gemini-4-neon', 'the next turn runs on gemini-4-neon',
+      JSON.stringify({ face, message: lastModel, chat: t6.history.model, effort: t6.history.effort, said: t6.text.slice(-100), outcome: t6.body.chat.last_outcome }));
+    // Back to the cheapest one for the rest.
+    await page.click('#chat .so-composer__model');
+    if (await page.waitForSelector('.so-model-menu:not([hidden]) [data-model="gemini-4-hydrogen"]', { timeout: 10000 }).then(() => true, () => false)) {
+      await page.click('.so-model-menu [data-model="gemini-4-hydrogen"]');
+    }
+    if (await page.$('.so-model-menu:not([hidden])')) await page.keyboard.press('Escape');
+
+    // 6. Compact, from the chat's menu.
+    const seqBefore = (await chatOf(s, id)).chat.last_seq;
+    await sessionMenu(page);
+    await page.click(MENU + ' [data-action="compact"]');
+    const compacting = await page.waitForFunction(() => /Compacting the conversation|could not be compacted/.test(
+      [...document.querySelectorAll('.ds-toast, .ds-snackbar, [role="status"], [role="alert"]')].map((n) => n.textContent).join(' ')),
+    null, { timeout: 15000 }).then(() => true, () => false);
+    const toastText = await page.evaluate(() => [...document.querySelectorAll('.ds-toast, .ds-snackbar, [role="status"], [role="alert"]')].map((n) => n.textContent.trim()).join(' | '));
+    let compacted = null;
+    for (let i = 0; i < 160; i++) {
+      const body = await chatOf(s, id);
+      if (body.chat.last_seq > seqBefore && idle(body)) {
+        await wait(2000);
+        const again = await chatOf(s, id);
+        if (idle(again) && again.chat.last_seq === body.chat.last_seq) { compacted = again; break; }
+      }
+      await wait(1500);
+    }
+    const h7 = await historyOf(s, id);
+    const tail = (h7.messages || []).slice(-2).map((m) => ({ role: m.role, text: (m.text || textOf(m)).slice(0, 120), state: m.state,
+      parts: (m.parts || []).map((p) => p.kind + ':' + (p.state || '')) }));
+    ok(compacting && /Compacting/.test(toastText) && !!compacted && compacted.chat.last_outcome !== 'failed' && !(h7.last_turn || {}).error,
+      'Compact is taken and the chat settles without an error', JSON.stringify({ toastText, outcome: compacted && compacted.chat.last_outcome,
+        last: h7.last_turn, tail }));
+    const compactLook = await page.evaluate(() => {
+      const log = document.querySelector('#chat .so-chat__log');
+      const users = [...log.querySelectorAll('.so-msg[data-role="user"]')].map((n) => n.innerText.trim());
+      const answers = [...log.querySelectorAll('.so-msg[data-role="assistant"]')];
+      return { said: /The conversation was compacted/.test(log.innerText), bubble: users.includes('/compact'),
+        emptyAnswer: answers.length ? !answers[answers.length - 1].innerText.trim() : false };
+    });
+    const afterCompact = (h7.messages || []).slice((h7.messages || []).map((m) => m.role === 'user' && m.text === '/compact').lastIndexOf(true) + 1);
+    ok(compactLook.said, 'the chat says the conversation was compacted (a compacted notice, as Claude Code\u2019s and Codex\u2019s)', JSON.stringify(compactLook));
+    ok(!compactLook.bubble && !afterCompact.some((m) => m.role === 'assistant' && !(m.parts || []).length),
+      'and /compact is its command line only: no message bubble of the person\u2019s, no empty answer',
+      JSON.stringify({ ...compactLook, empty: afterCompact.filter((m) => m.role === 'assistant' && !(m.parts || []).length).map((m) => m.id) }));
+    await shot(page, 'liveagy-compacted');
+    const t8 = await turn('What was the first code word I asked you to remember? Reply with just the word.');
+    ok(/MARIGOLD/i.test(t8.text), 'after the compaction it still knows the first code word', brief(t8));
+
+    // 7. The other Google account, from the composer's picker.
+    await page.click('#chat .so-chat__account-btn');
+    const offered = await page.waitForSelector('.so-account-menu:not([hidden]) [data-account="' + b.id + '"]', { timeout: 10000 }).then(() => true, () => false);
+    const accountItems = await page.$$eval('.so-account-menu [data-account]', (n) => n.map((x) => x.dataset.account + ':' + x.getAttribute('aria-disabled') + ':' + x.innerText.replace(/\s+/g, ' ').trim()))
+      .catch(() => []);
+    ok(offered, 'the account picker offers Google B', JSON.stringify(accountItems));
+    await shot(page, 'liveagy-account-menu');
+    if (offered) {
+      await page.click('.so-account-menu:not([hidden]) [data-account="' + b.id + '"]');
+      ok(await awaitLog(page, 'Switched from Google A to Google B', 20000), 'the switch is a line in the chat', '');
+    }
+    const t9 = await turn('What was the second code word I asked you to remember? Reply with just the word.');
+    const t9turn = t9.history.last_turn || {};
+    const acctB = (await accountsOf(s)).find((x) => x.id === b.id) || {};
+    ok(t9.history.account === b.id && t9turn.account === b.id, 'the next turn runs on Google B',
+      JSON.stringify({ chat: t9.history.account, turn: t9turn.account, b: b.id, planB: acctB.plan || '' }));
+    ok(/KESTREL/i.test(t9.text), 'and remembers the word said before the switch', brief(t9));
+    await shot(page, 'liveagy-account-b');
+
+    // 8. A server restart while the chat is idle.
+    await s.restart();
+    await page.waitForFunction(() => !document.querySelector('#chat .so-composer__input[disabled]'), null, { timeout: 30000 }).catch(() => {});
+    await wait(2000);
+    const t10 = await turn('Which colour did I choose earlier, and what is the first line of notes.txt? Reply in one short sentence.');
+    ok(t10.body.chat.last_outcome === 'completed' && /blue/i.test(t10.text) && /alpha/i.test(t10.text),
+      'after a server restart the chat goes on and remembers', brief(t10));
+    await shot(page, 'liveagy-after-restart');
+
+    const benign = new RegExp(RESTART_NOISE.source);
+    const others = unexpected(s.errors, benign);
+    ok(others.length === 0, 'no console errors', others.join(' | ') || '0');
+  } finally {
+    if (id) {
+      const h = await historyOf(s, id).catch(() => null);
+      if (h) writeFileSync(join(SHOTS, '..', 'liveagy-history.json'), JSON.stringify(h, null, 1));
+    }
+    await s.stop();
+    giveBack();
     rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -17006,6 +17341,7 @@ const ALL = [
   ['livesession', 'one real chat against the real Claude Code CLI, with no model turn', livesession, { live: true }],
   ['livechats', 'two real Claude Code chats on haiku: the chat tools, a recurring task, the chat view', livechats, { live: true }],
   ['livesubagents', 'subagents on any agent with the real CLIs: Claude, Codex and OpenCode starting each other', livesubagents, { live: true }],
+  ['liveantigravity', 'a real Antigravity chat on two Google accounts: a command, a diff, a task list, a question, Stop, a model, Compact, another account, a restart', liveantigravity, { live: true }],
 ];
 
 const wanted = process.argv.slice(2);
