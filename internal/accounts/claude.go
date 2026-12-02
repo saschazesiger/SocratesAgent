@@ -10,8 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/creack/pty"
 )
 
 // Claude Code's sign-in is its own `claude auth login --claudeai`, which
@@ -70,7 +68,7 @@ func startTerminalLogin(product string, cmd *exec.Cmd, env []string) (*claudeSig
 	// A terminal it can draw on, and no browser of the server's: the page is
 	// opened by the person, wherever they are.
 	cmd.Env = append(append([]string(nil), env...), "TERM=xterm-256color", "BROWSER=true")
-	tty, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: claudeCols, Rows: 50})
+	tty, slave, err := startOnTerminal(cmd, claudeCols, 50)
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", product, err)
 	}
@@ -82,11 +80,25 @@ func startTerminalLogin(product string, cmd *exec.Cmd, env []string) (*claudeSig
 	}()
 	go func() {
 		err := cmd.Wait()
-		// What it printed last is read before it counts as ended, unless
-		// something it started holds the terminal open.
+		// What it printed last is read before it counts as ended: the
+		// terminal's own end stays open (startOnTerminal) until nothing more
+		// has come for a moment, for at most two seconds.
+		deadline := time.After(2 * time.Second)
+	drain:
+		for {
+			_, more, _ := c.output()
+			select {
+			case <-more:
+			case <-time.After(150 * time.Millisecond):
+				break drain
+			case <-deadline:
+				break drain
+			}
+		}
+		_ = slave.Close()
 		select {
 		case <-read:
-		case <-time.After(2 * time.Second):
+		case <-time.After(time.Second):
 		}
 		tty.Close()
 		c.mu.Lock()

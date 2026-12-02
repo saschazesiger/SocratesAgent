@@ -53,7 +53,7 @@ func TestAnAntigravityChatNeverRotatesGoogleAccounts(t *testing.T) {
 	c := newChatEnv(t, time.Hour)
 	a := c.agyAccount(t, "Google A", accounts.Subscription, "")
 	b := c.agyAccount(t, "Google B", accounts.Subscription, "")
-	key := c.agyAccount(t, "Gemini key", accounts.APIKey, "AIza-test-secret")
+	key := c.agyAccount(t, "Gemini key", accounts.APIKey, "gemini-test-secret")
 	list, _, _ := c.listAccounts(t)
 	for _, v := range list {
 		if v.State != accounts.SignedIn {
@@ -139,7 +139,7 @@ func TestAnAntigravityChatNeverRotatesGoogleAccounts(t *testing.T) {
 		t.Fatalf("the turn on B: %+v", p.LastTurn)
 	}
 	for _, ev := range c.journal(t, id) {
-		if strings.Contains(ev.Text, "AIza-test-secret") || strings.Contains(string(ev.Content), "AIza-test-secret") {
+		if strings.Contains(ev.Text, "gemini-test-secret") || strings.Contains(string(ev.Content), "gemini-test-secret") {
 			t.Fatalf("the journal holds the key: %+v", ev)
 		}
 	}

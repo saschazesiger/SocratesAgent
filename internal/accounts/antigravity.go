@@ -46,8 +46,10 @@ func cut(kv string) (string, string, bool) {
 	return "", "", false
 }
 
-// loggedIn is the line agy ends a sign-in with: "Logged in as <address>."
-var loggedIn = regexp.MustCompile(`(?m)^\s*Logged in as (\S+@\S+?)\.?\s*$`)
+// loggedIn is what agy ends a sign-in with: "Logged in as <address>.", at
+// the end of a line (which may start with its prompt, when the code was typed
+// before agy asked for it).
+var loggedIn = regexp.MustCompile(`(?m)Logged in as (\S+@\S+?)\.?\s*$`)
 
 // loggedInAs is the address a sign-in's output says it signed in, "" when
 // it says none.

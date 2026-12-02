@@ -206,7 +206,8 @@ func TestLiveAntigravity(t *testing.T) {
 	}
 	r.home = keyHome
 	r.env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8", HomeEnv + "=" + keyHome,
-		KeyEnv + "=AIzaSyNOT-A-REAL-KEY-socrates-live-test"}
+		// Not shaped like a real key, so that no secret scanner takes it for one.
+		KeyEnv + "=not-a-real-gemini-key-socrates-live-test"}
 	if err := r.start(r.spec("")); err != nil {
 		t.Fatalf("start on a key: %v", err)
 	}

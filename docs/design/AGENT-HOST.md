@@ -1093,7 +1093,9 @@ answer (`⚠ agent executor error: …`, research/10 §6) is taken out of the te
 An RPC error does the same. A limit (`RESOURCE_EXHAUSTED`, quota, 429) is `limited` with
 `resets_at` read from "reset after …". A refused sign-in or key (401, "API key not valid") also
 emits `error{auth}`. Interrupt sends `session/cancel` and ends the turn itself after 15 s
-if agy does not.
+if agy does not. agy's own open questions of the turn are answered "cancel" at once, since they
+hold the prompt. A prompt still unanswered `cancelWait` after that means agy is stuck: it is
+killed, and the host starts it again.
 
 **Questions.** `ask_user` and the chat tools come through Socrates' MCP server `socrates mcp-ask`
 (stdio, `spec.AskCommand` plus the chat tools' environment). agy names them
@@ -1111,7 +1113,10 @@ plan). agy's own commands from `available_commands_update` are in the palette an
 server keeps with the account.
 
 **Park and stop.** Park closes stdin, then SIGTERM, then SIGKILL after a grace period. Stop and
-Release kill the process group.
+Release kill the process group. agy's exit is seen even when something it started still holds
+its output: stdout is a pipe of the adapter's own, closed `drainWait` after the exit. A crash
+leaves the messages queued in the adapter queued, not delivered, and the adapter the host starts
+next sends them. An exit before Start succeeded is only Start's error, not an `Exited`.
 
 **Tests.** `adapter_test.go` against `e2e/fakebin/fakeagy` (an ACP server with scripts per
 message: /tool, /edit, /ask, /question, /permission, /plan, /limit, /quota, /badkey, /auth,
@@ -1720,7 +1725,8 @@ recommended account of an agent is, of its signed-in accounts that have not run 
 one still unused (every window of its reading at 0%, `unused`; of several, the most headroom),
 else the one with the most headroom: what is left of the week per hour until it renews, times what is
 left of the five hours (`headroom`); one with no reading is recommended only when every account
-with one is at its limit.
+with one is at its limit. Antigravity's is the person's first signed-in account in their order,
+whatever its usage (HARNESS-POLICY.md "Antigravity").
 
 **At a limit** (`turn.ended{limited}`): the limit renews when the turn's end says (`resets_at`),
 else when the latest of the account's windows read as used up renews (`limitRenews`, the same time

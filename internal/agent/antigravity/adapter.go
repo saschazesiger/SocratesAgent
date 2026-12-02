@@ -1,3 +1,5 @@
+//go:build !windows
+
 package antigravity
 
 import (
@@ -18,14 +20,7 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
 )
 
-// Harness is the name the adapter is registered under.
-const Harness = "antigravity"
-
 func init() { agent.Register(Harness, func() agent.Adapter { return New() }) }
-
-// Version is what the adapter tells agy it is (clientInfo); main sets it to
-// Socrates' version.
-var Version = "dev"
 
 // The adapter's clock.
 const (
@@ -42,6 +37,9 @@ const (
 	// stopGrace is how long agy has to exit after its stdin closed, and
 	// again after SIGTERM.
 	stopGrace = 5 * time.Second
+	// drainWait is how long agy's output may stay open after it exited
+	// (something it started still holding the pipe) before it is closed.
+	drainWait = 3 * time.Second
 	// maxImage is the largest image sent inline.
 	maxImage = 20 << 20
 )
@@ -58,7 +56,7 @@ const (
 
 // Adapter drives one chat's `agy acp`.
 type Adapter struct {
-	out   agent.Emitter
+	out   *switchEmitter
 	spec  agent.StartSpec
 	bin   string
 	waits agent.Waits
@@ -72,6 +70,8 @@ type Adapter struct {
 	effort  string
 	mode    string
 	ending  bool
+	// started is set once Start has succeeded.
+	started bool
 	version string
 	// options is the session's settings as agy last said them.
 	options []configOption
@@ -89,7 +89,11 @@ type Adapter struct {
 	// replay collects a session/load's history; nil when no load runs.
 	replay *replay
 
+	// prompting is whether a session/prompt waits for its answer, and
+	// promptFor the turn it was sent for (which a cancel that agy did not
+	// answer may have ended already).
 	prompting bool
+	promptFor *turnState
 	turn      *turnState
 	queue     []job
 	// held is the turn the account's limit ended (AGENT-HOST.md §5.3,
@@ -171,7 +175,7 @@ func (a *Adapter) saveState() {
 // Start brings agy up on the chat's session: the one spec.ResumeID names,
 // or a new one.
 func (a *Adapter) Start(ctx context.Context, spec agent.StartSpec, out agent.Emitter) error {
-	a.out, a.spec = out, spec
+	a.out, a.spec = &switchEmitter{base: out}, spec
 	a.model, a.effort = spec.Model, spec.Effort
 	a.held = spec.Held
 	if len(spec.Env) == 0 {
@@ -199,6 +203,9 @@ func (a *Adapter) Start(ctx context.Context, spec agent.StartSpec, out agent.Emi
 		a.stopProcess(true)
 		return err
 	}
+	a.mu.Lock()
+	a.started = true
+	a.mu.Unlock()
 	a.emitInfo()
 	if spec.First != nil {
 		if err := a.Send(ctx, *spec.First); err != nil {
@@ -233,30 +240,53 @@ func (a *Adapter) startProcess(ctx context.Context, geminiDir string) error {
 	if err != nil {
 		return err
 	}
-	stdout, err := cmd.StdoutPipe()
+	// stdout is a pipe of our own rather than StdoutPipe, so that agy's
+	// exit is seen even when something it started still holds the pipe:
+	// the read end is closed drainWait after the exit (as Claude's reap).
+	stdout, stdoutW, err := os.Pipe()
 	if err != nil {
+		_ = stdin.Close()
 		return err
 	}
+	cmd.Stdout = stdoutW
+	// A grandchild holding stderr must not hold Wait either.
+	cmd.WaitDelay = drainWait
 	p := &process{cmd: cmd, stdin: stdin, err: &tail{}, done: make(chan struct{})}
 	cmd.Stderr = p.err
 	if err := a.spawner()(cmd); err != nil {
+		_ = stdout.Close()
+		_ = stdoutW.Close()
 		return fmt.Errorf("antigravity: start %s: %w", a.bin, err)
 	}
+	_ = stdoutW.Close()
 	p.conn = newConn(stdin)
 	a.mu.Lock()
 	a.gen++
 	gen := a.gen
 	a.proc = p
 	a.mu.Unlock()
+	read := make(chan error, 1)
 	go func() {
-		err := p.conn.read(stdout, func(fr *frame) { a.handle(gen, p, fr) })
-		_, _ = io.Copy(io.Discard, stdout)
+		read <- p.conn.read(stdout, func(fr *frame) { a.handle(gen, p, fr) })
+	}()
+	go func() {
 		p.werr = cmd.Wait()
+		var err error
+		select {
+		case err = <-read:
+		case <-time.After(drainWait):
+			_ = stdout.Close()
+			err = <-read
+		}
+		_ = stdout.Close()
 		if err == nil {
 			err = errClosed
 		}
-		p.conn.close(err)
+		// done first: a turn that the closed connection ends must find the
+		// process gone, and leave the queue to the adapter the host starts
+		// next.
 		close(p.done)
+		p.conn.close(err)
 		a.exited(gen, p)
 	}()
 
@@ -305,7 +335,9 @@ func lastWords(p *process) string {
 // waited on it.
 func (a *Adapter) exited(gen int, p *process) {
 	a.mu.Lock()
-	expected := a.ending || a.gen != gen
+	// An exit before Start succeeded is Start's error, and one Park, Stop
+	// or a restart caused is no news.
+	expected := a.ending || a.gen != gen || !a.started
 	t := a.turn
 	if !expected && t != nil {
 		t.failure = "The Antigravity CLI exited" + lastWords(p)
@@ -422,8 +454,11 @@ func (a *Adapter) canResume() bool {
 func (a *Adapter) sessionError(what string, err error, p *process) error {
 	msg := strings.ToLower(err.Error())
 	switch {
-	case strings.Contains(msg, "not found"), strings.Contains(msg, "no such"), strings.Contains(msg, "unknown session"),
-		strings.Contains(msg, "does not exist"), strings.Contains(msg, "invalid session"):
+	// Only words about the session itself: a load that fails on anything
+	// else (a file, an MCP server not found) must not start the chat afresh.
+	case strings.Contains(msg, "session not found"), strings.Contains(msg, "no such session"),
+		strings.Contains(msg, "unknown session"), strings.Contains(msg, "invalid session"),
+		strings.Contains(msg, "conversation not found"):
 		return fmt.Errorf("antigravity: %s: %w: %v", what, agent.ErrConversationNotFound, err)
 	case isAuthError(err):
 		a.out.Emit(agent.Event{Type: agent.TypeError, Code: agent.ErrorAuth,

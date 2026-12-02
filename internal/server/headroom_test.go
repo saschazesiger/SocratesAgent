@@ -96,6 +96,19 @@ func TestRankAccounts(t *testing.T) {
 	if r := recommendAccount(views[:2], "claude", "", now); r != "" {
 		t.Fatalf("an account at its limit was recommended: %q", r)
 	}
+	// Antigravity's is the person's first signed-in account, at its limit
+	// or not: never another Google account because one ran out.
+	agy := []accountView{
+		{ID: "out", Agent: "antigravity", State: "needs_sign_in", Order: 1},
+		{ID: "first", Agent: "antigravity", State: "signed_in", Order: 2, LimitedUntil: now.Add(time.Hour).UnixMilli()},
+		{ID: "fresh", Agent: "antigravity", State: "signed_in", Order: 3, Limits: week(0)},
+	}
+	if r := recommendAccount(agy, "antigravity", "", now); r != "first" {
+		t.Fatalf("antigravity recommended %q", r)
+	}
+	if r := recommendAccount(agy, "antigravity", "first", now); r != "fresh" {
+		t.Fatalf("antigravity past the excluded one: %q", r)
+	}
 }
 
 // An account nobody has used yet comes before every other, however much

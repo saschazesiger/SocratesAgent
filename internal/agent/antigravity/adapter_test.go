@@ -5,9 +5,11 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -530,6 +532,99 @@ func TestRenewsAt(t *testing.T) {
 	} {
 		if got := renewsAt(msg, now); got != want {
 			t.Errorf("%q: %d, want %d", msg, got, want)
+		}
+	}
+}
+
+// TestInterruptAnswersAgysQuestion: an interrupt while agy's own question
+// waits answers it "cancel", so agy stops the turn at once (rather than the
+// adapter ending it after cancelWait), and the next message runs.
+func TestInterruptAnswersAgysQuestion(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/question")
+	eventually(t, 5*time.Second, "the ask", func() bool {
+		_, ok := r.rec.first(agent.TypeAsk, nil)
+		return ok
+	})
+	began := time.Now()
+	if err := r.a.Interrupt(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.waitTurns(1); got[0] != agent.OutcomeInterrupted {
+		t.Fatalf("outcomes %v", got)
+	}
+	if took := time.Since(began); took > 5*time.Second {
+		t.Fatalf("the interrupt took %s", took)
+	}
+	r.send("after the interrupt")
+	if got := r.waitTurns(2); got[1] != agent.OutcomeCompleted {
+		t.Fatalf("outcomes %v", got)
+	}
+}
+
+// TestCrashKeepsTheQueue: when agy dies under a turn, the messages queued
+// behind it stay queued - not delivered, not failed - for the adapter the
+// host starts next.
+func TestCrashKeepsTheQueue(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/question")
+	eventually(t, 5*time.Second, "the ask", func() bool {
+		_, ok := r.rec.first(agent.TypeAsk, nil)
+		return ok
+	})
+	waiting := r.send("queued behind the question")
+	eventually(t, 5*time.Second, "queued", func() bool { return r.messageState(waiting) == agent.MessageQueued })
+	if err := syscall.Kill(-r.a.PID(), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-r.rec.exited:
+		if err == nil {
+			t.Fatal("exited without an error")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the exit was not reported")
+	}
+	if got := r.waitTurns(1); got[0] != agent.OutcomeFailed {
+		t.Fatalf("outcomes %v", got)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if st := r.messageState(waiting); st != agent.MessageQueued || len(r.rec.turns()) != 1 {
+		t.Fatalf("the queued message is %s after the crash, %d turns", st, len(r.rec.turns()))
+	}
+}
+
+// TestFailedStartIsNoExit: a start that fails (agy refusing to initialize)
+// is Start's error alone, not an exit the host would also act on.
+func TestFailedStartIsNoExit(t *testing.T) {
+	r := newRig(t)
+	r.env = append(r.env, "FAKEAGY_INIT_FAIL=1")
+	if err := r.start(r.spec("")); err == nil {
+		t.Fatal("the start did not fail")
+	}
+	select {
+	case err := <-r.rec.exited:
+		t.Fatalf("a failed start reported an exit: %v", err)
+	case <-time.After(time.Second):
+	}
+}
+
+// TestErrorClassifiers: limits and refused sign-ins by their words and their
+// status, not by a number anywhere in an error.
+func TestErrorClassifiers(t *testing.T) {
+	for msg, want := range map[string][2]bool{
+		"Error 429, Message: Resource has been exhausted":           {true, false},
+		"RESOURCE_EXHAUSTED: quota":                                 {true, false},
+		"Error 400, Message: API key not valid., Status: INVALID":   {false, true},
+		"HTTP 401 Unauthorized":                                     {false, true},
+		"Internal error, request id 4291-401-77 failed":             {false, false},
+		"Error 500, Message: backend error 429 times in a log line": {false, false},
+	} {
+		err := errors.New(msg)
+		if isLimitError(err) != want[0] || isAuthError(err) != want[1] {
+			t.Errorf("%q: limit %v auth %v, want %v", msg, isLimitError(err), isAuthError(err), want)
 		}
 	}
 }

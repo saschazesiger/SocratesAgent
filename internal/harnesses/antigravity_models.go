@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -56,9 +57,12 @@ func antigravityModelsOnce(ctx context.Context, bin string, env []string) (Catal
 	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "models")
-	if env != nil {
-		cmd.Env = antigravityCommandEnv(env)
+	if env == nil {
+		// No account yet: the server's own environment, still with agy's
+		// updater off (Socrates' updater moves the binary).
+		env = os.Environ()
 	}
+	cmd.Env = antigravityCommandEnv(env)
 	out, err := cmd.Output()
 	if err != nil {
 		var exit *exec.ExitError
@@ -74,17 +78,22 @@ func antigravityModelsOnce(ctx context.Context, bin string, env []string) (Catal
 // in for an account: the account's, with its folder as HOME, the login read
 // from agy's own file, and no update started by a listing.
 func antigravityCommandEnv(env []string) []string {
-	home := ""
+	home, own := "", ""
 	var out []string
 	for _, kv := range env {
 		k, v, _ := strings.Cut(kv, "=")
 		switch {
 		case k == antigravityHomeEnv:
 			home = v
-		case k == "HOME", k == "DBUS_SESSION_BUS_ADDRESS", strings.HasPrefix(k, "AGY_"), strings.HasPrefix(k, "SOCRATES_"):
+		case k == "HOME":
+			own = v
+		case k == "DBUS_SESSION_BUS_ADDRESS", strings.HasPrefix(k, "AGY_"), strings.HasPrefix(k, "SOCRATES_"):
 		default:
 			out = append(out, kv)
 		}
+	}
+	if home == "" {
+		home = own
 	}
 	if home != "" {
 		out = append(out, "HOME="+home)

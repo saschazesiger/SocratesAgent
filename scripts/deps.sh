@@ -434,7 +434,7 @@ dep_opencode() {
 # so the copy here is the one that runs, and it moves only with this.
 dep_antigravity() {
 	local mode=$1 before after manifest latest url sum platform
-	before=$(first_line "$LOCAL_BIN/agy" --version || true)
+	before=$(first_line env AGY_CLI_DISABLE_AUTO_UPDATE=true "$LOCAL_BIN/agy" --version || true)
 	if [ "$mode" = repair ] && [ -n "$before" ]; then
 		record antigravity "$before" "" current ""
 		return
@@ -461,7 +461,8 @@ dep_antigravity() {
 		return 1
 	fi
 	if [ "$before" != "$latest" ] || ! [ -x "$OPT/antigravity/current/antigravity" ]; then
-		if ! install_versioned antigravity "$latest" "$url" "sha512:$sum" 0 ./antigravity --version; then
+		if ! install_versioned antigravity "$latest" "$url" "sha512:$sum" 0 \
+			env AGY_CLI_DISABLE_AUTO_UPDATE=true ./antigravity --version; then
 			record antigravity "$before" "" failed "could not install $latest"
 			return 1
 		fi
@@ -470,7 +471,7 @@ dep_antigravity() {
 	if ours "$LOCAL_BIN/agy"; then
 		swap_link "$OPT/antigravity/current/antigravity" "$LOCAL_BIN/agy"
 	fi
-	after=$(first_line "$LOCAL_BIN/agy" --version || true)
+	after=$(first_line env AGY_CLI_DISABLE_AUTO_UPDATE=true "$LOCAL_BIN/agy" --version || true)
 	if [ -z "$after" ]; then
 		record antigravity "$before" "" failed "the Antigravity CLI does not run after installing it"
 		return 1

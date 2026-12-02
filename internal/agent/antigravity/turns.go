@@ -1,3 +1,5 @@
+//go:build !windows
+
 package antigravity
 
 import (
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
@@ -114,7 +117,9 @@ func (a *Adapter) Send(ctx context.Context, msg agent.Outgoing) error {
 // next runs the first queued job when the adapter is free for it.
 func (a *Adapter) next() {
 	a.mu.Lock()
-	if a.ending || a.prompting || a.turn != nil || a.held != "" || len(a.queue) == 0 {
+	if a.ending || a.prompting || a.turn != nil || a.held != "" || len(a.queue) == 0 || a.gone() {
+		// With agy gone the queue stays as it is: the messages in it are
+		// not delivered, and the adapter the host starts next sends them.
 		a.mu.Unlock()
 		return
 	}
@@ -126,6 +131,20 @@ func (a *Adapter) next() {
 		} else {
 			a.out.Emit(agent.Event{Type: agent.TypeError, Code: "command_failed", Text: j.display + ": " + err.Error()})
 		}
+	}
+}
+
+// gone reports whether agy's process has ended (or never was). Called with
+// mu held.
+func (a *Adapter) gone() bool {
+	if a.proc == nil {
+		return true
+	}
+	select {
+	case <-a.proc.done:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -149,7 +168,7 @@ func (a *Adapter) runLocked(j job) error {
 	}
 	t := &turnState{id: newTurnID(), user: j.msg.MessageID, answer: newMessageID(), texts: map[string]*strings.Builder{},
 		tools: map[string]*toolPart{}, model: a.model}
-	a.turn, a.prompting = t, true
+	a.turn, a.prompting, a.promptFor = t, true, t
 	var events []agent.Event
 	if j.msg.MessageID != "" {
 		events = append(events, agent.Event{Type: agent.TypeMessageState, MessageID: j.msg.MessageID, State: agent.MessageDelivered})
@@ -175,9 +194,14 @@ func (a *Adapter) prompt(p *process, session string, t *turnState, blocks []cont
 	var res promptResult
 	err := p.conn.call(context.Background(), "session/prompt", promptParams{SessionID: session, Prompt: blocks}, &res)
 	a.mu.Lock()
-	a.prompting = false
+	if a.promptFor == t {
+		a.prompting, a.promptFor = false, nil
+	}
 	if a.turn != t {
+		// The turn was ended already (a cancel agy did not answer in time):
+		// what waited behind it goes now.
 		a.mu.Unlock()
+		go a.next()
 		return
 	}
 	switch {
@@ -301,6 +325,7 @@ func (a *Adapter) endTurnLocked(reason string) {
 		a.held = t.id
 	}
 	a.waits.Withdraw(func(turn, _ string) bool { return turn == t.id })
+	a.cancelAsksLocked(t.id)
 	a.out.Emit(events...)
 }
 
@@ -343,6 +368,9 @@ func (a *Adapter) Interrupt(context.Context) error {
 		return nil
 	}
 	t.cancelled = true
+	// agy's own questions of the turn are answered "cancel": a question
+	// left open would hold the prompt, and with it the cancel.
+	a.cancelAsksLocked(t.id)
 	a.mu.Unlock()
 	a.waits.Withdraw(func(turn, _ string) bool { return turn == t.id })
 	if err := p.conn.notify("session/cancel", sessionOnly{SessionID: session}); err != nil {
@@ -356,8 +384,30 @@ func (a *Adapter) Interrupt(context.Context) error {
 		}
 		a.mu.Unlock()
 		a.next()
+		// A prompt agy still has not answered a while later means agy is
+		// stuck: it is stopped, and the host starts it again, with the
+		// queue (which waits for the prompt meanwhile).
+		time.Sleep(cancelWait)
+		a.mu.Lock()
+		stuck := a.prompting && a.promptFor == t && a.proc == p && !a.ending
+		a.mu.Unlock()
+		if stuck {
+			a.out.Emit(agent.Event{Type: agent.TypeNotice, Code: "agent_restarted",
+				Text: "The Antigravity CLI did not stop the turn, so it was restarted."})
+			killGroup(p, syscall.SIGKILL)
+		}
 	}()
 	return nil
+}
+
+// cancelAsksLocked ends the waits of agy's own questions of a turn, which
+// answers each "cancel" to agy. Called with mu held.
+func (a *Adapter) cancelAsksLocked(turnID string) {
+	for _, q := range a.asks {
+		if q.turn == turnID && q.cancel != nil {
+			q.cancel()
+		}
+	}
 }
 
 // Answer hands an answer to agy's own question that waits for it
@@ -382,6 +432,9 @@ func (a *Adapter) Answer(_ context.Context, askID string, answer json.RawMessage
 
 // pendingAsk is one of agy's questions waiting for the person.
 type pendingAsk struct {
+	// turn is the turn it was asked in, and cancel ends its wait.
+	turn    string
+	cancel  context.CancelFunc
 	payload json.RawMessage
 	// others are the choices whose own words have a field of their own.
 	others map[string]string
@@ -508,13 +561,17 @@ func promptBlocks(text string, attachments []agent.Attachment) ([]contentBlock, 
 func isLimitError(err error) bool {
 	msg := strings.ToLower(err.Error())
 	for _, s := range []string{"quota", "resource_exhausted", "resource exhausted", "rate limit", "rate-limit",
-		"usage limit", "limit reached", "too many requests", "429", "exhausted your", "out of credits"} {
+		"ratelimit", "usage limit", "limit reached", "too many requests", "exhausted your", "out of credits"} {
 		if strings.Contains(msg, s) {
 			return true
 		}
 	}
-	return false
+	return statusCode.MatchString(msg) && statusCode.FindStringSubmatch(msg)[1] == "429"
 }
+
+// statusCode is an HTTP status as Google's errors give it ("Error 429,",
+// "status 429", "code 429", "HTTP 429"), not a number anywhere in the text.
+var statusCode = regexp.MustCompile(`(?:error|status|code|http)[ :=]+(\d{3})\b`)
 
 // resetAfter finds the wait in a quota error ("Your quota will reset after
 // 2h17m58s.", as Google's backend words it).
@@ -538,10 +595,13 @@ func renewsAt(msg string, now time.Time) int64 {
 func isAuthError(err error) bool {
 	msg := strings.ToLower(err.Error())
 	for _, s := range []string{"authentication required", "not authenticated", "unauthenticated", "invalid_grant",
-		"401", "sign in again", "log in again", "login required", "invalid api key", "api key not valid"} {
+		"sign in again", "log in again", "login required", "invalid api key", "api key not valid", "api_key_invalid"} {
 		if strings.Contains(msg, s) {
 			return true
 		}
+	}
+	if m := statusCode.FindStringSubmatch(msg); m != nil {
+		return m[1] == "401"
 	}
 	return false
 }

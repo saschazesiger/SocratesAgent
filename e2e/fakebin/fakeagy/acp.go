@@ -206,6 +206,10 @@ type sessionParams struct {
 func (s *server) request(m rpcMsg) {
 	switch m.Method {
 	case "initialize":
+		if os.Getenv("FAKEAGY_INIT_FAIL") == "1" {
+			s.fail(m.ID, -32603, "the fake was told to fail")
+			return
+		}
 		s.reply(m.ID, map[string]any{
 			"protocolVersion": 1,
 			"agentCapabilities": map[string]any{"loadSession": true,

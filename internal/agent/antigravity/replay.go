@@ -1,8 +1,11 @@
+//go:build !windows
+
 package antigravity
 
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
@@ -78,13 +81,42 @@ func (r *replay) open() *replayTurn {
 
 // into runs fn with the adapter's emitter collecting into the turn's events.
 func (r *replay) into(rt *replayTurn, fn func()) {
-	out := r.a.out
 	c := &collector{}
-	r.a.out = c
-	defer func() { r.a.out = out }()
+	r.a.out.redirect(c)
+	defer r.a.out.redirect(nil)
 	fn()
 	rt.evs = append(rt.evs, c.events...)
 }
+
+// switchEmitter is the adapter's emitter: the host's, or for a moment a
+// replay's collector. The field holding it never changes after Start, so the
+// goroutines that emit without the adapter's lock read it safely.
+type switchEmitter struct {
+	mu   sync.Mutex
+	base agent.Emitter
+	to   agent.Emitter
+}
+
+func (e *switchEmitter) target() agent.Emitter {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.to != nil {
+		return e.to
+	}
+	return e.base
+}
+
+func (e *switchEmitter) redirect(to agent.Emitter) {
+	e.mu.Lock()
+	e.to = to
+	e.mu.Unlock()
+}
+
+func (e *switchEmitter) Emit(events ...agent.Event) { e.target().Emit(events...) }
+func (e *switchEmitter) Delta(messageID, partID, text string) {
+	e.target().Delta(messageID, partID, text)
+}
+func (e *switchEmitter) Exited(err error) { e.target().Exited(err) }
 
 // events is the history: per turn the user message, the turn's start, the
 // answer and its parts, and the turn's end, every part closed.

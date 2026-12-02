@@ -1,3 +1,5 @@
+//go:build !windows
+
 package antigravity
 
 import (
@@ -266,7 +268,7 @@ func (a *Adapter) elicit(p *process, fr *frame) {
 			part = tp.id
 		}
 	}
-	a.asks[ask.AskID] = &pendingAsk{payload: ask.Payload, others: others}
+	a.asks[ask.AskID] = &pendingAsk{turn: turnID, cancel: cancel, payload: ask.Payload, others: others}
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()

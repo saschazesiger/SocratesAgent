@@ -376,7 +376,26 @@ func (h *accountHub) antigravityCLI(a *store.Account) (string, []string, error) 
 // one that is still unused, else the one with the most allowance left for
 // the time until it renews (headroom), and one with no reading - an API key has no windows - only when
 // every account with a reading is at its limit. "" when there is none.
+//
+// For an agent that never moves between subscriptions by itself
+// (Antigravity, accounts.SwitchesAtLimit) it is the person's first signed-in
+// account, whatever its usage: a new chat or a task's next run going to
+// another Google account because one ran into its limit would be the
+// rotation Google's terms forbid. The person picks another one by hand.
 func recommendAccount(views []accountView, agentName, exclude string, now time.Time) string {
+	if !accounts.SwitchesAtLimit(agentName) {
+		best := ""
+		order := 0
+		for _, v := range views {
+			if v.Agent != agentName || v.ID == exclude || v.State != accounts.SignedIn {
+				continue
+			}
+			if best == "" || v.Order < order {
+				best, order = v.ID, v.Order
+			}
+		}
+		return best
+	}
 	for _, v := range rankAccounts(views, agentName, now) {
 		if v.ID == exclude {
 			continue

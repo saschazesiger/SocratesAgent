@@ -293,6 +293,10 @@ different chats may run on different accounts. Socrates never makes such a move 
 - A limit card's "Continue with…" lists only API-key accounts besides the chat's own
   (`accounts.ContinuesAtLimitWith`, `accounts.js` `continuesWith`). The server refuses a continue
   to another Google sign-in with 409.
+- A new chat that names no account, and every run of a recurring task, takes the person's first
+  signed-in Antigravity account in their order, whatever its usage (`recommendAccount`). It never
+  takes the one with the most left, which would move work to another Google account because one
+  ran out.
 - The Accounts card says why, in the Antigravity group.
 
 ## MCP servers of a folder

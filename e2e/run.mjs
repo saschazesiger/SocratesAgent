@@ -16315,7 +16315,7 @@ async function antigravityscenario() {
     const b = (await post('/api/accounts', { agent: 'antigravity', kind: 'subscription', label: 'Google B' })).account;
     await post('/api/accounts/' + b.id + '/signin', {});
     await post('/api/accounts/' + b.id + '/signin/code', { code: '4/0Afake-e2e-code-b' });
-    const key = (await post('/api/accounts', { agent: 'antigravity', kind: 'api_key', label: 'Gemini key', key: 'AIza-e2e-' + 'k'.repeat(20) })).account;
+    const key = (await post('/api/accounts', { agent: 'antigravity', kind: 'api_key', label: 'Gemini key', key: 'gemini-e2e-' + 'k'.repeat(20) })).account;
     let list = await accountsOf(s);
     ok(list.filter((x) => x.agent === 'antigravity' && x.state === 'signed_in').length === 3, 'two Google accounts and a key, all usable',
       list.map((x) => x.label + ':' + x.state).join(','));
@@ -16349,7 +16349,7 @@ async function antigravityscenario() {
     ok(await awaitLog(page, 'Switched from Google A to Gemini key', 20000), 'and with the key the chat goes on', '');
     const after = await awaitChat(s, id, (body) => idle(body) && body.chat.account === key.id, 20000);
     ok(after.chat.account === key.id, 'on the key', JSON.stringify({ account: after.chat.account }));
-    const holding = filesHolding(s.data, 'AIza-e2e-' + 'k'.repeat(20));
+    const holding = filesHolding(s.data, 'gemini-e2e-' + 'k'.repeat(20));
     ok(holding.length === 0, 'and no file holds the key in the clear', holding.join(',') || 'none');
     // The refused code is a 400 the browser logs: no other error.
     const others = unexpected(s.errors, /status of 400 .*\/signin\/code/);
