@@ -1,22 +1,27 @@
 // livesubagents: subagents on any agent (docs/design/SUBAGENTS.md) with the
-// real CLIs, end to end. A server whose Claude Code and Codex accounts are
-// links to signed-in accounts' folders (never copies: a token refresh in a
-// copy would sign the original out) and whose OpenCode account is an
-// OpenRouter key; chats of every agent asked, in the person's words, to have
+// real CLIs, end to end. A server whose Claude Code account is a link to a
+// signed-in account's folder (never a copy: a token refresh in a copy would
+// sign the original out), whose Codex account is a folder of its own with a
+// copy of a signed-in auth.json - never a link to a real CODEX_HOME: a codex
+// killed with the test left its state database's backfill "running" there,
+// and every codex on that account failed to start - and whose OpenCode
+// account is an OpenRouter key; chats of every agent asked, in the person's words, to have
 // a subagent on another agent do a small job in their folder. Each case
 // checks what the agent chose (agent, model), that the subagent's report came
 // back to it once, and that it told its person what the subagent found.
 //
 //	SOCRATES_LIVE_AGENTS=1 SOCRATES_LIVE_CLAUDE_CONFIG=/var/lib/socrates/accounts/<claude> \
-//	SOCRATES_LIVE_CODEX_HOME=/var/lib/socrates/accounts/<codex> \
+//	SOCRATES_LIVE_CODEX_AUTH=/var/lib/socrates/accounts/<codex>/auth.json \
 //	SOCRATES_LIVE_OPENROUTER_KEY=sk-or-… [SOCRATES_LIVE_SUBAGENT_CASES=a,b] node e2e/run.mjs livesubagents
 //
+// Copy auth.json only while its token's refresh is days away (Codex renews
+// it when it is old): a renewal in the copy would sign the original out.
 // Spends tokens: haiku, gpt-6-luna and deepseek-v4-flash for the chats, and
 // whatever model a case asks the subagent to run on.
 
 import { start, setup, ok, wait, scratchDir, shot } from './harness.mjs';
 import { execFileSync } from 'node:child_process';
-import { rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const CODE = 'PELICAN-42';
@@ -77,20 +82,24 @@ export async function livesubagents() {
   };
   const answersOf = (h) => (h.messages || []).filter((m) => m.role === 'assistant')
     .map((m) => (m.parts || []).filter((p) => p.kind === 'text').map((p) => p.text).join(' ')).join('\n');
+  let codexAuthCopy = '';
   const toolsOf = (h) => JSON.stringify((h.messages || []).filter((m) => m.role === 'assistant').map((m) => m.parts || []));
   try {
     await setup(s.page, s.url);
     const claudeConf = process.env.SOCRATES_LIVE_CLAUDE_CONFIG;
-    const codexHome = process.env.SOCRATES_LIVE_CODEX_HOME;
+    const codexAuth = process.env.SOCRATES_LIVE_CODEX_AUTH;
     const orKey = process.env.SOCRATES_LIVE_OPENROUTER_KEY;
-    if (!claudeConf || !codexHome || !orKey) {
-      throw new Error('set SOCRATES_LIVE_CLAUDE_CONFIG, SOCRATES_LIVE_CODEX_HOME and SOCRATES_LIVE_OPENROUTER_KEY');
+    if (!claudeConf || !codexAuth || !orKey) {
+      throw new Error('set SOCRATES_LIVE_CLAUDE_CONFIG, SOCRATES_LIVE_CODEX_AUTH and SOCRATES_LIVE_OPENROUTER_KEY');
     }
     // The accounts come with the first chats that need them.
     await makeChat('claude', { title: 'Claude account', model: 'haiku' });
     await makeChat('codex', { title: 'Codex account', model: 'gpt-6-luna' });
     await link('claude', claudeConf);
-    await link('codex', codexHome);
+    const codexAcct = await accountOf('codex');
+    codexAuthCopy = join(s.data, 'accounts', codexAcct.id, 'auth.json');
+    copyFileSync(codexAuth, codexAuthCopy);
+    chmodSync(codexAuthCopy, 0o600);
     const or = await post('/api/accounts', { agent: 'opencode', kind: 'api_key', label: 'OpenRouter', key: orKey, provider: 'openrouter' });
     ok(or.status() === 201, 'an OpenCode account on an OpenRouter key', String(or.status()));
     // The catalogue learns every agent's models, and the accounts their
@@ -181,6 +190,7 @@ export async function livesubagents() {
     }
   } finally {
     await s.stop();
+    if (codexAuthCopy) rmSync(codexAuthCopy, { force: true });
     rmSync(dir, { recursive: true, force: true });
   }
 }

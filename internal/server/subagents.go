@@ -1082,7 +1082,16 @@ func (sc *subClock) look(ctx context.Context, id string) {
 	}
 	sum := p.summary()
 	if !sum.Asked {
+		// A host that could not be started, or an agent whose CLI did not
+		// start (a sign-in it cannot use, a state it cannot open), says so
+		// soon: it will not take the job up later either.
 		failed := p.hostFailure()
+		if failed == "" && sum.Process == agent.ProcessFailed {
+			_ = p.view(func(proj *agent.Projection) { failed = proj.ProcessDetail })
+			if failed == "" {
+				failed = "Its agent could not be started."
+			}
+		}
 		if age > sc.startLimit || failed != "" && age > sc.hostFailLimit {
 			why := "Its agent did not take up the job."
 			if failed != "" {
