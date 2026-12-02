@@ -2,7 +2,9 @@ package accounts
 
 import (
 	"context"
+	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -122,5 +124,44 @@ func TestLoggedInAs(t *testing.T) {
 		if got := loggedInAs(out); got != want {
 			t.Errorf("%q: %q, want %q", out, got, want)
 		}
+	}
+}
+
+// TestLiveAntigravitySignInPage: the real agy's sign-in, read off the
+// terminal as the card shows it - Google's whole page address, however the
+// terminal wrapped it - then given up. SOCRATES_REAL_AGY=1; no Google login
+// is made.
+func TestLiveAntigravitySignInPage(t *testing.T) {
+	if os.Getenv("SOCRATES_REAL_AGY") != "1" {
+		t.Skip("SOCRATES_REAL_AGY=1 runs the real agy")
+	}
+	bin, err := exec.LookPath("agy")
+	if err != nil {
+		t.Skip("no agy")
+	}
+	data, a, env := agyAccount(t)
+	s := NewSignIns()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	flow, err := s.StartAntigravity(ctx, a.ID, bin, env, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Cancel(a.ID)
+	u, err := url.Parse(flow.URL)
+	if err != nil || u.Host != "accounts.google.com" || flow.State != FlowCode {
+		t.Fatalf("the flow %+v: %v", flow, err)
+	}
+	q := u.Query()
+	for _, key := range []string{"client_id", "code_challenge", "redirect_uri", "scope", "state"} {
+		if q.Get(key) == "" {
+			t.Fatalf("the page address lacks %s: %s", key, flow.URL)
+		}
+	}
+	if !strings.Contains(q.Get("scope"), "openid") || q.Get("redirect_uri") != "https://antigravity.google/oauth-callback" {
+		t.Fatalf("the page address was cut: %s", flow.URL)
+	}
+	if Detect(data, a).SignedIn {
+		t.Fatal("signed in without a code")
 	}
 }
