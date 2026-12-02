@@ -44,7 +44,9 @@ type turnState struct {
 	limited   bool
 	// renews is when the limit that stopped the turn renews, in Unix
 	// seconds, when agy said (0 when not).
-	renews  int64
+	renews int64
+	// compact is set for the turn of /compact, which says nothing itself.
+	compact bool
 	failure string
 	// agentErr is the error agy wrote into the answer instead of failing
 	// the prompt ("⚠ agent executor error: ..."), with what followed it.
@@ -168,6 +170,7 @@ func (a *Adapter) runLocked(j job) error {
 	}
 	t := &turnState{id: newTurnID(), user: j.msg.MessageID, answer: newMessageID(), texts: map[string]*strings.Builder{},
 		tools: map[string]*toolPart{}, model: a.model}
+	t.compact = strings.TrimSpace(j.text) == "/compact"
 	a.turn, a.prompting, a.promptFor = t, true, t
 	var events []agent.Event
 	if j.msg.MessageID != "" {
@@ -296,6 +299,12 @@ func (a *Adapter) endTurnLocked(reason string) {
 	}
 	var events []agent.Event
 	events = append(events, a.closeOpenLocked(t, outcome == agent.OutcomeCompleted)...)
+	if t.compact && outcome == agent.OutcomeCompleted {
+		// agy compacts without a word; the chat says it, as for Codex.
+		content, _ := json.Marshal(map[string]any{"notice": "compacted"})
+		events = append(events, agent.Event{Type: agent.TypePart, MessageID: t.answer, PartID: t.partID(),
+			Kind: agent.PartNotice, State: agent.PartDone, Text: "The conversation was compacted.", Content: content})
+	}
 	for _, id := range t.toolOrder {
 		tp := t.tools[id]
 		if tp.finished() {

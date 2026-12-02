@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
 )
@@ -70,7 +71,7 @@ func TestTurns(t *testing.T) {
 			t.Fatalf("tool part %+v", part)
 		}
 		c := decode[map[string]any](t, part.Content)
-		if c["tool"] != "run_command" || c["command"] != "echo hello" || c["exit_code"] != float64(0) {
+		if c["tool"] != "Command" || c["agy_tool"] != "run_command" || c["command"] != "echo hello" || c["exit_code"] != float64(0) {
 			t.Fatalf("tool content %v", c)
 		}
 	})
@@ -338,9 +339,88 @@ func TestModelAndMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitTurns(3)
-	if got := r.lastText(); got != "The conversation was compacted." {
-		t.Fatalf("text %q", got)
+	// agy compacts without a word: the chat says it.
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		if findPart(p, func(part *agent.Part) bool {
+			return part.Kind == agent.PartNotice && part.Text == "The conversation was compacted."
+		}) == nil {
+			t.Fatal("no notice of the compaction")
+		}
+	})
+}
+
+// TestToolShapes: agy's tools as the chat shows them - a read without its
+// text twice, an edit as a diff relative to the chat's folder, a subagent as
+// an agent, and a plan agy wants reviewed as the plan card.
+func TestToolShapes(t *testing.T) {
+	r := newRig(t)
+	r.mustStart("")
+	r.send("/edit")
+	r.send("/read")
+	r.send("/replace")
+	r.send("/subagent")
+	r.send("/planfile")
+	r.waitTurns(5)
+	var ask agent.Event
+	eventually(t, 5*time.Second, "the plan's ask", func() bool {
+		var ok bool
+		ask, ok = r.rec.first(agent.TypeAsk, nil)
+		return ok
+	})
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		read := findPart(p, func(part *agent.Part) bool { return strings.Contains(string(part.Content), `"agy_tool":"read_file"`) })
+		if read == nil {
+			t.Fatal("no read")
+		}
+		c := decode[map[string]any](t, read.Content)
+		if c["tool"] != "Read" || c["path"] != "notes.txt" || c["result"] != nil || !strings.Contains(read.Text, "line one") {
+			t.Fatalf("read %v %q", c, read.Text)
+		}
+		replace := findPart(p, func(part *agent.Part) bool { return strings.Contains(string(part.Content), `"agy_tool":"edit_file"`) })
+		if replace == nil || replace.Kind != agent.PartDiff || !strings.Contains(string(replace.Content), `"path":"notes.txt"`) ||
+			!strings.Contains(string(replace.Content), "+line ONE") {
+			t.Fatalf("replace %+v", replace)
+		}
+		sub := findPart(p, func(part *agent.Part) bool {
+			return strings.Contains(string(part.Content), `"agy_tool":"invoke_subagent"`)
+		})
+		if sub == nil {
+			t.Fatal("no subagent")
+		}
+		sc := decode[map[string]any](t, sub.Content)
+		if sc["tool"] != "Agent" || sc["summary"] != "Line Counter" {
+			t.Fatalf("subagent %v", sc)
+		}
+		if ag, _ := sc["agent"].(map[string]any); ag["description"] != "Count the lines of notes.txt." {
+			t.Fatalf("subagent agent %v", sc["agent"])
+		}
+		plan := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartPlan })
+		if plan == nil || !strings.Contains(plan.Text, "# Add a README") || !strings.Contains(string(plan.Content), `"ask_id":"`+ask.AskID+`"`) {
+			t.Fatalf("plan %+v", plan)
+		}
+	})
+	if ask.Via != agent.ViaMessage || !strings.Contains(string(ask.Payload), `"kind":"plan"`) ||
+		!strings.Contains(string(ask.Payload), `"plan_file":"implementation_plan.md"`) {
+		t.Fatalf("plan ask %+v %s", ask, ask.Payload)
 	}
+}
+
+// TestLongOutputIsClipped: a read of a huge file keeps 128 KB of it.
+func TestLongOutputIsClipped(t *testing.T) {
+	r := newRig(t)
+	big := strings.Repeat("ü", 200<<10)
+	if err := os.WriteFile(filepath.Join(r.work, "notes.txt"), []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.mustStart("")
+	r.send("/read")
+	r.waitTurns(1)
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		read := findPart(p, func(part *agent.Part) bool { return strings.Contains(string(part.Content), `"agy_tool":"read_file"`) })
+		if read == nil || len(read.Text) > maxToolText+100 || !strings.HasSuffix(read.Text, "more bytes not shown)") || !utf8.ValidString(read.Text) {
+			t.Fatalf("read of %d bytes kept %d", len(big), len(read.Text))
+		}
+	})
 }
 
 // TestSystemPromptAndImages: the guidance reaches agy's system prompt, and

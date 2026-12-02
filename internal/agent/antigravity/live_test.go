@@ -5,9 +5,11 @@ package antigravity
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -308,4 +310,135 @@ func TestLiveAntigravitySwitch(t *testing.T) {
 		t.Fatalf("the second account's answer %q", r2.lastText())
 	}
 	_ = r2.a.Park(context.Background())
+}
+
+// TestLiveAntigravityDurability is the real agy under what a server does to
+// it on a bad day: two chats of one account at once, agy killed in the middle
+// of a turn and the chat resumed, messages queued behind a running turn, and
+// a turn of many tool calls. SOCRATES_REAL_AGY=1 and SOCRATES_REAL_AGY_HOME.
+func TestLiveAntigravityDurability(t *testing.T) {
+	if os.Getenv("SOCRATES_REAL_AGY") != "1" {
+		t.Skip("SOCRATES_REAL_AGY=1 runs the real agy")
+	}
+	home := os.Getenv("SOCRATES_REAL_AGY_HOME")
+	if home == "" || !SignedIn(home) {
+		t.Fatalf("SOCRATES_REAL_AGY_HOME (%q) has no agy login", home)
+	}
+	if err := PrepareHome(home, filepath.Join(filepath.Dir(home), "shared")); err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	newLive := func(chat string) *rig {
+		work := filepath.Join(data, chat)
+		if err := os.MkdirAll(work, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return &rig{t: t, data: filepath.Join(data, chat+"-state"), work: work, home: home,
+			env: []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8", HomeEnv + "=" + home}}
+	}
+	spec := func(r *rig, resume string) agent.StartSpec {
+		s := r.spec(resume)
+		s.ChatID = filepath.Base(r.work)
+		s.Model, s.Effort = "gemini-4-hydrogen", "low"
+		return s
+	}
+	wait := func(r *rig, n int) []string {
+		t.Helper()
+		eventually(t, 4*time.Minute, fmt.Sprintf("%d turns", n), func() bool { return len(r.rec.turns()) >= n })
+		return r.rec.turns()
+	}
+
+	// 1. Two chats of one account at once.
+	a, b := newLive("chat-a"), newLive("chat-b")
+	if err := a.start(spec(a, "")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.start(spec(b, "")); err != nil {
+		t.Fatal(err)
+	}
+	a.send("Remember the word KIWI. Reply OK.")
+	b.send("Remember the word LYCHEE. Reply OK.")
+	if got := wait(a, 1); got[0] != agent.OutcomeCompleted {
+		t.Fatalf("chat a: %v", got)
+	}
+	if got := wait(b, 1); got[0] != agent.OutcomeCompleted {
+		t.Fatalf("chat b: %v", got)
+	}
+
+	// 2. Three messages queued behind a running turn run in order, each
+	// its own turn.
+	a.send("Run the shell command `sleep 8` and then reply FIRST.")
+	a.send("Reply with exactly SECOND.")
+	a.send("Reply with exactly THIRD.")
+	got := wait(a, 4)
+	for i, o := range got[1:4] {
+		if o != agent.OutcomeCompleted {
+			t.Fatalf("queued turn %d: %v", i, got)
+		}
+	}
+	if !strings.Contains(strings.ToUpper(a.lastText()), "THIRD") {
+		t.Fatalf("the last of the queue said %q", a.lastText())
+	}
+
+	// 3. agy killed in the middle of a turn: the turn fails, the exit is
+	// reported, and the chat resumed on a new process remembers.
+	sid := b.conversation()
+	b.send("Run the shell command `sleep 40` and wait for it.")
+	eventually(t, 2*time.Minute, "the sleep running", func() bool {
+		found := false
+		b.rec.view(func(p *agent.Projection, _ []agent.Event) {
+			found = findPart(p, func(part *agent.Part) bool {
+				return part.Kind == agent.PartTool && part.State == agent.PartRunning && strings.Contains(string(part.Content), "sleep 40")
+			}) != nil
+		})
+		return found
+	})
+	if err := syscall.Kill(-b.a.PID(), syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-b.rec.exited:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the kill was not reported")
+	}
+	if got := wait(b, 2); got[1] != agent.OutcomeFailed {
+		t.Fatalf("the killed turn: %v", got)
+	}
+	if err := b.start(spec(b, sid)); err != nil {
+		t.Fatalf("resume after the kill: %v", err)
+	}
+	b.send("Which word did I ask you to remember? Reply with the word only.")
+	if got := wait(b, 1); got[0] != agent.OutcomeCompleted || !strings.Contains(strings.ToUpper(b.lastText()), "LYCHEE") {
+		t.Fatalf("after the kill: %v %q", got, b.lastText())
+	}
+
+	// 4. A turn of many tool calls: every part ends, none stays running.
+	a.send("Create the files one.txt, two.txt and three.txt containing 1, 2 and 3, then run `cat one.txt two.txt three.txt` and `wc -l *.txt`, then reply DONE.")
+	if got := wait(a, 5); got[4] != agent.OutcomeCompleted {
+		t.Fatalf("the long turn: %v", got)
+	}
+	a.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		tools, diffs := 0, 0
+		for _, m := range p.Messages {
+			for _, part := range m.Parts {
+				if part.State == agent.PartRunning || part.State == agent.PartStreaming {
+					t.Errorf("a part still %s after the turn: %s %s", part.State, part.Kind, part.Content)
+				}
+				switch part.Kind {
+				case agent.PartTool:
+					tools++
+				case agent.PartDiff:
+					diffs++
+				}
+			}
+		}
+		if diffs < 3 || tools < 2 {
+			t.Errorf("the long turn: %d diffs, %d tools", diffs, tools)
+		}
+		if u := p.LastTurn.Usage; u == nil || u.Output == 0 {
+			t.Errorf("the long turn's usage %+v", u)
+		}
+	})
+	_ = a.a.Park(context.Background())
+	_ = b.a.Park(context.Background())
 }

@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/askuser"
@@ -335,6 +337,8 @@ func mergeOthers(p *askuser.Payload) map[string]string {
 
 // toolPart is one tool call of the turn as the chat draws it.
 type toolPart struct {
+	// workdir is the chat's folder, which paths are shown relative to.
+	workdir   string
 	id        string
 	callID    string
 	parent    string
@@ -349,9 +353,13 @@ type toolPart struct {
 	exit      *int
 	summary   string
 	diffs     []fileDiff
-	started   time.Time
-	ended     time.Time
-	meta      json.RawMessage
+	// plan is set for a plan agy asks the person to approve, with the ask
+	// it is answered by.
+	plan    bool
+	planAsk string
+	started time.Time
+	ended   time.Time
+	meta    json.RawMessage
 }
 
 // fileDiff is one file an edit changed, as the chat's diff part draws it.
@@ -371,6 +379,10 @@ func (tp *toolPart) finished() bool {
 // files, a tool part otherwise.
 func (tp *toolPart) event(msg string) agent.Event {
 	c := map[string]any{"tool": tp.toolName(), "call_id": tp.callID}
+	if tp.name != "" && tp.name != c["tool"] {
+		// agy's own name, beside the one the chat shows.
+		c["agy_tool"] = tp.name
+	}
 	if tp.title != "" {
 		c["title"] = tp.title
 	}
@@ -381,7 +393,12 @@ func (tp *toolPart) event(msg string) agent.Event {
 		c["input"] = tp.input
 	}
 	if len(tp.output) > 0 && string(tp.output) != "null" {
-		c["result"] = tp.output
+		// A result that is only the text the part already carries (a file
+		// read, a command's output) is not kept twice.
+		var plain string
+		if json.Unmarshal(tp.output, &plain) != nil || strings.TrimSpace(plain) != strings.TrimSpace(tp.text) {
+			c["result"] = clipJSON(tp.output)
+		}
 	}
 	if len(tp.locations) > 0 && string(tp.locations) != "null" && string(tp.locations) != "[]" {
 		c["locations"] = tp.locations
@@ -389,7 +406,23 @@ func (tp *toolPart) event(msg string) agent.Event {
 			Path string `json:"path"`
 		}
 		if json.Unmarshal(tp.locations, &locs) == nil && len(locs) > 0 && locs[0].Path != "" {
-			c["path"] = locs[0].Path
+			c["path"] = shownPath(locs[0].Path, tp.workdir)
+		}
+	}
+	switch tp.name {
+	case "invoke_subagent":
+		// One of agy's own subagents: its role, and what it was asked.
+		role, prompt := inputString(tp.input, "Role"), inputString(tp.input, "Prompt")
+		if role == "" {
+			role = inputString(tp.input, "TypeName")
+		}
+		c["agent"] = map[string]string{"label": role, "description": firstLine(prompt)}
+		if tp.summary == "" {
+			tp.summary = role
+		}
+	case "search_web":
+		if q := inputString(tp.input, "query"); q != "" && tp.summary == "" {
+			tp.summary = q
 		}
 	}
 	if !tp.started.IsZero() {
@@ -408,18 +441,65 @@ func (tp *toolPart) event(msg string) agent.Event {
 		c["exit_code"] = *tp.exit
 	}
 	kind := agent.PartTool
-	if len(tp.diffs) > 0 {
+	switch {
+	case tp.plan:
+		kind = agent.PartPlan
+		c["tool"] = "Plan"
+		c["plan"] = map[string]string{"ask_id": tp.planAsk, "decision": "pending"}
+	case len(tp.diffs) > 0:
 		kind = agent.PartDiff
 		c["files"] = tp.diffs
 	}
 	content, _ := json.Marshal(c)
 	return agent.Event{Type: agent.TypePart, MessageID: msg, PartID: tp.id, ParentPartID: tp.parent, Kind: kind,
-		State: tp.state, Text: tp.text, Content: content}
+		State: tp.state, Text: clipText(tp.text), Content: content}
+}
+
+// maxToolText is the most of a call's output a part keeps: a file read or a
+// command can print megabytes, which the chat would carry in its journal
+// and draw on a phone. The agent has the whole of it.
+const maxToolText = 128 << 10
+
+// clipText is s cut to maxToolText on a rune boundary, saying so.
+func clipText(s string) string {
+	if len(s) <= maxToolText {
+		return s
+	}
+	cut := maxToolText
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + fmt.Sprintf("\n… (%d more bytes not shown)", len(s)-cut)
+}
+
+// clipJSON is a raw result, or a short note when it is too long to keep.
+func clipJSON(raw json.RawMessage) json.RawMessage {
+	if len(raw) <= maxToolText {
+		return raw
+	}
+	note, _ := json.Marshal(fmt.Sprintf("(%d bytes, not shown)", len(raw)))
+	return note
+}
+
+// brainDir is the part of a path inside agy's own folder for what it keeps
+// beside a conversation (its plans and other artifacts).
+const brainDir = "/" + appDir + "/brain/"
+
+// shownPath is a path as the chat shows it: relative to the chat's folder,
+// and an artifact agy keeps in its own folder by its name alone.
+func shownPath(path, workdir string) string {
+	if strings.Contains(path, brainDir) {
+		return filepath.Base(path)
+	}
+	return relPath(path, workdir)
 }
 
 // toolName is what the call is called: agy's own tool name where it says
 // one, else its kind.
 func (tp *toolPart) toolName() string {
+	if shown, ok := toolNames[tp.name]; ok {
+		return shown
+	}
 	if tp.name != "" {
 		return tp.name
 	}
@@ -447,6 +527,38 @@ func (tp *toolPart) toolName() string {
 		return firstLine(tp.title)
 	}
 	return "Tool"
+}
+
+// wantsFeedback reports whether a call writes an artifact agy asks the
+// person to review before it goes on (ArtifactMetadata.RequestFeedback: the
+// implementation plan of plan mode).
+func wantsFeedback(input json.RawMessage) bool {
+	var in struct {
+		Meta struct {
+			RequestFeedback bool `json:"RequestFeedback"`
+		} `json:"ArtifactMetadata"`
+	}
+	return json.Unmarshal(input, &in) == nil && in.Meta.RequestFeedback
+}
+
+// toolNames are agy's tools (1.5.22) by the names the chat shows for the
+// same tools of the other agents, so that a read is a read and a subagent an
+// agent whichever CLI ran it. Tools of MCP servers keep agy's name
+// (mcp_<server>_<tool>), which is how the chat knows ask_user.
+var toolNames = map[string]string{
+	"read_file":       "Read",
+	"view_file":       "Read",
+	"edit_file":       "Edit",
+	"replace_file":    "Edit",
+	"write_file":      "Write",
+	"run_command":     "Command",
+	"search_web":      "WebSearch",
+	"read_url":        "WebFetch",
+	"list_dir":        "List",
+	"grep_search":     "Grep",
+	"find_by_name":    "Glob",
+	"invoke_subagent": "Agent",
+	"ask_question":    "Question",
 }
 
 // command is the command line of a call that runs one.
@@ -478,7 +590,8 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 	tp := t.tools[u.ToolCallID]
 	if tp == nil {
 		a.out.Emit(a.closeOpenLocked(t, true)...)
-		tp = &toolPart{id: t.answer + "_" + safeID(u.ToolCallID), callID: u.ToolCallID, state: agent.PartRunning, started: time.Now()}
+		tp = &toolPart{workdir: a.spec.Workdir, id: t.answer + "_" + safeID(u.ToolCallID), callID: u.ToolCallID,
+			state: agent.PartRunning, started: time.Now()}
 		t.tools[u.ToolCallID] = tp
 		t.toolOrder = append(t.toolOrder, u.ToolCallID)
 	}
@@ -554,7 +667,7 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 					// A file written whole comes without its old text: it
 					// is new unless the call said it may overwrite one.
 					created := c.OldText == nil && !inputBool(tp.input, "Overwrite")
-					patch := unifiedDiff(relPath(c.Path, a.spec.Workdir), old, c.NewText, c.OldText == nil, false)
+					patch := unifiedDiff(shownPath(c.Path, a.spec.Workdir), old, c.NewText, c.OldText == nil, false)
 					add, del := diffStat(patch)
 					status := "modified"
 					if created {
@@ -562,7 +675,7 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 					} else if c.OldText == nil {
 						status = ""
 					}
-					diffs = append(diffs, fileDiff{Path: c.Path, Patch: patch, Additions: add, Deletions: del, Status: status})
+					diffs = append(diffs, fileDiff{Path: shownPath(c.Path, a.spec.Workdir), Patch: patch, Additions: add, Deletions: del, Status: status})
 				}
 			}
 			if text.Len() > 0 {
@@ -580,6 +693,21 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 		tp.state, tp.ended = agent.PartError, time.Now()
 	case "in_progress", "pending":
 		tp.state = agent.PartRunning
+	}
+	if !tp.plan && tp.finished() && tp.state == agent.PartDone && wantsFeedback(tp.input) {
+		// A plan agy wrote for the person to approve (plan mode): the plan
+		// card, answered with Approve or Keep planning as the next message.
+		tp.plan = true
+		tp.planAsk = "plan_" + tp.id
+		tp.text = inputString(tp.input, "Content")
+		a.out.Emit(tp.event(t.answer))
+		if a.turn == t {
+			payload, _ := json.Marshal(map[string]any{"kind": "plan", "title": "Plan", "plan": tp.text,
+				"plan_file": shownPath(inputString(tp.input, "Path"), a.spec.Workdir), "part_id": tp.id,
+				"options": []string{"approve", "keep_planning"}})
+			a.out.Emit(agent.Event{Type: agent.TypeAsk, AskID: tp.planAsk, TurnID: t.id, Via: agent.ViaMessage, Payload: payload})
+		}
+		return
 	}
 	a.out.Emit(tp.event(t.answer))
 	if len(images) > 0 && tp.finished() {

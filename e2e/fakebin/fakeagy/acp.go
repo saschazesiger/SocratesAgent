@@ -502,6 +502,55 @@ func (t *turn) play(text string, extras []string) (string, string) {
 		t.toolUpdate(map[string]any{"toolCallId": id, "status": "completed",
 			"content": []map[string]any{{"type": "diff", "path": file, "oldText": oldText, "newText": newText}}})
 		t.say("Edited notes.txt.")
+	case "/read":
+		// read_file as agy 1.5.22 sends it: the file's text twice, as the
+		// raw output and as the content.
+		file := filepath.Join(t.sess.CWD, "notes.txt")
+		body, err := os.ReadFile(file)
+		text := string(body)
+		if err != nil {
+			text = "File not found"
+		}
+		id := t.callID()
+		t.tool(map[string]any{"toolCallId": id, "name": "read_file", "title": "File notes.txt", "kind": "read", "status": "in_progress",
+			"args": map[string]any{"Path": file}, "locations": []map[string]any{{"path": file}}})
+		t.toolUpdate(map[string]any{"toolCallId": id, "name": "read_file", "status": "completed", "rawOutput": text,
+			"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": text}}}})
+		t.say("Read notes.txt.")
+	case "/replace":
+		// edit_file: a target replaced, with the old and the new text.
+		file := filepath.Join(t.sess.CWD, "notes.txt")
+		old, _ := os.ReadFile(file)
+		newText := strings.Replace(string(old), "one", "ONE", 1)
+		_ = os.WriteFile(file, []byte(newText), 0o644)
+		id := t.callID()
+		t.tool(map[string]any{"toolCallId": id, "name": "edit_file", "title": "File notes.txt", "kind": "edit", "status": "in_progress",
+			"args": map[string]any{"Path": file, "Target": "one", "Replacement": "ONE"}, "locations": []map[string]any{{"path": file}}})
+		t.toolUpdate(map[string]any{"toolCallId": id, "name": "edit_file", "status": "completed", "rawOutput": map[string]any{},
+			"content": []map[string]any{{"type": "diff", "path": file, "oldText": string(old), "newText": newText}}})
+		t.say("Replaced it.")
+	case "/subagent":
+		id := t.callID()
+		args := map[string]any{"Role": "Line Counter", "TypeName": "research", "Prompt": "Count the lines of notes.txt.\nReport the number."}
+		t.tool(map[string]any{"toolCallId": id, "name": "invoke_subagent", "title": "Run invoke_subagent", "kind": "other", "status": "in_progress", "args": args})
+		t.toolUpdate(map[string]any{"toolCallId": id, "name": "invoke_subagent", "status": "completed", "args": args})
+		t.say("The subagent counted 2 lines.")
+	case "/planfile":
+		// Plan mode: the implementation plan written into agy's own folder
+		// for the person to review.
+		dir := filepath.Join(t.s.geminiDir, "antigravity-cli", "brain", t.sess.ID)
+		_ = os.MkdirAll(dir, 0o700)
+		file := filepath.Join(dir, "implementation_plan.md")
+		plan := "# Add a README\n\n1. Write README.md.\n2. Link it from the docs.\n"
+		_ = os.WriteFile(file, []byte(plan), 0o600)
+		id := t.callID()
+		args := map[string]any{"Path": file, "Content": plan, "Overwrite": true,
+			"ArtifactMetadata": map[string]any{"RequestFeedback": true, "Summary": "A plan to add a README"}}
+		t.tool(map[string]any{"toolCallId": id, "name": "write_file", "title": "File implementation_plan.md", "kind": "edit", "status": "in_progress",
+			"args": args, "locations": []map[string]any{{"path": file}}})
+		t.toolUpdate(map[string]any{"toolCallId": id, "name": "write_file", "status": "completed", "args": args,
+			"content": []map[string]any{{"type": "diff", "path": file, "newText": plan}}})
+		t.say("I've written a plan. Reply to approve it.")
 	case "/ask", "/chats", "/questions":
 		c := t.sess.mcp["socrates"]
 		if c == nil {
@@ -600,7 +649,7 @@ func (t *turn) play(text string, extras []string) (string, string) {
 	case "/note":
 		t.say("prompt: " + t.user)
 	case "/compact":
-		t.say("The conversation was compacted.")
+		// agy 1.5.22 compacts without a word.
 	case "/image":
 		t.s.update(t.sess.ID, map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "image",
 			"mimeType": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}})
