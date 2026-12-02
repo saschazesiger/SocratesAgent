@@ -115,8 +115,8 @@ func TestAntigravityUsageIsRead(t *testing.T) {
 func TestLoggedInAs(t *testing.T) {
 	for out, want := range map[string]string{
 		"Open this link...\r\nThen paste...: \r\nLogged in as someone@gmail.com.\r\n": "someone@gmail.com",
-		"\x1b[32mLogged in as a.b@example.org\x1b[0m\n":                                "a.b@example.org",
-		"Login failed: rejected\n":                                                      "",
+		"\x1b[32mLogged in as a.b@example.org\x1b[0m\n":                               "a.b@example.org",
+		"Login failed: rejected\n":                                                    "",
 	} {
 		if got := loggedInAs(out); got != want {
 			t.Errorf("%q: %q, want %q", out, got, want)
