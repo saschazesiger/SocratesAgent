@@ -46,10 +46,10 @@ type turnState struct {
 	// agentErr is the error agy wrote into the answer instead of failing
 	// the prompt ("⚠ agent executor error: ..."), with what followed it.
 	agentErr strings.Builder
-	usage   agent.Usage
-	cost    float64
-	model   string
-	ended   bool
+	usage    agent.Usage
+	cost     float64
+	model    string
+	ended    bool
 }
 
 func newTurnID() string { return "t_" + randomHex(8) }
