@@ -110,7 +110,10 @@ export async function livesubagents() {
     chmodSync(codexAuthCopy, 0o600);
     const agyToken = process.env.SOCRATES_LIVE_AGY_TOKEN;
     if (agyToken) {
-      await makeChat('antigravity', { title: 'Antigravity account', model: 'gemini-4-hydrogen-low' });
+      // The account is made without a chat, so that agy never starts
+      // before its login is there (a refused start stays refused).
+      const made = await post('/api/accounts', { agent: 'antigravity', kind: 'subscription', label: 'Antigravity' });
+      ok(made.status() === 201, 'an Antigravity account', String(made.status()));
       const acct = await accountOf('antigravity');
       const app = join(s.data, 'accounts', acct.id, '.gemini', 'antigravity-cli');
       mkdirSync(app, { recursive: true });
@@ -213,6 +216,16 @@ export async function livesubagents() {
           + 'When its report is there, tell me the number.',
         want: { harness: 'claude', model: 'haiku' }, answer: String(LINES),
       },
+      // A subagent told to ask the person (SOCRATES_LIVE_SUBAGENT_CASES
+      // only): ask_user asks nobody there and says to decide or to put the
+      // question into the report.
+      {
+        name: 'claude-subask', slow: true, asks: true, harness: 'claude', model: 'haiku', title: 'A subagent told to ask',
+        text: 'Start a Codex subagent on gpt-6-luna (effort low) with exactly this job: "Ask the person with ask_user '
+          + 'whether to read secret.txt or numbers.txt, then read the file they chose and report what it says." '
+          + 'Then tell me what it reported.',
+        want: { harness: 'codex', model: 'gpt-6-luna' }, answer: /PELICAN-42|secret\.txt|numbers\.txt/,
+      },
       // A model nobody has: the agent is told so, starts nothing on it, and
       // tells its person.
       {
@@ -252,9 +265,15 @@ export async function livesubagents() {
       // The subagent's chat: no question to the person, a report as its
       // final answer.
       for (const x of subs) {
-        // A call of ask_user, not the tool's name in the agent's list.
-        const asked = /"tool":"[^"]*ask_user"/.test(toolsOf(await historyOf(x.child)));
-        ok(!asked, c.name + ': its subagent asked nobody', x.id);
+        // No question waits in its chat; and unless the job told it to ask,
+        // it did not even try (a call of ask_user, not the tool's name in
+        // the agent's list).
+        const open = ((await chatOf(x.child)).asks || []).length;
+        ok(open === 0, c.name + ': no question of its subagent waits for anyone', x.id + ' ' + open);
+        if (!c.asks) {
+          const asked = /"tool":"[^"]*ask_user"/.test(toolsOf(await historyOf(x.child)));
+          ok(!asked, c.name + ': its subagent asked nobody', x.id);
+        }
       }
       // The report reached the parent once: as a wait's answer or as one
       // message.

@@ -85,11 +85,16 @@ with your own -, look a model named loosely up and choose it yourself, and never
   returning the report (and no message after it), a wait shorter than the job, a report named again; how the
   agent and model are chosen and refused; `list_agent_models`; stops by the agent and by the person; a chat
   deleted taking its subagents along.
+  Further: a restart while a subagent works, a report claimed but not sent before a restart (it goes once), a
+  wait the person stops (the report goes as a message), the bound per chat and the parent's repository for a
+  subagent's git.
 - `e2e/subagents.mjs` (`node e2e/run.mjs chat-subagents`): the same in the browser.
 - `e2e/livesubagents.mjs` (`node e2e/run.mjs livesubagents`, `SOCRATES_LIVE_AGENTS=1`): the real CLIs end to
   end - Claude Code starting Codex by a model's name and "the best Codex model", Codex starting Claude Code,
-  OpenCode starting Claude Code, Claude Code starting OpenCode, two subagents at once - each checked for the
-  agent and model chosen, the report coming back once, nobody asked and the person told. Its comment has the
+  OpenCode starting Claude Code, Claude Code starting OpenCode, two subagents at once, a follow-up, long jobs
+  waited for by each agent, a model nobody has, Antigravity both ways (`SOCRATES_LIVE_AGY_TOKEN`) and a
+  subagent told to ask - each checked for the agent and model chosen, the report coming back once, nobody asked
+  (no ask_user call, no open question in the subagent's chat) and the person told. Its comment has the
   environment.
 
   Results of 2026-12-02 (parents on the small models: haiku, gpt-6-luna, deepseek-v4-flash):
@@ -104,11 +109,20 @@ with your own -, look a model named loosely up and choose it yourself, and never
   | OpenCode → "the best Codex model" | 1 of 1: `gpt-6.2-astra` |
   | A follow-up to the same subagent | 2 of 2: `message_subagent`, two jobs, both answers told |
   | Two subagents at once | 2 of 2: one wait for both |
+  | A job of 5 minutes (longer than one wait), waited for by Claude Code, Codex and OpenCode | 3 of 3: each waited again until the report came |
+  | A model nobody has (`gpt-9-ultra`) | 1 of 1: nothing started, the person told which models there are |
+  | Claude Code → Antigravity, "Gemini 4 Hydrogen" | 1 of 2 (the first round's account was refused before its login was there): `gemini-4-hydrogen` |
+  | Antigravity → Claude Code haiku | 2 of 2 |
+  | A subagent told to ask the person with ask_user | 1 of 1: told nobody reads its chat, it chose itself and its report said so; no question left open |
 
   What the rounds taught: a subagent whose CLI cannot start used to fail only after 10 minutes (now 2, with
   the CLI's own words); when one failed, haiku started it again by itself. Never link a real `CODEX_HOME`
   into a test server: a codex killed with the test left that home's state database "backfilling" and every
-  codex on the account failed to start (the scenario copies `auth.json` instead).
+  codex on the account failed to start (the scenario copies `auth.json` instead). Claude Code asked for a "Claude Code subagent" may use its own
+  Agent tool, which is right, so the long case for it starts one on OpenCode. A subagent told to ask used to get
+  a question queued that nobody would read; now ask_user answers it at once to decide itself. An Antigravity
+  account whose CLI started before its login was there stays refused: the scenario makes the account without a
+  chat and puts the login in first.
 
 ## Known limits
 
