@@ -247,7 +247,7 @@ func (s *Server) subHarnessesAll(own string, wait bool) (ready, signedOut []cata
 	}
 	settings := s.Settings()
 	accts, _ := s.store.ListAccounts()
-	for _, a := range snap.Agents {
+	for _, a := range withFakeAgent(snap.Agents) {
 		if checkChatHarness(a.ID, settings) != nil || !a.Installed {
 			continue
 		}
@@ -289,11 +289,27 @@ func (s *Server) subagentHarnesses(own string) []chattools.SubagentHarness {
 	return out
 }
 
+// withFakeAgent is the catalogue's agents with the scripted agent of the
+// tests when it is switched on and not among them, as the page offers it
+// (answerCatalog): it has no CLI to probe.
+func withFakeAgent(list []catalog.Agent) []catalog.Agent {
+	if _, ok := agent.Lookup(agent.FakeHarness); !ok {
+		return list
+	}
+	for _, a := range list {
+		if a.ID == agent.FakeHarness {
+			return list
+		}
+	}
+	return append(append([]catalog.Agent(nil), list...), fakeCatalogEntry())
+}
+
 // harnessLabel is an agent's name ("Codex"), its id when the catalogue does
 // not know it.
 func (s *Server) harnessLabel(id string) string {
 	if s.catalog != nil {
 		if snap, ok := s.catalog.Cached(); ok {
+			snap.Agents = withFakeAgent(snap.Agents)
 			if a, found := snap.Agent(id); found && a.Label != "" {
 				return a.Label
 			}
