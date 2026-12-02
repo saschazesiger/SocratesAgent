@@ -4378,8 +4378,17 @@ async function accountsagents() {
       factsLine(facts));
     await page.click('dialog.so-info-dialog .ds-dialog__actions .ds-btn');
     await page.waitForSelector('dialog.so-info-dialog', { state: 'detached', timeout: 5000 });
-    const refused = await s.context.request.delete(s.url + '/api/accounts/' + home.id);
-    ok(refused.status() === 409, 'an account a chat runs on cannot be deleted', String(refused.status()));
+    // Deleted, the account leaves its chat without one (REBUILD.md §4.5),
+    // which takes no message until another is chosen.
+    const deleted = await s.context.request.delete(s.url + '/api/accounts/' + home.id);
+    ok(deleted.status() === 200, 'an account a chat runs on is deleted', String(deleted.status()));
+    const without = await sessionRow(s, id);
+    ok(without.options && !without.options.account && without.options.account_removed === 'Home',
+      'and the chat is left without an account', JSON.stringify(without.options));
+    const unsent = await s.context.request.post(s.url + '/api/chats/' + id + '/messages', { data: { client_id: 'e2e-no-account', text: 'hello' } });
+    const unsentBody = await unsent.json().catch(() => ({}));
+    ok(unsent.status() === 409 && unsentBody.code === 'no_account', 'which takes no message until one is chosen',
+      unsent.status() + ' ' + (unsentBody.error || ''));
 
     // Codex: the key is signed in by codex itself, into the account's home,
     // and the chat's codex runs in that home.
