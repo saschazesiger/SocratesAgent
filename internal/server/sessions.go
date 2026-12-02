@@ -114,6 +114,9 @@ type sessionView struct {
 	// Recurring is the recurring tasks the chat made (tasks.go), in their
 	// list view; none, nothing.
 	Recurring []taskView `json:"recurring,omitempty"`
+	// Subagents is the subagents the chat's agent started (subagents.go),
+	// oldest first; none, nothing.
+	Subagents []subagentView `json:"subagents,omitempty"`
 }
 
 func (s *Server) view(row *store.Session) sessionView {
@@ -127,6 +130,7 @@ func (s *Server) view(row *store.Session) sessionView {
 	if row.IsChat() {
 		if rows, err := s.store.ListSessions(); err == nil {
 			v.Recurring = s.tasksByChat(rows)[row.ID]
+			v.Subagents = s.subagentsByChat(rows)[row.ID]
 		}
 	}
 	return v
@@ -173,10 +177,12 @@ func (s *Server) views(rows []store.Session) []sessionView {
 		log.Printf("sessions: could not read the drafts: %v", err)
 	}
 	tasks := s.tasksByChat(rows)
+	subs := s.subagentsByChat(rows)
 	out := make([]sessionView, 0, len(rows))
 	for i := range rows {
 		v := s.viewWith(&rows[i], drafts)
 		v.Recurring = tasks[rows[i].ID]
+		v.Subagents = subs[rows[i].ID]
 		out = append(out, v)
 	}
 	return out

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/claude"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/codex"
@@ -26,7 +27,7 @@ func Prepare(dataDir string, a *store.Account) error {
 		return prepareOpenCode(dataDir, a.ID)
 	case Antigravity:
 		return antigravity.PrepareHome(dir, SharedFolder(dataDir, Antigravity))
-	case Fake:
+	case Fake, agent.FakeOtherHarness:
 		return os.MkdirAll(dir, 0o700)
 	}
 	return fmt.Errorf("%q has no accounts", a.Agent)

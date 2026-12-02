@@ -563,12 +563,19 @@ func (p *chatPeer) launch(ctx context.Context) error {
 		spec.ChatTools.MCP = p.hub.srv.mcpOffers(row, spec.MCPChoices)
 		// A chat makes recurring tasks; a run of one posts its updates
 		// and ends it (tasks.go).
+		// A subagent has no chat tool; every other chat starts subagents
+		// (subagents.go).
 		if run := taskOfRow(row); run != nil {
 			spec.ChatTools.MCP = nil
 			spec.ChatTools.Run = p.hub.srv.runTools(run)
+		} else if sub := subOfRow(row); sub != nil {
+			spec.ChatTools.MCP = nil
+			spec.ChatTools.Sub = p.hub.srv.subTools(sub)
 		} else {
 			spec.ChatTools.Tasks = true
 			spec.ChatTools.Models = p.hub.srv.toolModels(row.Harness)
+			spec.ChatTools.Subagents = true
+			spec.ChatTools.Harnesses = p.hub.srv.subagentHarnesses(row.Harness)
 		}
 	} else {
 		log.Printf("chats: %s: no chat tools: %v", p.id, err)
@@ -1219,9 +1226,10 @@ func (s *Server) sendMessage(ctx context.Context, p *chatPeer, m *chatMessageBod
 	s.manager.MarkRead(p.id)
 	if row, err := s.store.GetSession(p.id); err == nil {
 		if row.Status == store.StatusDone {
-			// A run of a recurring task stays out of everyone's way.
+			// A run of a recurring task or a subagent stays out of
+			// everyone's way.
 			status := store.StatusInProgress
-			if taskOfRow(row) != nil {
+			if unattended(row) {
 				status = store.StatusBackground
 			}
 			if err := s.store.SetSessionStatus(p.id, status); err != nil {

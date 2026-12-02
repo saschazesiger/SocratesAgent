@@ -783,6 +783,13 @@ func (s *Server) handleRepoBranches(w http.ResponseWriter, r *http.Request) {
 // remote (REPOS.md §5.2).
 func (t *chatToolServer) credential(ctx context.Context, row *store.Session, args json.RawMessage) chattools.Response {
 	s := t.srv
+	// A subagent works in the worktree of the chat that started it, with
+	// that chat's credentials.
+	if sub := subOfRow(row); sub != nil && row.Repo == "" {
+		if parent, err := s.store.GetSession(sub.Parent); err == nil {
+			row = parent
+		}
+	}
 	if row.Repo == "" {
 		return chattools.Response{Text: "This chat works in no GitHub repository.", Error: true}
 	}

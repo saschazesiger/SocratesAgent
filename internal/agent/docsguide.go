@@ -33,9 +33,9 @@ const DocsGuidance = "Linking Markdown files: every time you mention a Markdown 
 	"as a Markdown image with its absolute path, e.g. ![The login page](/tmp/login.png) (PNG, JPEG, GIF or WebP). " +
 	"Socrates draws it small there and the person opens it large with a click, to zoom in and move around. An image a tool returns (a browser's screenshot) is shown by itself."
 
-// RunOfTask is whether the chat is a run of a recurring task
-// (chattools.Endpoint.Run): it asks nobody and nobody reads it, so its
+// RunOfTask is whether the chat is a run of a recurring task or a subagent
+// (chattools.Endpoint.Unattended): it asks nobody and nobody reads it, so its
 // instructions leave out how to ask the person, the pages folder and how to
 // link a file, which only a person reading the chat needs. Claude Code and
 // OpenCode leave them out; Codex keeps them (codex/adapter.go startThread).
-func RunOfTask(spec StartSpec) bool { return spec.ChatTools.Usable() && spec.ChatTools.Run != nil }
+func RunOfTask(spec StartSpec) bool { return spec.ChatTools.Usable() && spec.ChatTools.Unattended() }

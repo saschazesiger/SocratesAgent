@@ -1381,53 +1381,7 @@ func (s *Server) taskModel(harness, want, effort string) (string, string, error)
 	if len(models) == 0 {
 		return want, effort, nil
 	}
-	var found *harnesses.Model
-	lower := strings.ToLower(want)
-	for i := range models {
-		if strings.EqualFold(models[i].ID, want) {
-			found = &models[i]
-			break
-		}
-	}
-	if found == nil {
-		for i := range models {
-			if strings.EqualFold(models[i].Label, want) {
-				found = &models[i]
-				break
-			}
-		}
-	}
-	if found == nil {
-		// A name that is part of exactly one model's ("opus 1m", "flash").
-		var hits []*harnesses.Model
-		for i := range models {
-			if lower != "" && (strings.Contains(strings.ToLower(models[i].ID), lower) || strings.Contains(strings.ToLower(models[i].Label), lower)) {
-				hits = append(hits, &models[i])
-			}
-		}
-		if len(hits) == 1 {
-			found = hits[0]
-		}
-	}
-	if found == nil {
-		// A full id that names exactly one model's id among its words: the
-		// claude-haiku-5-5 an agent knows its models by is the list's haiku.
-		dashed := func(v string) string {
-			return "-" + strings.Join(strings.FieldsFunc(strings.ToLower(v), func(r rune) bool {
-				return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-			}), "-") + "-"
-		}
-		in := dashed(want)
-		var hits []*harnesses.Model
-		for i := range models {
-			if id := dashed(models[i].ID); len(id) >= 5 && strings.Contains(in, id) {
-				hits = append(hits, &models[i])
-			}
-		}
-		if len(hits) == 1 {
-			found = hits[0]
-		}
-	}
+	found, _ := findModel(models, want)
 	if found == nil {
 		var ids []string
 		for i, m := range models {
@@ -1448,6 +1402,75 @@ func (s *Server) taskModel(harness, want, effort string) (string, string, error)
 		effort = ""
 	}
 	return found.ID, effort, nil
+}
+
+// findModel is the model of models that want names: by its id or its name
+// ("Sonnet"), else by a word only one model has ("opus 1m", "flash"), else by
+// a full id whose words contain exactly one listed id (the claude-haiku-5-5
+// an agent knows its models by is the list's haiku). exact says it was its id
+// or its name; nil when none or more than one fits.
+func findModel(models []harnesses.Model, want string) (*harnesses.Model, bool) {
+	want = strings.TrimSpace(want)
+	var found *harnesses.Model
+	lower := strings.ToLower(want)
+	if want == "" {
+		return nil, false
+	}
+	for i := range models {
+		if strings.EqualFold(models[i].ID, want) {
+			return &models[i], true
+		}
+	}
+	if found == nil {
+		for i := range models {
+			if strings.EqualFold(models[i].Label, want) {
+				return &models[i], true
+			}
+		}
+	}
+	// The same words, written another way ("GPT 6.2 Sol" is gpt-6.2-sol).
+	if in := dashedWords(want); in != "--" {
+		for i := range models {
+			if dashedWords(models[i].ID) == in || dashedWords(models[i].Label) == in {
+				return &models[i], true
+			}
+		}
+	}
+	if found == nil {
+		// A name that is part of exactly one model's ("opus 1m", "flash").
+		var hits []*harnesses.Model
+		for i := range models {
+			if lower != "" && (strings.Contains(strings.ToLower(models[i].ID), lower) || strings.Contains(strings.ToLower(models[i].Label), lower)) {
+				hits = append(hits, &models[i])
+			}
+		}
+		if len(hits) == 1 {
+			found = hits[0]
+		}
+	}
+	if found == nil {
+		// A full id that names exactly one model's id among its words: the
+		// claude-haiku-5-5 an agent knows its models by is the list's haiku.
+		in := dashedWords(want)
+		var hits []*harnesses.Model
+		for i := range models {
+			if id := dashedWords(models[i].ID); len(id) >= 5 && strings.Contains(in, id) {
+				hits = append(hits, &models[i])
+			}
+		}
+		if len(hits) == 1 {
+			found = hits[0]
+		}
+	}
+	return found, false
+}
+
+// dashedWords is a name's letters and digits in lower case, each run of them
+// between dashes: "GPT 6.2 Sol" and "gpt-6.2-sol" are both "-gpt-6-2-sol-".
+func dashedWords(v string) string {
+	return "-" + strings.Join(strings.FieldsFunc(strings.ToLower(v), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}), "-") + "-"
 }
 
 // nextAfterChange is when a task runs next once its interval changed: an

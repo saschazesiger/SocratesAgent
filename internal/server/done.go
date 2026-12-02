@@ -85,6 +85,12 @@ func (s *Server) deleteSession(ctx context.Context, id string) error {
 	if row != nil && row.IsChat() && s.tasks != nil {
 		s.tasksOfDeletedChat(ctx, id)
 	}
+	// So do the subagents it started, and a subagent's own chat that goes
+	// ends its job (subagents.go).
+	if row != nil && row.IsChat() && s.subs != nil {
+		s.subagentsOfDeletedChat(ctx, id)
+		s.subs.poke()
+	}
 	s.events.poke()
 	return nil
 }
@@ -125,7 +131,8 @@ func (s *Server) sweep(ctx context.Context, now time.Time) {
 		one, cancel := context.WithTimeout(ctx, 30*time.Second)
 		// A chat whose recurring tasks still run is where their updates go:
 		// it stays until they end (tasks.go).
-		if now.UnixMilli() >= row.StatusAt+retention && !(row.IsChat() && s.hasLiveTasks(row.ID)) {
+		// So does one whose subagents still work (subagents.go).
+		if now.UnixMilli() >= row.StatusAt+retention && !(row.IsChat() && (s.hasLiveTasks(row.ID) || s.hasRunningSubagents(row.ID))) {
 			if err := s.deleteSession(one, row.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 				log.Printf("sweep: could not delete done session %s: %v", row.ID, err)
 			} else {

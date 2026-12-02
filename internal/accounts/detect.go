@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 )
@@ -48,7 +49,7 @@ func Detect(dataDir string, a *store.Account) Login {
 		// Only whether agy's own login file is there: its content is the
 		// Antigravity runtime's, never read by anything else (its terms).
 		return Login{SignedIn: antigravity.SignedIn(dir), Email: a.Email, Plan: a.Plan}
-	case Fake:
+	case Fake, agent.FakeOtherHarness:
 		// The scripted agent has nothing to sign in to.
 		return Login{SignedIn: a.Kind == Subscription || len(a.Secret) > 0}
 	}

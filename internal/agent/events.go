@@ -225,6 +225,13 @@ const (
 	// NoticeTaskRun: the message after it is the instructions of a run of a
 	// recurring task, which Socrates sent by itself to start the run.
 	NoticeTaskRun = "task_run"
+	// NoticeSubagentJob: the message after it is the job (or a follow-up)
+	// the agent of another chat gave this chat, its subagent (the server's
+	// subagents.go).
+	NoticeSubagentJob = "subagent_job"
+	// NoticeSubagentReport: the message after it is the report of one of
+	// the chat's subagents, or Socrates' word that one failed or stopped.
+	NoticeSubagentReport = "subagent_report"
 	// NoticeSwitchMessage: the message after it is Socrates', sent by an
 	// account switch (agenthost): go on with the turn it stopped, or start
 	// again the background work the restart stopped.

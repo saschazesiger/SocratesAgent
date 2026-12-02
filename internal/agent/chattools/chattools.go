@@ -279,7 +279,20 @@ type Endpoint struct {
 	// chat. A run has only its own two tools (post_task_update,
 	// finish_recurring_task): it reaches no other chat and makes no task.
 	Run *Run `json:"run,omitempty"`
+	// Subagents says the chat may start subagents (start_subagent and the
+	// rest, subagents.go), on the agents Harnesses names.
+	Subagents bool              `json:"subagents,omitempty"`
+	Harnesses []SubagentHarness `json:"harnesses,omitempty"`
+	// Sub is the subagent the chat is, nil for any other chat. A subagent
+	// has no chat tool: it reaches no other chat, makes no task and starts
+	// no subagent, and its final answer is its report.
+	Sub *Sub `json:"sub,omitempty"`
 }
+
+// Unattended is whether nobody reads the chat: a run of a recurring task or
+// a subagent. Its agent asks nobody, and its instructions leave out what
+// only a person reading the chat needs (agent.RunOfTask).
+func (e Endpoint) Unattended() bool { return e.Run != nil || e.Sub != nil }
 
 // Usable is whether the endpoint can be called at all.
 func (e Endpoint) Usable() bool { return e.Socket != "" && e.Token != "" }
@@ -288,6 +301,9 @@ func (e Endpoint) Usable() bool { return e.Socket != "" && e.Token != "" }
 func (e Endpoint) Tools() []Def {
 	if e.Run != nil {
 		return runTools()
+	}
+	if e.Sub != nil {
+		return nil
 	}
 	out := Tools()
 	if e.Repo != nil {
@@ -299,6 +315,9 @@ func (e Endpoint) Tools() []Def {
 	if e.Tasks {
 		out = append(out, taskTools(e.Models)...)
 	}
+	if e.Subagents {
+		out = append(out, subagentTools(e.Harnesses)...)
+	}
 	return out
 }
 
@@ -306,6 +325,12 @@ func (e Endpoint) Tools() []Def {
 func (e Endpoint) Has(name string) bool {
 	if e.Run != nil {
 		return name == PostUpdate || name == FinishTask
+	}
+	if e.Sub != nil {
+		return false
+	}
+	if e.Subagents && isSubagentTool(name) {
+		return true
 	}
 	return name == List || name == Read || name == Send || name == PullRequest && e.Repo != nil ||
 		name == RequestMCP && len(e.MCP) > 0 ||
@@ -323,6 +348,9 @@ func (e Endpoint) Guidance(prefix string, toolSearch bool) string {
 		}
 		return out
 	}
+	if e.Sub != nil {
+		return SubGuidance(*e.Sub)
+	}
 	var out string
 	names := prefix + List + "," + prefix + Read + "," + prefix + Send
 	if e.Repo != nil {
@@ -338,6 +366,11 @@ func (e Endpoint) Guidance(prefix string, toolSearch bool) string {
 	if e.Tasks {
 		out += "\n" + TaskGuidance(prefix)
 		names += "," + prefix + CreateTask + "," + prefix + ListTasks + "," + prefix + ChangeTask + "," + prefix + StopTask
+	}
+	if e.Subagents {
+		out += "\n" + SubagentGuidance(prefix, e.Harnesses)
+		names += "," + prefix + ListModels + "," + prefix + StartSubagent + "," + prefix + WaitSubagents + "," +
+			prefix + MessageSub + "," + prefix + StopSubagent + "," + prefix + ListSubagents
 	}
 	if toolSearch {
 		out += "\nLoad them with ToolSearch (select:" + names + ") when you need them."
@@ -396,6 +429,10 @@ const (
 	EnvRun   = "SOCRATES_CHAT_TOOLS_RUN"
 	// EnvModels is the endpoint's Models as JSON.
 	EnvModels = "SOCRATES_CHAT_TOOLS_MODELS"
+	// EnvSubagents is the endpoint's Harnesses as JSON for a chat that may
+	// start subagents, and EnvSub the subagent a chat is.
+	EnvSubagents = "SOCRATES_CHAT_TOOLS_SUBAGENTS"
+	EnvSub       = "SOCRATES_CHAT_TOOLS_SUB"
 )
 
 // Env is the endpoint as the environment of `socrates mcp-ask`; nil when it
@@ -423,6 +460,18 @@ func (e Endpoint) Env() map[string]string {
 	if e.Run != nil {
 		raw, _ := json.Marshal(e.Run)
 		env[EnvRun] = string(raw)
+	}
+	if e.Subagents {
+		harnesses := e.Harnesses
+		if harnesses == nil {
+			harnesses = []SubagentHarness{}
+		}
+		raw, _ := json.Marshal(harnesses)
+		env[EnvSubagents] = string(raw)
+	}
+	if e.Sub != nil {
+		raw, _ := json.Marshal(e.Sub)
+		env[EnvSub] = string(raw)
 	}
 	return env
 }
@@ -452,6 +501,18 @@ func FromEnv() Endpoint {
 			e.Run = &r
 		}
 	}
+	if raw := os.Getenv(EnvSubagents); raw != "" {
+		var harnesses []SubagentHarness
+		if json.Unmarshal([]byte(raw), &harnesses) == nil {
+			e.Subagents, e.Harnesses = true, harnesses
+		}
+	}
+	if raw := os.Getenv(EnvSub); raw != "" {
+		var s Sub
+		if json.Unmarshal([]byte(raw), &s) == nil && s.ID != "" {
+			e.Sub = &s
+		}
+	}
 	return e
 }
 
@@ -472,8 +533,17 @@ type Response struct {
 }
 
 // callTimeout is how long a call may take: none waits for a person, so
-// anything longer is a server that is not answering.
+// anything longer is a server that is not answering. wait_for_subagents
+// waits up to WaitMax on top of it.
 const callTimeout = 30 * time.Second
+
+// timeoutOf is how long a call of tool may take.
+func timeoutOf(tool string) time.Duration {
+	if tool == WaitSubagents {
+		return WaitMax + callTimeout
+	}
+	return callTimeout
+}
 
 // Call makes one call and returns what the model is told. It never fails:
 // an endpoint that cannot be reached is a text that says so, as an error.
@@ -490,7 +560,7 @@ func (e Endpoint) Call(ctx context.Context, tool string, args json.RawMessage) R
 }
 
 func (e Endpoint) call(ctx context.Context, tool string, args json.RawMessage) (Response, error) {
-	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	ctx, cancel := context.WithTimeout(ctx, timeoutOf(tool))
 	defer cancel()
 	body, _ := json.Marshal(Request{Tool: tool, Arguments: args})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://socrates"+Path, bytes.NewReader(body))

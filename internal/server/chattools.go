@@ -180,6 +180,10 @@ func (t *chatToolServer) handle(w http.ResponseWriter, r *http.Request) {
 		answer(http.StatusOK, "A run of a recurring task has only "+chattools.PostUpdate+" and "+chattools.FinishTask+".", true)
 		return
 	}
+	if subOfRow(row) != nil && req.Tool != chattools.Credential {
+		answer(http.StatusOK, "A subagent has no chat tools: do the job, and end your turn with your report.", true)
+		return
+	}
 	switch req.Tool {
 	case chattools.List:
 		res = t.list(row)
@@ -196,7 +200,9 @@ func (t *chatToolServer) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		var ok bool
 		if res, ok = t.taskTool(r.Context(), row, req.Tool, req.Arguments); !ok {
-			res = chattools.Response{Text: "There is no tool " + req.Tool + ".", Error: true}
+			if res, ok = t.subagentTool(r.Context(), row, req.Tool, req.Arguments); !ok {
+				res = chattools.Response{Text: "There is no tool " + req.Tool + ".", Error: true}
+			}
 		}
 	}
 	answer(http.StatusOK, res.Text, res.Error)

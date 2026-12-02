@@ -106,6 +106,8 @@ type Server struct {
 	sched *scheduler
 	// tasks is the recurring tasks' clock (tasks.go).
 	tasks *taskClock
+	// subs runs the subagents (subagents.go).
+	subs *subClock
 
 	// backup is the engine that backs the data directory up (backup.go),
 	// set once after New by main; restart starts Socrates again after a
@@ -222,6 +224,7 @@ func New(st *store.Store, dataDir, addr string) (*Server, error) {
 	s.push.checking = s.digests.outcomePending
 	s.sched = newScheduler(s)
 	s.tasks = newTaskClock(s)
+	s.subs = newSubClock(s)
 	s.costs = newCostLedger(s)
 	s.repos = s.newRepoManager()
 	s.chats = newChatHub(s)
@@ -299,6 +302,7 @@ func (s *Server) StartSessions(ctx context.Context) error {
 	s.chats.start()
 	s.sched.start(ctx)
 	s.tasks.start(ctx)
+	s.subs.start(ctx)
 	// What every conversation cost is read from the CLIs' files, not from
 	// tmux, so a machine whose terminals cannot start still keeps its ledger.
 	s.costs.start(ctx)
@@ -422,6 +426,7 @@ func (s *Server) routes() {
 	private("POST /api/tasks/{id}/{action}", s.handleTaskAction)
 	private("PATCH /api/tasks/{id}", s.handleEditTask)
 	private("DELETE /api/tasks/{id}", s.handleDeleteTask)
+	private("POST /api/subagents/{id}/stop", s.handleStopSubagent)
 	private("POST /api/sessions", s.handleCreateSession)
 	private("GET /api/sessions/{id}", s.handleGetSession)
 	private("PATCH /api/sessions/{id}", s.handleRenameSession)

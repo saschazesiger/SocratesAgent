@@ -29,8 +29,12 @@ func init() {
 
 // EnableFake registers the scripted agent.
 func EnableFake() {
-	Register(FakeHarness, func() Adapter { return &fakeAdapter{} })
+	Register(FakeHarness, NewFake)
 }
+
+// NewFake is a new scripted agent, for a test that registers it under
+// another harness's name as well (a subagent on another agent).
+func NewFake() Adapter { return &fakeAdapter{} }
 
 // fakeAdapter is an in-process agent driven by the text of each message, for
 // tests and the e2e suite. It behaves like a real one where durability is
@@ -76,6 +80,8 @@ func EnableFake() {
 //	                 every line of the message that starts with it is a call,
 //	                 wherever it stands (a recurring task's run gets its
 //	                 instructions inside a longer message)
+//	/do COMMAND      on a line of its own anywhere in a longer message (a
+//	                 subagent's job): the message is that command
 //	anything else    "you said: …" with the turn number of the conversation
 //
 // A message's note is the agent's alone: the script reads the person's text
@@ -444,6 +450,12 @@ func (f *fakeAdapter) turn(ctx context.Context, msg Outgoing, n int) {
 		}
 		t.end(OutcomeCompleted, "")
 		return
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "/do "); ok {
+			text = strings.TrimSpace(rest)
+			break
+		}
 	}
 	word, args, _ := strings.Cut(strings.TrimSpace(text), " ")
 	fields := strings.Fields(args)

@@ -14,6 +14,12 @@ type Sender struct {
 	Task string `json:"task,omitempty"`
 	// Run is the number of that run.
 	Run int `json:"run,omitempty"`
+	// Subagent is the subagent whose report it is (the server's
+	// subagents.go): Chat is then the subagent's chat; or, on a job a
+	// subagent is given, the subagent it is, Chat the chat that started it.
+	Subagent string `json:"subagent,omitempty"`
+	// Model is the model of the agent that sent it, when it says.
+	Model string `json:"model,omitempty"`
 }
 
 // The tags Socrates' note to the agent is wrapped in (AgentText), so that a
