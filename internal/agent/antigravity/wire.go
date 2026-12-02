@@ -153,12 +153,21 @@ type loadSessionParams struct {
 }
 
 // sessionResult is what session/new, load and resume answer: the session
-// (new only), its modes, models and options.
+// (new only), its modes, models and options, and the account's plan
+// (_meta.antigravity.tier).
 type sessionResult struct {
 	SessionID     string         `json:"sessionId"`
 	Modes         *modeState     `json:"modes,omitempty"`
 	Models        *modelState    `json:"models,omitempty"`
 	ConfigOptions []configOption `json:"configOptions,omitempty"`
+	Meta          struct {
+		Antigravity struct {
+			Tier struct {
+				Name string `json:"name"`
+				ID   string `json:"id"`
+			} `json:"tier"`
+		} `json:"antigravity"`
+	} `json:"_meta"`
 }
 
 type modeState struct {
@@ -301,8 +310,12 @@ type update struct {
 	Content   json.RawMessage `json:"content,omitempty"`
 	MessageID string          `json:"messageId,omitempty"`
 
-	// tool_call, tool_call_update.
+	// tool_call, tool_call_update. Name and Args are agy's own: the tool's
+	// name (run_command, write_file, mcp_<server>_<tool>, update_steps) and
+	// what it was called with.
 	ToolCallID string          `json:"toolCallId,omitempty"`
+	Name       string          `json:"name,omitempty"`
+	Args       json.RawMessage `json:"args,omitempty"`
 	Title      *string         `json:"title,omitempty"`
 	Kind       string          `json:"kind,omitempty"`
 	Status     string          `json:"status,omitempty"`

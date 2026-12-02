@@ -11,21 +11,22 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/agent/askuser"
 )
 
-// askTool is how the guidance names ask_user: agy gives the model an MCP
-// server's tools under the server's name.
-const askTool = askuser.ServerName + "'s " + askuser.Name
+// toolPrefix is what agy puts before the tools of the socrates MCP server
+// (mcp_<server>_<tool>, verified against 1.5.22).
+const toolPrefix = "mcp_" + askuser.ServerName + "_"
 
-// toolPrefix is what the guidance puts before the names of the socrates
-// server's other tools.
-const toolPrefix = askuser.ServerName + "'s "
+// askTool is ask_user as the model knows it.
+const askTool = toolPrefix + askuser.Name
 
-// askGuidance is what every chat's agent is told about asking the person.
+// askGuidance is what every chat's agent is told about asking the person:
+// ask_user, never agy's own ask_question (which would hold the turn until
+// the person answers).
 var askGuidance = askuser.Guidance(askTool, toolPrefix) +
-	" They are tools of the MCP server " + askuser.ServerName + "; never use your own question tool (ask_question) instead."
+	" Never use your built-in ask_question tool: " + askTool + " replaces it."
 
-// todoGuidance is how a chat keeps its task list: agy's own plan, which the
-// chat shows as the turn's task list.
-var todoGuidance = agent.TodoGuidance("your task list (the plan you keep while you work)")
+// todoGuidance is how a chat keeps its task list: agy's update_steps, which
+// the chat shows as the turn's task list.
+var todoGuidance = agent.TodoGuidance("update_steps (the whole list in every call)")
 
 // systemPrompt is what is appended to agy's system prompt for the session:
 // ask_user, the chat tools, the task list, pages and documents, as Claude
@@ -273,6 +274,9 @@ func (a *Adapter) emitInfoLocked() {
 	info := map[string]any{"agent": Harness, "version": a.version, "commands": commands}
 	if a.mode != "" {
 		info["mode"] = a.mode
+	}
+	if a.plan != "" {
+		info["plan"] = a.plan
 	}
 	raw, _ := json.Marshal(info)
 	a.out.Emit(agent.Event{Type: agent.TypeAgentInfo, Content: raw})

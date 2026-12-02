@@ -159,7 +159,14 @@ func (a *Adapter) planLocked(t *turnState, raw json.RawMessage) {
 	}
 	list := make([]todo, 0, len(entries))
 	for _, e := range entries {
-		list = append(list, todo{Content: e.Content, Status: e.Status, Priority: e.Priority})
+		status := e.Status
+		switch status {
+		case "done", "complete", "finished":
+			status = "completed"
+		case "todo", "not_started":
+			status = "pending"
+		}
+		list = append(list, todo{Content: e.Content, Status: status, Priority: e.Priority})
 	}
 	content, _ := json.Marshal(map[string]any{"todos": list})
 	id := t.answer + "_plan"
@@ -220,6 +227,7 @@ func (a *Adapter) elicit(p *process, fr *frame) {
 		decline()
 		return
 	}
+	others := mergeOthers(&payload)
 	a.mu.Lock()
 	t := a.turn
 	turnID := ""
@@ -237,17 +245,74 @@ func (a *Adapter) elicit(p *process, fr *frame) {
 		}
 	}()
 	ask := agent.Event{Type: agent.TypeAsk, AskID: askuser.NewID(), TurnID: turnID, Payload: payload.JSON()}
-	answer, err := a.waits.Wait(ctx, a.out, ask, "")
+	part := ""
+	a.mu.Lock()
+	if t != nil && req.ToolCallID != "" {
+		if tp := t.tools[req.ToolCallID]; tp != nil {
+			part = tp.id
+		}
+	}
+	a.asks[ask.AskID] = &pendingAsk{payload: ask.Payload, others: others}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.asks, ask.AskID)
+		a.mu.Unlock()
+	}()
+	answer, err := a.waits.Wait(ctx, a.out, ask, part)
 	if err != nil {
 		_ = p.conn.reply(fr.ID, map[string]any{"action": "cancel"})
 		return
 	}
 	action, content := askuser.ElicitationResult(&payload, req.RequestedSchema, answer)
+	// The person's own words to a choice go into the form's field for them.
+	read := askuser.ReadAnswer(&payload, answer)
+	for base, field := range others {
+		if qa := read.Answers[base]; qa.Other != nil && strings.TrimSpace(*qa.Other) != "" {
+			if content == nil {
+				content = map[string]any{}
+			}
+			content[field] = *qa.Other
+			action = "accept"
+		}
+	}
 	res := map[string]any{"action": action}
 	if content != nil {
 		res["content"] = content
 	}
 	_ = p.conn.reply(fr.ID, res)
+}
+
+// mergeOthers folds the free-text fields agy puts beside a choice (q1 and
+// q1_other, "Optional free-form answer to: …") into the choice, as its
+// "Other": one question in the chat, as agy asks it in its own terminal. It
+// answers which field each choice's own words go into.
+func mergeOthers(p *askuser.Payload) map[string]string {
+	ids := map[string]int{}
+	for i, q := range p.Questions {
+		ids[q.ID] = i
+	}
+	out := map[string]string{}
+	kept := p.Questions[:0]
+	for _, q := range p.Questions {
+		base, ok := strings.CutSuffix(q.ID, "_other")
+		if i, found := ids[base]; ok && found && q.Kind == askuser.KindText &&
+			(p.Questions[i].Kind == askuser.KindSingle || p.Questions[i].Kind == askuser.KindMulti) {
+			out[base] = q.ID
+			continue
+		}
+		kept = append(kept, q)
+	}
+	p.Questions = kept
+	for i := range p.Questions {
+		if _, ok := out[p.Questions[i].ID]; ok {
+			p.Questions[i].AllowOther = true
+		}
+	}
+	if len(p.Questions) == 1 && p.Title == "The agent has a question." {
+		p.Title = ""
+	}
+	return out
 }
 
 // ----------------------------------------------------------------- tools
@@ -265,6 +330,8 @@ type toolPart struct {
 	output    json.RawMessage
 	locations json.RawMessage
 	text      string
+	exit      *int
+	summary   string
 	diffs     []fileDiff
 	started   time.Time
 	ended     time.Time
@@ -318,6 +385,11 @@ func (tp *toolPart) event(msg string) agent.Event {
 	}
 	if cmd := tp.command(); cmd != "" {
 		c["command"] = cmd
+	} else if tp.summary != "" {
+		c["summary"] = tp.summary
+	}
+	if tp.exit != nil {
+		c["exit_code"] = *tp.exit
 	}
 	kind := agent.PartTool
 	if len(tp.diffs) > 0 {
@@ -363,7 +435,7 @@ func (tp *toolPart) toolName() string {
 
 // command is the command line of a call that runs one.
 func (tp *toolPart) command() string {
-	if tp.kind != "execute" {
+	if tp.kind != "execute" && tp.name != "run_command" {
 		return ""
 	}
 	var in map[string]any
@@ -383,6 +455,10 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 	if u.ToolCallID == "" {
 		return
 	}
+	if u.Name == stepsTool {
+		a.stepsLocked(t, u)
+		return
+	}
 	tp := t.tools[u.ToolCallID]
 	if tp == nil {
 		a.out.Emit(a.closeOpenLocked(t, true)...)
@@ -396,11 +472,27 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 	if u.Kind != "" {
 		tp.kind = u.Kind
 	}
-	if len(u.RawInput) > 0 && string(u.RawInput) != "null" {
+	if u.Name != "" {
+		tp.name = u.Name
+	}
+	switch {
+	case len(u.Args) > 0 && string(u.Args) != "null":
+		tp.input = u.Args
+	case len(u.RawInput) > 0 && string(u.RawInput) != "null":
 		tp.input = u.RawInput
 	}
-	if len(u.RawOutput) > 0 && string(u.RawOutput) != "null" {
+	if summary := inputString(tp.input, "toolSummary"); summary != "" {
+		tp.summary = summary
+	}
+	if len(u.RawOutput) > 0 && string(u.RawOutput) != "null" && string(u.RawOutput) != "{}" {
 		tp.output = u.RawOutput
+		var out struct {
+			Output *string `json:"output"`
+			Exit   *int    `json:"exit_code"`
+		}
+		if json.Unmarshal(u.RawOutput, &out) == nil && out.Exit != nil {
+			tp.exit = out.Exit
+		}
 	}
 	if len(u.Locations) > 0 {
 		tp.locations = u.Locations
@@ -443,11 +535,16 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 					if c.OldText != nil {
 						old = *c.OldText
 					}
+					// A file written whole comes without its old text: it
+					// is new unless the call said it may overwrite one.
+					created := c.OldText == nil && !inputBool(tp.input, "Overwrite")
 					patch := unifiedDiff(relPath(c.Path, a.spec.Workdir), old, c.NewText, c.OldText == nil, false)
 					add, del := diffStat(patch)
 					status := "modified"
-					if c.OldText == nil {
+					if created {
 						status = "added"
+					} else if c.OldText == nil {
+						status = ""
 					}
 					diffs = append(diffs, fileDiff{Path: c.Path, Patch: patch, Additions: add, Deletions: del, Status: status})
 				}
@@ -472,6 +569,53 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 	if len(images) > 0 && tp.finished() {
 		a.out.Emit(imageEvents(a.spec.StateDir, t.answer, tp.id, tp.id+"_img", images)...)
 	}
+}
+
+// stepsTool is agy's task list: each call carries the whole list.
+const stepsTool = "update_steps"
+
+// stepsLocked is a call of update_steps as the turn's task list, one part
+// the calls replace.
+func (a *Adapter) stepsLocked(t *turnState, u update) {
+	raw := u.Args
+	if len(raw) == 0 || string(raw) == "null" {
+		raw = u.RawInput
+	}
+	var in struct {
+		Steps []struct {
+			Title  string `json:"title"`
+			Status string `json:"status"`
+		} `json:"steps"`
+	}
+	if json.Unmarshal(raw, &in) != nil || len(in.Steps) == 0 {
+		return
+	}
+	entries := make([]planEntry, 0, len(in.Steps))
+	for _, s := range in.Steps {
+		entries = append(entries, planEntry{Content: s.Title, Status: s.Status})
+	}
+	list, _ := json.Marshal(entries)
+	a.planLocked(t, list)
+}
+
+// inputString is a string field of a call's input.
+func inputString(input json.RawMessage, key string) string {
+	var in map[string]any
+	if json.Unmarshal(input, &in) != nil {
+		return ""
+	}
+	s, _ := in[key].(string)
+	return strings.TrimSpace(s)
+}
+
+// inputBool is a boolean field of a call's input.
+func inputBool(input json.RawMessage, key string) bool {
+	var in map[string]any
+	if json.Unmarshal(input, &in) != nil {
+		return false
+	}
+	b, _ := in[key].(bool)
+	return b
 }
 
 // metaToolName is agy's own name of a tool, where its _meta says it.

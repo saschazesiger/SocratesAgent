@@ -182,6 +182,7 @@ func options(sess *session) []map[string]any {
 
 func sessionResult(sess *session) map[string]any {
 	return map[string]any{"sessionId": sess.ID, "configOptions": options(sess),
+		"_meta": map[string]any{"antigravity": map[string]any{"tier": map[string]any{"name": "Google AI Pro", "id": "g1-pro-tier"}}},
 		"modes": map[string]any{"currentModeId": sess.Mode, "availableModes": []map[string]any{
 			{"id": "default", "name": "Default"}, {"id": "plan", "name": "Plan"}}}}
 }
@@ -241,6 +242,11 @@ func (s *server) request(m rpcMsg) {
 			sess = &session{ID: newID(), CWD: p.CWD, Model: "gemini-4-neon", Thought: "high", Mode: "default"}
 		} else {
 			raw, err := os.ReadFile(s.path(p.SessionID))
+			if err != nil && m.Method == "session/resume" {
+				// What agy 1.5.22 answers a resume of a session it lacks.
+				s.fail(m.ID, -32603, "Failed to read session "+p.SessionID+"; retry, or load it with session/load")
+				return
+			}
 			if err != nil {
 				s.fail(m.ID, -32002, "Session not found: "+p.SessionID)
 				return
@@ -457,10 +463,11 @@ func (t *turn) play(text string, extras []string) (string, string) {
 		}
 	case "/tool":
 		id := t.callID()
-		t.tool(map[string]any{"toolCallId": id, "title": "echo hello", "kind": "execute", "status": "pending",
-			"rawInput": map[string]any{"CommandLine": "echo hello"}})
-		t.toolUpdate(map[string]any{"toolCallId": id, "status": "in_progress"})
-		t.toolUpdate(map[string]any{"toolCallId": id, "status": "completed",
+		args := map[string]any{"CommandLine": "echo hello", "toolSummary": "Print hello"}
+		t.tool(map[string]any{"toolCallId": id, "name": "run_command", "args": args, "title": "echo hello", "kind": "execute",
+			"status": "in_progress", "rawInput": args})
+		t.toolUpdate(map[string]any{"toolCallId": id, "name": "run_command", "args": args, "status": "completed", "kind": "execute",
+			"rawInput": args, "rawOutput": map[string]any{"output": "hello", "exit_code": 0},
 			"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": "hello"}}}})
 		t.say("The command printed hello.")
 	case "/edit":
@@ -476,8 +483,8 @@ func (t *turn) play(text string, extras []string) (string, string) {
 		}
 		_ = os.WriteFile(file, []byte(newText), 0o644)
 		id := t.callID()
-		t.tool(map[string]any{"toolCallId": id, "title": "Edit notes.txt", "kind": "edit", "status": "in_progress",
-			"locations": []map[string]any{{"path": file}}})
+		t.tool(map[string]any{"toolCallId": id, "name": "write_file", "title": "File notes.txt", "kind": "edit", "status": "in_progress",
+			"args": map[string]any{"Path": file, "Content": newText}, "locations": []map[string]any{{"path": file}}})
 		t.toolUpdate(map[string]any{"toolCallId": id, "status": "completed",
 			"content": []map[string]any{{"type": "diff", "path": file, "oldText": oldText, "newText": newText}}})
 		t.say("Edited notes.txt.")
@@ -496,7 +503,8 @@ func (t *turn) play(text string, extras []string) (string, string) {
 			tool, args = "check_questions", map[string]any{}
 		}
 		id := t.callID()
-		t.tool(map[string]any{"toolCallId": id, "title": "socrates/" + tool, "kind": "other", "status": "in_progress", "rawInput": args})
+		t.tool(map[string]any{"toolCallId": id, "name": "mcp_socrates_" + tool, "args": args, "title": "Run mcp_socrates_" + tool,
+			"kind": "other", "status": "in_progress", "rawInput": args})
 		res, err := c.call(tool, args)
 		if err != nil {
 			t.toolUpdate(map[string]any{"toolCallId": id, "status": "failed",
@@ -508,11 +516,14 @@ func (t *turn) play(text string, extras []string) (string, string) {
 			"content": []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": res}}}})
 		t.say(tool + ": " + res)
 	case "/question":
-		res := t.s.ask("elicitation/create", map[string]any{"sessionId": t.sess.ID, "mode": "form",
-			"message": "Which database should I use?",
+		// The shape agy 1.5.22 asks its ask_question tool's questions in.
+		res := t.s.ask("elicitation/create", map[string]any{"sessionId": t.sess.ID, "mode": "form", "toolCallId": "call_q",
+			"message": "The agent has a question.",
 			"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{
-				"db": map[string]any{"type": "string", "title": "Database", "enum": []string{"postgres", "sqlite"}}},
-				"required": []string{"db"}}})
+				"q1": map[string]any{"type": "string", "title": "Which database should I use?",
+					"oneOf": []map[string]any{{"const": "1", "title": "postgres"}, {"const": "2", "title": "sqlite"}}},
+				"q1_other": map[string]any{"type": "string", "title": "Other",
+					"description": "Optional free-form answer to: Which database should I use?"}}}})
 		if res.Error != nil {
 			t.say("The question failed: " + res.Error.Message)
 			break
@@ -532,9 +543,15 @@ func (t *turn) play(text string, extras []string) (string, string) {
 				{"optionId": "always", "name": "Always allow", "kind": "allow_always"}}})
 		t.say("permission: " + string(res.Result))
 	case "/plan":
-		t.s.update(t.sess.ID, map[string]any{"sessionUpdate": "plan", "entries": []map[string]any{
-			{"content": "Read the code (~1m)", "priority": "high", "status": "completed"},
-			{"content": "Write the fix (~5m)", "priority": "medium", "status": "in_progress"}}})
+		for i, steps := range [][]map[string]any{
+			{{"title": "Read the code (~1m)", "status": "in_progress"}, {"title": "Write the fix (~5m)", "status": "pending"}},
+			{{"title": "Read the code (~1m)", "status": "done"}, {"title": "Write the fix (~5m)", "status": "in_progress"}},
+		} {
+			id := fmt.Sprintf("steps_%d_%s", i, newID()[:6])
+			args := map[string]any{"steps": steps}
+			t.tool(map[string]any{"toolCallId": id, "name": "update_steps", "args": args, "kind": "other", "status": "in_progress", "rawInput": args})
+			t.toolUpdate(map[string]any{"toolCallId": id, "name": "update_steps", "args": args, "kind": "other", "status": "completed", "rawInput": args})
+		}
 		t.say("Planned.")
 	case "/think":
 		t.think("Let me think about this. ")

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	"github.com/saschazesiger/SocratesAgent/internal/agent/askuser"
 )
 
 // turnState is the turn agy runs: one session/prompt, from its call to its
@@ -185,15 +186,15 @@ func (a *Adapter) prompt(p *process, session string, t *turnState, blocks []cont
 		t.failure = "The turn reached the most model requests it may make."
 	}
 	if res.Usage != nil {
+		// agy counts as the journal does: the input without what was read
+		// from the cache, the output with the thinking in it (inputTokens +
+		// outputTokens + cachedReadTokens = totalTokens, verified against
+		// 1.5.22).
 		t.usage.Input = res.Usage.InputTokens
-		t.usage.Output = res.Usage.OutputTokens + res.Usage.ThoughtTokens
+		t.usage.Output = res.Usage.OutputTokens
 		t.usage.Reasoning = res.Usage.ThoughtTokens
 		t.usage.CacheRead = res.Usage.CachedReadTokens
 		t.usage.CacheWrite = res.Usage.CachedWriteTokens
-		// ACP counts the cached input inside the input; the journal apart.
-		if t.usage.Input >= t.usage.CacheRead+t.usage.CacheWrite {
-			t.usage.Input -= t.usage.CacheRead + t.usage.CacheWrite
-		}
 	}
 	a.endTurnLocked("")
 	a.mu.Unlock()
@@ -331,8 +332,65 @@ func (a *Adapter) Interrupt(context.Context) error {
 
 // Answer hands an answer to agy's own question that waits for it
 // (elicitation/create).
+//
+// A form takes only its fields' values: an answer that says more (a note, a
+// question back, "You decide") is given to the form as far as it goes and
+// reported ErrAskDeferred, so that the whole of it reaches agy as a message
+// as well (AGENT-HOST.md §4.4).
 func (a *Adapter) Answer(_ context.Context, askID string, answer json.RawMessage) error {
-	return a.waits.Answer(askID, answer)
+	a.mu.Lock()
+	ask := a.asks[askID]
+	a.mu.Unlock()
+	err := a.waits.Answer(askID, answer)
+	// Waits defers an answer in the person's own words to a choice; agy's
+	// form has a field for those (mergeOthers), which carried them.
+	if errors.Is(err, agent.ErrAskDeferred) && ask != nil && !askuser.SaysMore(ask.payload, withoutOthers(answer, ask.others)) {
+		return nil
+	}
+	return err
+}
+
+// pendingAsk is one of agy's questions waiting for the person.
+type pendingAsk struct {
+	payload json.RawMessage
+	// others are the choices whose own words have a field of their own.
+	others map[string]string
+}
+
+// withoutOthers is an answer without the own words of the choices whose
+// words the form carries back in a field of their own (mergeOthers).
+func withoutOthers(answer json.RawMessage, others map[string]string) json.RawMessage {
+	if len(others) == 0 {
+		return answer
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(answer, &doc) != nil {
+		return answer
+	}
+	var answers map[string]json.RawMessage
+	if json.Unmarshal(doc["answers"], &answers) != nil {
+		return answer
+	}
+	for base := range others {
+		raw, ok := answers[base]
+		if !ok {
+			continue
+		}
+		var one map[string]json.RawMessage
+		if json.Unmarshal(raw, &one) != nil {
+			// A bare value is the person's own words, or the options picked.
+			var s string
+			if json.Unmarshal(raw, &s) == nil {
+				delete(answers, base)
+			}
+			continue
+		}
+		delete(one, "other")
+		answers[base], _ = json.Marshal(one)
+	}
+	doc["answers"], _ = json.Marshal(answers)
+	out, _ := json.Marshal(doc)
+	return out
 }
 
 // Command runs one of agy's commands: compact, mode <id>, or a slash command
@@ -343,15 +401,8 @@ func (a *Adapter) Command(ctx context.Context, name, args string) error {
 	switch name {
 	case "compact":
 		return a.submitCommand("/compact", args)
-	case "mode", "plan":
-		mode := args
-		if name == "plan" {
-			mode = "plan"
-			if args == "off" {
-				mode = ""
-			}
-		}
-		return a.setMode(ctx, mode)
+	case "mode":
+		return a.setMode(ctx, args)
 	}
 	a.mu.Lock()
 	known := false

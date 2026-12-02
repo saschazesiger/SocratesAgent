@@ -80,6 +80,11 @@ type Adapter struct {
 	// commands are the slash commands agy offers (available_commands_update).
 	commands []command
 	notes    *agent.ModelNotes
+	// plan is the account's plan as agy names it (Google AI Pro).
+	plan string
+	// asks are agy's questions that wait for the person, by ask id: their
+	// payloads, for Answer to tell what a form cannot carry back.
+	asks map[string]*pendingAsk
 
 	// replay collects a session/load's history; nil when no load runs.
 	replay *replay
@@ -100,7 +105,7 @@ type Adapter struct {
 }
 
 // New is an adapter, unstarted.
-func New() *Adapter { return &Adapter{said: map[string]bool{}} }
+func New() *Adapter { return &Adapter{said: map[string]bool{}, asks: map[string]*pendingAsk{}} }
 
 // process is one running `agy acp`.
 type process struct {
@@ -183,7 +188,10 @@ func (a *Adapter) Start(ctx context.Context, spec agent.StartSpec, out agent.Emi
 	}
 	a.bin = bin
 	a.loadState()
-	a.notes = agent.LoadModelNotes(spec)
+	// agy takes the appended system prompt anew at every session/new,
+	// resume and load (verified against 1.5.22): the instructions of the
+	// model the chat starts on go there, as Claude Code's do.
+	a.notes = agent.NewModelNotes(spec)
 	if err := a.startProcess(ctx, GeminiDir(home)); err != nil {
 		return err
 	}
@@ -327,7 +335,7 @@ func (a *Adapter) openSession(ctx context.Context) error {
 	defer cancel()
 	id := strings.TrimSpace(a.spec.ResumeID)
 	if id == "" {
-		prompt := a.systemPrompt(a.notes.Fresh(a.model))
+		prompt := a.systemPrompt(agent.WithConcise(agent.ModelPrompt(a.notes.Model, a.notes.Text), a.notes.Concise))
 		var res sessionResult
 		if err := p.conn.call(sctx, "session/new", newSessionParams{CWD: a.spec.Workdir, MCPServers: servers,
 			Meta: metaAppend(prompt)}, &res); err != nil {
@@ -345,29 +353,38 @@ func (a *Adapter) openSession(ctx context.Context) error {
 		a.out.Emit(agent.Event{Type: agent.TypeConversation, ConversationID: res.SessionID})
 		return a.applyModel(sctx)
 	}
-	// A resumed session keeps the instructions it was started with; what
-	// changed since goes with the next message (ModelNotes.Switch). agy
-	// takes the appended prompt on a load too, which carries the
-	// guidance of this build.
 	prompt := a.systemPrompt(agent.WithConcise(agent.ModelPrompt(a.notes.Model, a.notes.Text), a.notes.Concise))
 	params := loadSessionParams{SessionID: id, CWD: a.spec.Workdir, MCPServers: servers, Meta: metaAppend(prompt)}
 	conversation := agent.Event{Type: agent.TypeConversation, ConversationID: id}
 	var res sessionResult
-	if a.spec.Rebuild {
+	var err error
+	// A resume goes on without replaying the conversation; a load replays
+	// it, which a rebuild reads and anything else drops. agy's resume
+	// answers a session it cannot read with an error that does not say
+	// whether it exists ("Failed to read session …; retry, or load it with
+	// session/load"), and its load says "Session not found" (-32002): a
+	// resume that fails is tried again as a load.
+	resumed := false
+	if !a.spec.Rebuild && a.canResume() {
+		err = p.conn.call(sctx, "session/resume", params, &res)
+		resumed = err == nil
+	}
+	var r *replay
+	if !resumed {
 		a.mu.Lock()
 		a.replay = newReplay(a)
 		a.mu.Unlock()
+		err = p.conn.call(sctx, "session/load", params, &res)
+		a.mu.Lock()
+		r = a.replay
+		a.replay = nil
+		a.mu.Unlock()
 	}
-	method := "session/load"
-	if !a.spec.Rebuild && a.canResume() {
-		method = "session/resume"
-	}
-	err := p.conn.call(sctx, method, params, &res)
-	a.mu.Lock()
-	r := a.replay
-	a.replay = nil
-	a.mu.Unlock()
 	if err != nil {
+		var rerr *rpcError
+		if errors.As(err, &rerr) && rerr.Code == codeSessionNotFound {
+			return fmt.Errorf("antigravity: %s: %w: %v", id, agent.ErrConversationNotFound, err)
+		}
 		return a.sessionError("resume the session "+id, err, p)
 	}
 	res.SessionID = id
@@ -387,6 +404,9 @@ func (a *Adapter) openSession(ctx context.Context) error {
 	}
 	return a.applyModel(sctx)
 }
+
+// codeSessionNotFound is agy's error code for a session it does not have.
+const codeSessionNotFound = -32002
 
 // canResume reports whether agy resumes a session without replaying it
 // (sessionCapabilities.resume).
@@ -424,6 +444,9 @@ func (a *Adapter) applySessionLocked(res sessionResult) {
 	if res.Modes != nil {
 		a.modes = res.Modes
 		a.mode = res.Modes.CurrentModeID
+	}
+	if tier := strings.TrimSpace(res.Meta.Antigravity.Tier.Name); tier != "" {
+		a.plan = tier
 	}
 }
 

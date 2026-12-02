@@ -33,7 +33,7 @@ func TestTurns(t *testing.T) {
 		t.Fatalf("text %q", got)
 	}
 	r.rec.view(func(p *agent.Projection, events []agent.Event) {
-		if p.LastTurn.Usage == nil || p.LastTurn.Usage.Output != 300 || p.LastTurn.Usage.CacheRead != 200 || p.LastTurn.Usage.Input != 1000 {
+		if p.LastTurn.Usage == nil || p.LastTurn.Usage.Output != 250 || p.LastTurn.Usage.Reasoning != 50 || p.LastTurn.Usage.CacheRead != 200 || p.LastTurn.Usage.Input != 1200 {
 			t.Fatalf("usage %+v", p.LastTurn.Usage)
 		}
 		if p.LastTurn.Usage.Window != 1000000 {
@@ -68,7 +68,7 @@ func TestTurns(t *testing.T) {
 			t.Fatalf("tool part %+v", part)
 		}
 		c := decode[map[string]any](t, part.Content)
-		if c["tool"] != "Command" || c["command"] != "echo hello" {
+		if c["tool"] != "run_command" || c["command"] != "echo hello" || c["exit_code"] != float64(0) {
 			t.Fatalf("tool content %v", c)
 		}
 	})
@@ -304,7 +304,7 @@ func TestSystemPromptAndImages(t *testing.T) {
 	r.send("/system")
 	r.waitTurns(1)
 	got := r.lastText()
-	for _, want := range []string{"socrates's ask_user", "Always answer in haiku.", "Reply style: concise"} {
+	for _, want := range []string{"mcp_socrates_ask_user", "Always answer in haiku.", "Reply style: concise"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("the system prompt has no %q:\n%s", want, got)
 		}
@@ -344,7 +344,8 @@ func TestQuestion(t *testing.T) {
 			} `json:"options"`
 		} `json:"questions"`
 	}](t, ask.Payload)
-	if len(payload.Questions) != 1 || len(payload.Questions[0].Options) != 2 {
+	// agy's free-text field beside the choice is the choice's "Other".
+	if len(payload.Questions) != 1 || len(payload.Questions[0].Options) != 2 || !strings.Contains(string(ask.Payload), `"allow_other":true`) {
 		t.Fatalf("payload %s", ask.Payload)
 	}
 	answer, _ := json.Marshal(map[string]any{"answers": map[string]any{payload.Questions[0].ID: map[string]any{
@@ -353,7 +354,25 @@ func TestQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitTurns(1)
-	if got := r.lastText(); got != `answer: accept {"db":"sqlite"}` {
+	if got := r.lastText(); got != `answer: accept {"q1":"2"}` {
+		t.Fatalf("text %q", got)
+	}
+	// An answer in the person's own words goes into agy's field for them.
+	r.send("/question")
+	eventually(t, 5*time.Second, "the second ask", func() bool { return r.rec.count(agent.TypeAsk, nil) == 2 })
+	var second agent.Event
+	r.rec.view(func(_ *agent.Projection, events []agent.Event) {
+		for _, ev := range events {
+			if ev.Type == agent.TypeAsk {
+				second = ev
+			}
+		}
+	})
+	if err := r.a.Answer(context.Background(), second.AskID, json.RawMessage(`{"answers":{"q1":{"other":"mariadb"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	r.waitTurns(2)
+	if got := r.lastText(); got != `answer: accept {"q1_other":"mariadb"}` {
 		t.Fatalf("text %q", got)
 	}
 }
