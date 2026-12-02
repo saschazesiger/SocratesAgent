@@ -92,6 +92,24 @@ with your own -, look a model named loosely up and choose it yourself, and never
   agent and model chosen, the report coming back once, nobody asked and the person told. Its comment has the
   environment.
 
+  Results of 2026-12-02 (parents on the small models: haiku, gpt-6-luna, deepseek-v4-flash):
+
+  | Case | Result |
+  |---|---|
+  | Claude Code → Codex, "GPT-6.1-Sol" named | 3 of 3: `gpt-6.1-sol`, report by the wait, code word told |
+  | Claude Code → "the best Codex model" | 3 of 3: looked the models up, took `gpt-6.2-astra` ("most capable") |
+  | Codex → Claude Code haiku | 3 of 3 |
+  | OpenCode → Claude Code haiku | 3 of 3: ended its turn, the report came as a message |
+  | Claude Code → OpenCode deepseek-v4-flash | 2 of 2 (OpenRouter's `~…-latest` alias of it once) |
+  | OpenCode → "the best Codex model" | 1 of 1: `gpt-6.2-astra` |
+  | A follow-up to the same subagent | 2 of 2: `message_subagent`, two jobs, both answers told |
+  | Two subagents at once | 2 of 2: one wait for both |
+
+  What the rounds taught: a subagent whose CLI cannot start used to fail only after 10 minutes (now 2, with
+  the CLI's own words); when one failed, haiku started it again by itself. Never link a real `CODEX_HOME`
+  into a test server: a codex killed with the test left that home's state database "backfilling" and every
+  codex on the account failed to start (the scenario copies `auth.json` instead).
+
 ## Known limits
 
 - A subagent shares its parent's folder: two that edit the same files at once get in each other's way, as
