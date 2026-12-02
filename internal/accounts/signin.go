@@ -191,15 +191,27 @@ func (s *SignIns) StartClaude(ctx context.Context, account, bin string, env []st
 // on a pseudo terminal, until it shows the page to open; the code that page
 // shows is typed into it (Code). agy writes the login into the account's
 // folder itself. onDone is called once, when the flow ends, with nil for a
-// login.
-func (s *SignIns) StartAntigravity(ctx context.Context, account, bin string, env []string, onDone func(error)) (Flow, error) {
-	f := newFlow(account, Antigravity, onDone)
+// login, after onEmail with the address agy said it signed in ("Logged in
+// as ..."), when it said one.
+func (s *SignIns) StartAntigravity(ctx context.Context, account, bin string, env []string, onDone func(error), onEmail func(string)) (Flow, error) {
+	var c *claudeSignIn
+	f := newFlow(account, Antigravity, func(err error) {
+		if err == nil && c != nil && onEmail != nil {
+			out, _, _ := c.output()
+			if email := loggedInAs(out); email != "" {
+				onEmail(email)
+			}
+		}
+		if onDone != nil {
+			onDone(err)
+		}
+	})
 	cmdEnv, args, err := antigravityLogin(env)
 	if err != nil {
 		f.cancel()
 		return Flow{}, err
 	}
-	c, err := startTerminalLogin("The Antigravity CLI", exec.Command(bin, args...), cmdEnv)
+	c, err = startTerminalLogin("The Antigravity CLI", exec.Command(bin, args...), cmdEnv)
 	if err != nil {
 		f.cancel()
 		return Flow{}, err

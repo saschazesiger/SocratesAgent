@@ -1,7 +1,15 @@
 package accounts
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 )
@@ -36,4 +44,84 @@ func cut(kv string) (string, string, bool) {
 		}
 	}
 	return "", "", false
+}
+
+// loggedIn is the line agy ends a sign-in with: "Logged in as <address>."
+var loggedIn = regexp.MustCompile(`(?m)^\s*Logged in as (\S+@\S+?)\.?\s*$`)
+
+// loggedInAs is the address a sign-in's output says it signed in, "" when
+// it says none.
+func loggedInAs(out string) string {
+	m := loggedIn.FindAllStringSubmatch(strings.ReplaceAll(plainText(out), "\r", ""), -1)
+	if len(m) == 0 {
+		return ""
+	}
+	return m[len(m)-1][1]
+}
+
+// ReadAntigravityUsage asks agy, as the account whose environment env is,
+// how much of its limits is used (`agy usage --json`): per group of models
+// a five-hour and a weekly window. Gemini's are the account's "5h" and "7d"
+// (the models a chat runs on unless told otherwise), the other groups' are
+// named after them ("Claude and GPT 5h"). A window never used - agy says it
+// renews in 1970 - reads 0% with no renewal.
+func ReadAntigravityUsage(ctx context.Context, bin string, env []string) ([]Window, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "usage", "--json")
+	cmd.Env = antigravity.CommandEnv(env)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		if words := lastWords(stderr.String()); words != "" {
+			return nil, fmt.Errorf("agy usage: %s", words)
+		}
+		return nil, fmt.Errorf("agy usage: %w", err)
+	}
+	return parseAntigravityUsage(out)
+}
+
+// parseAntigravityUsage reads `agy usage --json`.
+func parseAntigravityUsage(out []byte) ([]Window, error) {
+	var doc struct {
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						Window    string   `json:"window"`
+						Remaining *float64 `json:"remaining_fraction"`
+						ResetTime string   `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(out), &doc); err != nil {
+		return nil, fmt.Errorf("agy usage: %w", err)
+	}
+	var windows []Window
+	for _, g := range doc.Command.Data.Groups {
+		prefix := ""
+		if !strings.HasPrefix(strings.ToLower(g.Name), "gemini") {
+			prefix = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(g.Name, " models"), " Models")) + " "
+		}
+		for _, b := range g.Buckets {
+			if b.Remaining == nil {
+				continue
+			}
+			label := WindowLabel(b.Window)
+			if label != "5h" && label != "7d" {
+				continue
+			}
+			w := Window{Label: prefix + label, UsedPercent: max(0, min(100, (1-*b.Remaining)*100))}
+			if at, err := time.Parse(time.RFC3339, b.ResetTime); err == nil && at.Year() > 2000 {
+				w.ResetsAt = at.Unix()
+			}
+			windows = append(windows, w)
+		}
+	}
+	return windows, nil
 }

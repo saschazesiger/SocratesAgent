@@ -66,6 +66,32 @@ func TestAnAntigravityChatNeverRotatesGoogleAccounts(t *testing.T) {
 		t.Fatal("the agent said nothing")
 	}
 
+	// The dashboard has the account's windows from agy, and its plan from
+	// the chat's session.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		acct, _ := c.store.GetAccount(a)
+		if acct.Plan == "Google AI Pro" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the plan: %+v", acct)
+		}
+	}
+	list, _, _ = c.listAccounts(t)
+	for _, v := range list {
+		labels := []string{}
+		for _, w := range v.Limits {
+			labels = append(labels, w.Label)
+		}
+		want := "7d 5h Claude and GPT 7d Claude and GPT 5h"
+		if v.Kind == accounts.APIKey {
+			want = ""
+		}
+		if got := strings.Join(labels, " "); got != want {
+			t.Fatalf("%s's windows: %q", v.Label, got)
+		}
+	}
+
 	c.send(t, id, "m2", "/limit")
 	events := c.waitJournal(t, id, 30*time.Second, "the limit", turnsEnded(2))
 	if p := agent.Fold(events); p.LastTurn == nil || p.LastTurn.Outcome != agent.OutcomeLimited {

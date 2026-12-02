@@ -257,7 +257,8 @@ func storedLimits(a *store.Account) []usageWindow {
 
 // limitsOf is an account's usage windows as they stand now: Claude's from
 // Anthropic's usage endpoint with the account's own login (read, never
-// refreshed), Codex's from codex itself, and otherwise what the account's
+// refreshed), Codex's from codex itself, Antigravity's from agy itself, and
+// otherwise what the account's
 // chats last reported (rate_limit events). A reading that cannot be taken
 // falls back to the stored one.
 func (h *accountHub) limitsOf(ctx context.Context, a *store.Account) []usageWindow {
@@ -269,6 +270,10 @@ func (h *accountHub) limitsOf(ctx context.Context, a *store.Account) []usageWind
 			}
 		case accounts.Codex:
 			if windows := h.codexLimits(ctx, a); len(windows) > 0 {
+				return current(windows, time.Now())
+			}
+		case accounts.Antigravity:
+			if windows := h.antigravityLimits(ctx, a); len(windows) > 0 {
 				return current(windows, time.Now())
 			}
 		}
@@ -299,8 +304,42 @@ func (h *accountHub) codexLimits(ctx context.Context, a *store.Account) []usageW
 			_ = h.srv.store.SetAccountIdentity(a.ID, usage.Email, usage.Plan)
 		}
 	}
-	out := make([]usageWindow, 0, len(r.usage.Windows))
-	for _, w := range r.usage.Windows {
+	return windowsOf(r.usage.Windows)
+}
+
+// antigravityLimits is the last reading agy gave of an account's windows
+// (`agy usage`), taken again when it is older than codexUsageEvery. A reading
+// is kept with the account too, for when agy cannot be asked.
+func (h *accountHub) antigravityLimits(ctx context.Context, a *store.Account) []usageWindow {
+	h.codexMu.Lock()
+	r, ok := h.codexUsage[a.ID]
+	h.codexMu.Unlock()
+	if !ok || time.Since(r.at) > codexUsageEvery {
+		bin, env, err := h.antigravityCLI(a)
+		if err != nil {
+			return nil
+		}
+		windows, err := accounts.ReadAntigravityUsage(ctx, bin, env)
+		if err != nil {
+			log.Printf("accounts: the limits of %s: %v", a.ID, err)
+		}
+		r = codexReading{at: time.Now(), usage: accounts.CodexUsage{Windows: windows}}
+		h.codexMu.Lock()
+		h.codexUsage[a.ID] = r
+		h.codexMu.Unlock()
+		if len(windows) > 0 {
+			if raw, err := json.Marshal(windowsOf(windows)); err == nil {
+				_ = h.srv.store.SetAccountLimits(a.ID, raw, time.Now().UnixMilli())
+			}
+		}
+	}
+	return windowsOf(r.usage.Windows)
+}
+
+// windowsOf is an agent's reading as the dashboard shows it.
+func windowsOf(windows []accounts.Window) []usageWindow {
+	out := make([]usageWindow, 0, len(windows))
+	for _, w := range windows {
 		out = append(out, usageWindow{Label: w.Label, UsedPercent: w.UsedPercent, ResetsAt: epochTime(w.ResetsAt)})
 	}
 	return out
@@ -1078,7 +1117,10 @@ func (s *Server) handleAccountSignIn(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		flow, err := s.accounts.signins.StartAntigravity(ctx, a.ID, bin, env, onDone)
+		// agy says whom it signed in, and that is the account's address: its
+		// login file, which would say it too, is the runtime's alone.
+		onEmail := func(email string) { _ = s.store.SetAccountIdentity(a.ID, email, "") }
+		flow, err := s.accounts.signins.StartAntigravity(ctx, a.ID, bin, env, onDone, onEmail)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, "The Antigravity CLI did not start a sign-in: "+err.Error())
 			return

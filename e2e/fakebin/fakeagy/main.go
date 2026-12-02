@@ -107,7 +107,7 @@ func signIn(geminiDir string) int {
 			fmt.Println(err)
 			return 1
 		}
-		fmt.Println("Logged in as fake@example.com")
+		fmt.Println("Logged in as fake@example.com.")
 		return 0
 	}
 }
@@ -127,8 +127,14 @@ gemini-4-hydrogen-high  Gemini 4 Hydrogen (High)
 gemini-4-hydrogen-low   Gemini 4 Hydrogen (Low)
 `
 
-// usageJSON is what `agy usage --json` prints.
-const usageJSON = `{"email":"fake@example.com","tier":"Google AI Pro","groups":[{"name":"Gemini","limits":[{"window":"5h","used_percent":12,"resets_at":"2030-01-01T00:00:00Z"},{"window":"weekly","used_percent":30,"resets_at":"2030-01-05T00:00:00Z"}]}]}`
+// usageJSON is what `agy usage --json` prints, in agy 1.5.22's shape: per
+// group of models a weekly and a five-hour bucket with the fraction left; a
+// bucket never touched renews "1970".
+const usageJSON = `{"conversation_id":"","status":"SUCCESS","response":"","command":{"name":"usage","data":{"groups":[` +
+	`{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.7,"reset_time":"2030-01-05T00:00:00Z"},` +
+	`{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.88,"reset_time":"2030-01-01T00:00:00Z"}]},` +
+	`{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},` +
+	`{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}`
 
 func writeJSON(path string, v any) error {
 	raw, err := json.MarshalIndent(v, "", "  ")

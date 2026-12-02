@@ -277,6 +277,9 @@ func (a *Adapter) emitInfoLocked() {
 	}
 	if a.plan != "" {
 		info["plan"] = a.plan
+		// The account's plan, as Claude's chats report theirs: the server
+		// keeps it with the account (its e-mail comes from the sign-in).
+		info["account"] = map[string]string{"plan": a.plan}
 	}
 	raw, _ := json.Marshal(info)
 	a.out.Emit(agent.Event{Type: agent.TypeAgentInfo, Content: raw})
