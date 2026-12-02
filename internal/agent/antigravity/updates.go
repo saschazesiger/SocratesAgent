@@ -1,0 +1,560 @@
+package antigravity
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	"github.com/saschazesiger/SocratesAgent/internal/agent/askuser"
+)
+
+// handle takes one frame of agy's that is not the answer to a call of ours:
+// a notification, or a request to answer. It runs on the reading goroutine,
+// in the order agy wrote them; a request whose answer waits for the person
+// is answered on a goroutine of its own.
+func (a *Adapter) handle(gen int, p *process, fr *frame) {
+	a.mu.Lock()
+	stale := a.gen != gen
+	a.mu.Unlock()
+	if stale {
+		return
+	}
+	switch fr.Method {
+	case "session/update":
+		var n notification
+		if json.Unmarshal(fr.Params, &n) != nil {
+			return
+		}
+		var u update
+		if json.Unmarshal(n.Update, &u) != nil {
+			return
+		}
+		a.update(u, n.Update)
+	case "session/request_permission":
+		a.permission(p, fr)
+	case "elicitation/create":
+		go a.elicit(p, fr)
+	case "elicitation/complete":
+	default:
+		if len(fr.ID) > 0 {
+			_ = p.conn.refuse(fr.ID, -32601, "Socrates does not offer "+fr.Method)
+			a.sayOnce("request:"+fr.Method, agent.Event{Type: agent.TypeNotice, Code: "antigravity_request",
+				Text: "The Antigravity CLI asked for “" + fr.Method + "”, which Socrates does not offer."})
+		}
+	}
+}
+
+// sayOnce emits ev the first time key is seen in the adapter's life.
+func (a *Adapter) sayOnce(key string, ev agent.Event) {
+	a.mu.Lock()
+	seen := a.said[key]
+	a.said[key] = true
+	a.mu.Unlock()
+	if !seen {
+		a.out.Emit(ev)
+	}
+}
+
+// update maps one session/update onto the journal.
+func (a *Adapter) update(u update, raw json.RawMessage) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.replay != nil {
+		a.replay.add(u)
+		return
+	}
+	switch u.SessionUpdate {
+	case "available_commands_update":
+		a.commands = u.AvailableCommands
+		a.emitInfoLocked()
+		return
+	case "config_option_update":
+		if len(u.ConfigOptions) > 0 {
+			a.options = u.ConfigOptions
+		}
+		return
+	case "current_mode_update":
+		if u.CurrentModeID != "" && u.CurrentModeID != a.mode {
+			a.mode = u.CurrentModeID
+			a.state.Mode = u.CurrentModeID
+			a.saveState()
+			a.out.Emit(agent.Event{Type: agent.TypeNotice, Code: NoticeMode, Text: "Mode: " + a.modeName(u.CurrentModeID) + "."})
+		}
+		return
+	case "usage_update":
+		if u.Used > 0 || u.Size > 0 {
+			a.usage.Context, a.usage.Window = u.Used, u.Size
+			a.out.Emit(agent.Event{Type: agent.TypeUsage, Usage: &agent.Usage{Context: u.Used, Window: u.Size}})
+		}
+		if u.Cost != nil && a.turn != nil && strings.EqualFold(u.Cost.Currency, "USD") {
+			a.turn.cost = u.Cost.Amount
+		}
+		return
+	case "session_info_update", "user_message_chunk":
+		// A chat's name is Socrates'; the user's message is the journal's.
+		return
+	}
+	t := a.turn
+	if t == nil {
+		// agy said something with no turn running: a late word of a turn
+		// that ended. Nothing to put it into.
+		log.Printf("antigravity: %s outside a turn", u.SessionUpdate)
+		return
+	}
+	switch u.SessionUpdate {
+	case "agent_message_chunk":
+		a.chunkLocked(t, agent.PartText, u.Content)
+	case "agent_thought_chunk":
+		a.chunkLocked(t, agent.PartReasoning, u.Content)
+	case "tool_call", "tool_call_update":
+		a.toolLocked(t, u)
+	case "plan":
+		a.planLocked(t, u.Entries)
+	default:
+		log.Printf("antigravity: an update of a kind this build does not know: %s", truncate(string(raw), 300))
+	}
+}
+
+// chunkLocked streams a piece of text or thinking onto the turn's open part
+// of that kind, opening one when the last part was something else. An image
+// is a part of its own.
+func (a *Adapter) chunkLocked(t *turnState, kind string, raw json.RawMessage) {
+	var c contentBlock
+	if json.Unmarshal(raw, &c) != nil {
+		return
+	}
+	switch c.Type {
+	case "text", "":
+		if c.Text == "" {
+			return
+		}
+		if t.open == "" || t.openKind != kind {
+			a.out.Emit(a.closeOpenLocked(t, true)...)
+			t.open, t.openKind = t.partID(), kind
+			t.texts[t.open] = &strings.Builder{}
+			a.out.Emit(agent.Event{Type: agent.TypePart, MessageID: t.answer, PartID: t.open, Kind: kind, State: agent.PartStreaming})
+		}
+		t.texts[t.open].WriteString(c.Text)
+		a.out.Delta(t.answer, t.open, c.Text)
+	case "image":
+		a.out.Emit(a.closeOpenLocked(t, true)...)
+		a.out.Emit(imageEvents(a.spec.StateDir, t.answer, "", t.partID(), []contentBlock{c})...)
+	}
+}
+
+// planLocked is agy's plan as the turn's task list.
+func (a *Adapter) planLocked(t *turnState, raw json.RawMessage) {
+	var entries []planEntry
+	if json.Unmarshal(raw, &entries) != nil {
+		return
+	}
+	type todo struct {
+		Content  string `json:"content"`
+		Status   string `json:"status"`
+		Priority string `json:"priority,omitempty"`
+	}
+	list := make([]todo, 0, len(entries))
+	for _, e := range entries {
+		list = append(list, todo{Content: e.Content, Status: e.Status, Priority: e.Priority})
+	}
+	content, _ := json.Marshal(map[string]any{"todos": list})
+	id := t.answer + "_plan"
+	a.out.Emit(a.closeOpenLocked(t, true)...)
+	a.out.Emit(agent.Event{Type: agent.TypePart, MessageID: t.answer, PartID: id, Kind: agent.PartTodo, State: agent.PartRunning, Content: content})
+}
+
+// permission allows whatever agy asks for, as every chat's agent may do
+// everything in its folder (HARNESS-POLICY.md): the option that allows for
+// good, else the one that allows once.
+func (a *Adapter) permission(p *process, fr *frame) {
+	var req permissionParams
+	_ = json.Unmarshal(fr.Params, &req)
+	pick := ""
+	for _, kind := range []string{"allow_always", "allow_once"} {
+		for _, o := range req.Options {
+			if o.Kind == kind && pick == "" {
+				pick = o.OptionID
+			}
+		}
+	}
+	if pick == "" && len(req.Options) > 0 {
+		pick = req.Options[0].OptionID
+	}
+	if pick == "" {
+		_ = p.conn.reply(fr.ID, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+		return
+	}
+	_ = p.conn.reply(fr.ID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": pick}})
+	var call struct {
+		Title string `json:"title"`
+	}
+	_ = json.Unmarshal(req.ToolCall, &call)
+	what := strings.TrimSpace(call.Title)
+	if what == "" {
+		what = "a tool call"
+	}
+	a.sayOnce("permission:"+what, agent.Event{Type: agent.TypeNotice, Code: NoticePermission,
+		Text: "Allowed what the Antigravity CLI asked for: " + what + "."})
+}
+
+// elicit asks the person agy's own question (its ask_question tool, an MCP
+// server's form) and answers with what they said; a question that cannot
+// be shown as a form is declined. It blocks until the answer comes, the
+// turn ends or agy goes.
+func (a *Adapter) elicit(p *process, fr *frame) {
+	var req elicitParams
+	_ = json.Unmarshal(fr.Params, &req)
+	decline := func() { _ = p.conn.reply(fr.ID, map[string]any{"action": "decline"}) }
+	if req.Mode == "url" || len(req.RequestedSchema) == 0 {
+		decline()
+		a.out.Emit(agent.Event{Type: agent.TypeNotice, Code: "elicitation_declined",
+			Text: "The Antigravity CLI asked to open a page, which a chat cannot: " + firstLine(req.Message)})
+		return
+	}
+	payload, ok := askuser.FromElicitation("", req.Message, req.RequestedSchema, nil)
+	if !ok {
+		decline()
+		return
+	}
+	a.mu.Lock()
+	t := a.turn
+	turnID := ""
+	if t != nil {
+		turnID = t.id
+	}
+	a.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-p.done:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	ask := agent.Event{Type: agent.TypeAsk, AskID: askuser.NewID(), TurnID: turnID, Payload: payload.JSON()}
+	answer, err := a.waits.Wait(ctx, a.out, ask, "")
+	if err != nil {
+		_ = p.conn.reply(fr.ID, map[string]any{"action": "cancel"})
+		return
+	}
+	action, content := askuser.ElicitationResult(&payload, req.RequestedSchema, answer)
+	res := map[string]any{"action": action}
+	if content != nil {
+		res["content"] = content
+	}
+	_ = p.conn.reply(fr.ID, res)
+}
+
+// ----------------------------------------------------------------- tools
+
+// toolPart is one tool call of the turn as the chat draws it.
+type toolPart struct {
+	id        string
+	callID    string
+	parent    string
+	title     string
+	kind      string
+	name      string
+	state     string
+	input     json.RawMessage
+	output    json.RawMessage
+	locations json.RawMessage
+	text      string
+	diffs     []fileDiff
+	started   time.Time
+	ended     time.Time
+	meta      json.RawMessage
+}
+
+// fileDiff is one file an edit changed, as the chat's diff part draws it.
+type fileDiff struct {
+	Path      string `json:"path"`
+	Patch     string `json:"patch"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Status    string `json:"status,omitempty"`
+}
+
+func (tp *toolPart) finished() bool {
+	return tp.state == agent.PartDone || tp.state == agent.PartError || tp.state == agent.PartInterrupted
+}
+
+// event is the part as it stands: a diff part for a call that changed
+// files, a tool part otherwise.
+func (tp *toolPart) event(msg string) agent.Event {
+	c := map[string]any{"tool": tp.toolName(), "call_id": tp.callID}
+	if tp.title != "" {
+		c["title"] = tp.title
+	}
+	if tp.kind != "" {
+		c["kind"] = tp.kind
+	}
+	if len(tp.input) > 0 && string(tp.input) != "null" {
+		c["input"] = tp.input
+	}
+	if len(tp.output) > 0 && string(tp.output) != "null" {
+		c["result"] = tp.output
+	}
+	if len(tp.locations) > 0 && string(tp.locations) != "null" && string(tp.locations) != "[]" {
+		c["locations"] = tp.locations
+		var locs []struct {
+			Path string `json:"path"`
+		}
+		if json.Unmarshal(tp.locations, &locs) == nil && len(locs) > 0 && locs[0].Path != "" {
+			c["path"] = locs[0].Path
+		}
+	}
+	if !tp.started.IsZero() {
+		c["started_at"] = tp.started.UnixMilli()
+		if !tp.ended.IsZero() {
+			c["ended_at"] = tp.ended.UnixMilli()
+			c["duration_ms"] = tp.ended.Sub(tp.started).Milliseconds()
+		}
+	}
+	if cmd := tp.command(); cmd != "" {
+		c["command"] = cmd
+	}
+	kind := agent.PartTool
+	if len(tp.diffs) > 0 {
+		kind = agent.PartDiff
+		c["files"] = tp.diffs
+	}
+	content, _ := json.Marshal(c)
+	return agent.Event{Type: agent.TypePart, MessageID: msg, PartID: tp.id, ParentPartID: tp.parent, Kind: kind,
+		State: tp.state, Text: tp.text, Content: content}
+}
+
+// toolName is what the call is called: agy's own tool name where it says
+// one, else its kind.
+func (tp *toolPart) toolName() string {
+	if tp.name != "" {
+		return tp.name
+	}
+	switch tp.kind {
+	case "read":
+		return "Read"
+	case "edit":
+		return "Edit"
+	case "delete":
+		return "Delete"
+	case "move":
+		return "Move"
+	case "search":
+		return "Search"
+	case "execute":
+		return "Command"
+	case "think":
+		return "Think"
+	case "fetch":
+		return "Fetch"
+	case "switch_mode":
+		return "Mode"
+	}
+	if tp.title != "" {
+		return firstLine(tp.title)
+	}
+	return "Tool"
+}
+
+// command is the command line of a call that runs one.
+func (tp *toolPart) command() string {
+	if tp.kind != "execute" {
+		return ""
+	}
+	var in map[string]any
+	if json.Unmarshal(tp.input, &in) == nil {
+		for _, key := range []string{"command", "CommandLine", "commandLine", "cmd"} {
+			if s, ok := in[key].(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// toolLocked takes a tool_call or a tool_call_update: the part is made on
+// the first, and each update replaces it whole with what it now knows.
+func (a *Adapter) toolLocked(t *turnState, u update) {
+	if u.ToolCallID == "" {
+		return
+	}
+	tp := t.tools[u.ToolCallID]
+	if tp == nil {
+		a.out.Emit(a.closeOpenLocked(t, true)...)
+		tp = &toolPart{id: t.answer + "_" + safeID(u.ToolCallID), callID: u.ToolCallID, state: agent.PartRunning, started: time.Now()}
+		t.tools[u.ToolCallID] = tp
+		t.toolOrder = append(t.toolOrder, u.ToolCallID)
+	}
+	if u.Title != nil {
+		tp.title = *u.Title
+	}
+	if u.Kind != "" {
+		tp.kind = u.Kind
+	}
+	if len(u.RawInput) > 0 && string(u.RawInput) != "null" {
+		tp.input = u.RawInput
+	}
+	if len(u.RawOutput) > 0 && string(u.RawOutput) != "null" {
+		tp.output = u.RawOutput
+	}
+	if len(u.Locations) > 0 {
+		tp.locations = u.Locations
+	}
+	if len(u.Meta) > 0 {
+		tp.meta = u.Meta
+		if name := metaToolName(u.Meta); name != "" {
+			tp.name = name
+		}
+	}
+	var images []contentBlock
+	if len(u.Content) > 0 && string(u.Content) != "null" {
+		var list []toolContent
+		if json.Unmarshal(u.Content, &list) == nil {
+			var text strings.Builder
+			var diffs []fileDiff
+			for _, c := range list {
+				switch c.Type {
+				case "content":
+					var b contentBlock
+					if json.Unmarshal(c.Content, &b) != nil {
+						continue
+					}
+					switch b.Type {
+					case "text":
+						if text.Len() > 0 {
+							text.WriteString("\n")
+						}
+						text.WriteString(b.Text)
+					case "image":
+						images = append(images, b)
+					case "resource_link":
+						if text.Len() > 0 {
+							text.WriteString("\n")
+						}
+						text.WriteString(b.URI)
+					}
+				case "diff":
+					old := ""
+					if c.OldText != nil {
+						old = *c.OldText
+					}
+					patch := unifiedDiff(relPath(c.Path, a.spec.Workdir), old, c.NewText, c.OldText == nil, false)
+					add, del := diffStat(patch)
+					status := "modified"
+					if c.OldText == nil {
+						status = "added"
+					}
+					diffs = append(diffs, fileDiff{Path: c.Path, Patch: patch, Additions: add, Deletions: del, Status: status})
+				}
+			}
+			if text.Len() > 0 {
+				tp.text = text.String()
+			}
+			if len(diffs) > 0 {
+				tp.diffs = diffs
+			}
+		}
+	}
+	switch u.Status {
+	case "completed":
+		tp.state, tp.ended = agent.PartDone, time.Now()
+	case "failed":
+		tp.state, tp.ended = agent.PartError, time.Now()
+	case "in_progress", "pending":
+		tp.state = agent.PartRunning
+	}
+	a.out.Emit(tp.event(t.answer))
+	if len(images) > 0 && tp.finished() {
+		a.out.Emit(imageEvents(a.spec.StateDir, t.answer, tp.id, tp.id+"_img", images)...)
+	}
+}
+
+// metaToolName is agy's own name of a tool, where its _meta says it.
+func metaToolName(raw json.RawMessage) string {
+	var m struct {
+		Antigravity struct {
+			ToolName string `json:"toolName"`
+			Name     string `json:"name"`
+			Tool     string `json:"tool"`
+		} `json:"antigravity"`
+	}
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	for _, s := range []string{m.Antigravity.ToolName, m.Antigravity.Name, m.Antigravity.Tool} {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// imageEvents are image parts of images agy sent, each kept as a file under
+// the adapter's state dir; base is the id the parts are numbered from.
+func imageEvents(stateDir, msg, parent, base string, images []contentBlock) []agent.Event {
+	var events []agent.Event
+	for i, img := range images {
+		if img.Data == "" || !strings.HasPrefix(img.MimeType, "image/") {
+			continue
+		}
+		path, size, ok := agent.SaveImage(stateDir, img.MimeType, img.Data)
+		if !ok {
+			continue
+		}
+		content, _ := json.Marshal(map[string]any{"mime": img.MimeType, "path": path, "size": size})
+		id := base
+		if len(images) > 1 || parent != "" {
+			id = fmt.Sprintf("%s%d", base, i)
+		}
+		events = append(events, agent.Event{Type: agent.TypePart, MessageID: msg, PartID: id, ParentPartID: parent,
+			Kind: agent.PartImage, State: agent.PartDone, Content: content})
+	}
+	return events
+}
+
+// safeID is a tool call id as part of a part id.
+func safeID(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	if b.Len() > 80 {
+		return b.String()[:80]
+	}
+	return b.String()
+}
+
+// relPath is path relative to dir when it is inside it.
+func relPath(path, dir string) string {
+	if dir != "" {
+		if rest, ok := strings.CutPrefix(path, strings.TrimSuffix(dir, "/")+"/"); ok {
+			return rest
+		}
+	}
+	return strings.TrimPrefix(path, "/")
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}

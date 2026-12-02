@@ -24,17 +24,18 @@ import (
 // keeps its dead keys; they decode into nothing and are dropped on the next
 // save.
 
-// Harness ids. The set is closed: these five are what a session can be.
+// Harness ids. The set is closed: these six are what a session can be.
 const (
-	HarnessVSCode   = "vscode"
-	HarnessShell    = "shell"
-	HarnessClaude   = "claude"
-	HarnessCodex    = "codex"
-	HarnessOpenCode = "opencode"
+	HarnessVSCode      = "vscode"
+	HarnessShell       = "shell"
+	HarnessClaude      = "claude"
+	HarnessCodex       = "codex"
+	HarnessOpenCode    = "opencode"
+	HarnessAntigravity = "antigravity"
 )
 
 // KnownHarnesses is every harness, in the order the picker offers them.
-var KnownHarnesses = []string{HarnessShell, HarnessClaude, HarnessCodex, HarnessOpenCode, HarnessVSCode}
+var KnownHarnesses = []string{HarnessShell, HarnessClaude, HarnessCodex, HarnessOpenCode, HarnessAntigravity, HarnessVSCode}
 
 // IsHarness reports whether id names one of them.
 func IsHarness(id string) bool {
@@ -46,7 +47,7 @@ func IsHarness(id string) bool {
 	return false
 }
 
-// HarnessSettings is what the user decides about the five programs a session
+// HarnessSettings is what the user decides about the six programs a session
 // can be. Everything else about them - how they are attached to, what their
 // screen looks like, what they are allowed to do - is the app's business, not
 // a setting.
@@ -56,6 +57,9 @@ type HarnessSettings struct {
 	Claude   ClaudeOptions   `json:"claude"`
 	Codex    CodexOptions    `json:"codex"`
 	OpenCode OpenCodeOptions `json:"opencode"`
+	// Antigravity is Google's Antigravity CLI (agy). An installation saved
+	// before it existed has no key for it and keeps Default()'s.
+	Antigravity AntigravityOptions `json:"antigravity"`
 }
 
 // Common is the handful of settings every harness has: whether it is offered
@@ -131,19 +135,29 @@ type OpenCodeOptions struct {
 	DefaultModel string `json:"default_model"`
 }
 
+// AntigravityOptions is the same for the chats of Google's Antigravity CLI.
+// Its levels are a model's own as well (agy names them in a model's slug:
+// gemini-4-neon-high), so the effort is the favourite's, as OpenCode's is.
+type AntigravityOptions struct {
+	Common
+	DefaultModel  string `json:"default_model"`
+	DefaultEffort string `json:"default_effort"`
+}
+
 // CodexEfforts is a closed list because Codex does not validate the value
 // itself: a typo would reach the model as configuration and be ignored.
 var CodexEfforts = []string{"minimal", "low", "medium", "high", "xhigh"}
 
-// DefaultHarnesses is the launch surface of a fresh installation: all five
+// DefaultHarnesses is the launch surface of a fresh installation: all six
 // offered, none of them overridden.
 func DefaultHarnesses() HarnessSettings {
 	return HarnessSettings{
-		VSCode:   VSCodeOptions{Common: Common{Enabled: true}},
-		Shell:    ShellOptions{Common: Common{Enabled: true}},
-		Claude:   ClaudeOptions{Common: Common{Enabled: true}},
-		Codex:    CodexOptions{Common: Common{Enabled: true}},
-		OpenCode: OpenCodeOptions{Common: Common{Enabled: true}},
+		VSCode:      VSCodeOptions{Common: Common{Enabled: true}},
+		Shell:       ShellOptions{Common: Common{Enabled: true}},
+		Claude:      ClaudeOptions{Common: Common{Enabled: true}},
+		Codex:       CodexOptions{Common: Common{Enabled: true}},
+		OpenCode:    OpenCodeOptions{Common: Common{Enabled: true}},
+		Antigravity: AntigravityOptions{Common: Common{Enabled: true}},
 	}
 }
 
@@ -162,6 +176,8 @@ func (h HarnessSettings) Entry(id string) (Common, bool) {
 		return h.Codex.Common, true
 	case HarnessOpenCode:
 		return h.OpenCode.Common, true
+	case HarnessAntigravity:
+		return h.Antigravity.Common, true
 	}
 	return Common{}, false
 }
@@ -194,6 +210,8 @@ func (h HarnessSettings) Defaults(id string) (model, effort string) {
 		return h.Codex.DefaultModel, h.Codex.DefaultEffort
 	case HarnessOpenCode:
 		return h.OpenCode.DefaultModel, ""
+	case HarnessAntigravity:
+		return h.Antigravity.DefaultModel, h.Antigravity.DefaultEffort
 	}
 	return "", ""
 }
@@ -223,6 +241,11 @@ func (h *HarnessSettings) normalize() {
 	o := &h.OpenCode
 	o.Common.normalize()
 	o.DefaultModel = strings.TrimSpace(o.DefaultModel)
+
+	g := &h.Antigravity
+	g.Common.normalize()
+	g.DefaultModel = strings.TrimSpace(g.DefaultModel)
+	g.DefaultEffort = NormalizeEffort(g.DefaultEffort)
 }
 
 // oneOf keeps a value that is on the list and replaces anything else with the

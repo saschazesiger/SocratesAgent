@@ -1,0 +1,448 @@
+package antigravity
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/saschazesiger/SocratesAgent/internal/agent"
+)
+
+// turnState is the turn agy runs: one session/prompt, from its call to its
+// answer.
+type turnState struct {
+	id string
+	// user is the journal's user message the turn answers, "" for a
+	// command's turn.
+	user string
+	// answer is the assistant message the turn's parts go into.
+	answer string
+	n      int
+	// open is the text or reasoning part streaming now, and openKind its
+	// kind: the next chunk of the same kind goes onto it, anything else
+	// closes it.
+	open     string
+	openKind string
+	texts    map[string]*strings.Builder
+	tools    map[string]*toolPart
+	// toolOrder keeps the calls in the order they started.
+	toolOrder []string
+	cancelled bool
+	limited   bool
+	failure   string
+	usage     agent.Usage
+	cost      float64
+	model     string
+	ended     bool
+}
+
+func newTurnID() string { return "t_" + randomHex(8) }
+
+func newMessageID() string { return "a_" + randomHex(8) }
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// partID is the turn's next part id.
+func (t *turnState) partID() string {
+	t.n++
+	return fmt.Sprintf("%s_p%d", t.answer, t.n)
+}
+
+// errStopped is a Send to an adapter that is stopping.
+var errStopped = errors.New("the Antigravity CLI is stopping")
+
+// Send hands a message to agy: now when it is free, else after the turns
+// before it (agy takes one prompt at a time).
+func (a *Adapter) Send(ctx context.Context, msg agent.Outgoing) error {
+	j := job{msg: msg, text: msg.Text}
+	a.mu.Lock()
+	if a.ending {
+		a.mu.Unlock()
+		return errStopped
+	}
+	// The person writing after a limit is the person going on with this
+	// account: what the limit held goes first, then this. A message the
+	// journal has from before the limited turn's end was written while it
+	// ran, whenever it arrives: it waits with what the limit held.
+	if a.held != "" && msg.AfterTurn != a.held {
+		a.queue = append(a.queue, j)
+		a.out.Emit(agent.Event{Type: agent.TypeMessageState, MessageID: msg.MessageID, State: agent.MessageQueued})
+		a.mu.Unlock()
+		return nil
+	}
+	if a.held != "" {
+		a.held = ""
+		a.queue = append(a.queue, j)
+		if a.prompting || a.turn != nil {
+			a.out.Emit(agent.Event{Type: agent.TypeMessageState, MessageID: msg.MessageID, State: agent.MessageQueued})
+			a.mu.Unlock()
+			return nil
+		}
+		a.mu.Unlock()
+		a.next()
+		return nil
+	}
+	if a.prompting || a.turn != nil || len(a.queue) > 0 {
+		a.queue = append(a.queue, j)
+		a.out.Emit(agent.Event{Type: agent.TypeMessageState, MessageID: msg.MessageID, State: agent.MessageQueued})
+		a.mu.Unlock()
+		return nil
+	}
+	return a.runLocked(j)
+}
+
+// next runs the first queued job when the adapter is free for it.
+func (a *Adapter) next() {
+	a.mu.Lock()
+	if a.ending || a.prompting || a.turn != nil || a.held != "" || len(a.queue) == 0 {
+		a.mu.Unlock()
+		return
+	}
+	j := a.queue[0]
+	a.queue = a.queue[1:]
+	if err := a.runLocked(j); err != nil {
+		if j.msg.MessageID != "" {
+			a.out.Emit(agent.Event{Type: agent.TypeError, Code: "send_failed", MessageID: j.msg.MessageID, Text: err.Error()})
+		} else {
+			a.out.Emit(agent.Event{Type: agent.TypeError, Code: "command_failed", Text: j.display + ": " + err.Error()})
+		}
+	}
+}
+
+// runLocked starts a job's turn. It is called with mu held and releases it.
+func (a *Adapter) runLocked(j job) error {
+	p, session := a.proc, a.session
+	if p == nil || session == "" {
+		a.mu.Unlock()
+		return errClosed
+	}
+	text := j.text
+	if j.msg.MessageID != "" {
+		// What changed about the model's instructions since the session
+		// was told goes with the message.
+		text = agent.WithNote(a.notes.Switch(a.model), text)
+	}
+	blocks, err := promptBlocks(text, j.msg.Attachments)
+	if err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	t := &turnState{id: newTurnID(), user: j.msg.MessageID, answer: newMessageID(), texts: map[string]*strings.Builder{},
+		tools: map[string]*toolPart{}, model: a.model}
+	a.turn, a.prompting = t, true
+	var events []agent.Event
+	if j.msg.MessageID != "" {
+		events = append(events, agent.Event{Type: agent.TypeMessageState, MessageID: j.msg.MessageID, State: agent.MessageDelivered})
+	} else if j.display != "" {
+		// A command's turn shows what it ran as its user message.
+		user := "u_" + randomHex(8)
+		t.user = user
+		events = append(events, agent.Event{Type: agent.TypeMessage, MessageID: user, Role: agent.RoleUser,
+			State: agent.MessageDelivered, Text: j.display})
+	}
+	events = append(events,
+		agent.Event{Type: agent.TypeTurnStarted, TurnID: t.id, MessageID: t.user},
+		agent.Event{Type: agent.TypeMessage, MessageID: t.answer, Role: agent.RoleAssistant, State: agent.MessageStreaming,
+			TurnID: t.id, Model: a.model, Effort: a.effort})
+	a.out.Emit(events...)
+	a.mu.Unlock()
+	go a.prompt(p, session, t, blocks)
+	return nil
+}
+
+// prompt runs one session/prompt to its answer and ends the turn with it.
+func (a *Adapter) prompt(p *process, session string, t *turnState, blocks []contentBlock) {
+	var res promptResult
+	err := p.conn.call(context.Background(), "session/prompt", promptParams{SessionID: session, Prompt: blocks}, &res)
+	a.mu.Lock()
+	a.prompting = false
+	if a.turn != t {
+		a.mu.Unlock()
+		return
+	}
+	switch {
+	case err != nil:
+		a.failLocked(t, err)
+	case res.StopReason == "cancelled":
+		t.cancelled = true
+	case res.StopReason == "refusal":
+		t.failure = "The model refused to go on."
+	case res.StopReason == "max_tokens":
+		t.failure = "The model's answer reached its token limit."
+	case res.StopReason == "max_turn_requests":
+		t.failure = "The turn reached the most model requests it may make."
+	}
+	if res.Usage != nil {
+		t.usage.Input = res.Usage.InputTokens
+		t.usage.Output = res.Usage.OutputTokens + res.Usage.ThoughtTokens
+		t.usage.Reasoning = res.Usage.ThoughtTokens
+		t.usage.CacheRead = res.Usage.CachedReadTokens
+		t.usage.CacheWrite = res.Usage.CachedWriteTokens
+		// ACP counts the cached input inside the input; the journal apart.
+		if t.usage.Input >= t.usage.CacheRead+t.usage.CacheWrite {
+			t.usage.Input -= t.usage.CacheRead + t.usage.CacheWrite
+		}
+	}
+	a.endTurnLocked("")
+	a.mu.Unlock()
+	go a.next()
+}
+
+// failLocked records why a prompt failed: a limit, a refused sign-in, or
+// anything else.
+func (a *Adapter) failLocked(t *turnState, err error) {
+	switch {
+	case errors.Is(err, errClosed):
+		t.failure = "The Antigravity CLI exited" + lastWords(a.proc)
+	case isLimitError(err):
+		t.limited = true
+		t.failure = err.Error()
+	case isAuthError(err):
+		t.failure = err.Error()
+		a.out.Emit(agent.Event{Type: agent.TypeError, Code: agent.ErrorAuth,
+			Text: "The sign-in was refused: " + err.Error() + ". Sign in again in Admin → Accounts."})
+	default:
+		t.failure = err.Error()
+	}
+}
+
+// endTurnLocked closes the running turn: what streams is ended, the
+// assistant message closed, and turn.ended written with what the turn cost.
+// reason overrides the failure when set.
+func (a *Adapter) endTurnLocked(reason string) {
+	t := a.turn
+	if t == nil || t.ended {
+		return
+	}
+	t.ended = true
+	a.turn = nil
+	if reason != "" {
+		t.failure = reason
+	}
+	outcome := agent.OutcomeCompleted
+	switch {
+	case t.limited:
+		outcome = agent.OutcomeLimited
+	case t.cancelled:
+		outcome = agent.OutcomeInterrupted
+	case t.failure != "":
+		outcome = agent.OutcomeFailed
+	}
+	var events []agent.Event
+	events = append(events, a.closeOpenLocked(t, outcome == agent.OutcomeCompleted)...)
+	for _, id := range t.toolOrder {
+		tp := t.tools[id]
+		if tp.finished() {
+			continue
+		}
+		tp.state = agent.PartInterrupted
+		events = append(events, tp.event(t.answer))
+	}
+	state := agent.MessageDone
+	if outcome != agent.OutcomeCompleted {
+		state = agent.MessageInterrupted
+	}
+	usage := t.usage
+	if a.usage.Context > 0 {
+		usage.Context, usage.Window = a.usage.Context, a.usage.Window
+	}
+	text := ""
+	if outcome == agent.OutcomeFailed || outcome == agent.OutcomeLimited {
+		text = t.failure
+	}
+	events = append(events,
+		agent.Event{Type: agent.TypeMessageState, MessageID: t.answer, State: state},
+		agent.Event{Type: agent.TypeTurnEnded, TurnID: t.id, Outcome: outcome, Usage: &usage, CostUSD: t.cost, Text: text})
+	a.held = ""
+	if outcome == agent.OutcomeLimited {
+		a.held = t.id
+	}
+	a.waits.Withdraw(func(turn, _ string) bool { return turn == t.id })
+	a.out.Emit(events...)
+}
+
+// closeOpenLocked ends the text or reasoning part that streams.
+func (a *Adapter) closeOpenLocked(t *turnState, done bool) []agent.Event {
+	if t.open == "" {
+		return nil
+	}
+	id, kind := t.open, t.openKind
+	t.open, t.openKind = "", ""
+	state := agent.PartDone
+	if !done {
+		state = agent.PartInterrupted
+	}
+	return []agent.Event{{Type: agent.TypePart, MessageID: t.answer, PartID: id, Kind: kind, State: state, Text: t.texts[id].String()}}
+}
+
+// Withdraw takes a message out of the queue while it waits there
+// (agent.MessageWithdrawer); one agy was prompted with is agy's.
+func (a *Adapter) Withdraw(_ context.Context, messageID string) (bool, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, j := range a.queue {
+		if j.msg.MessageID == messageID {
+			a.queue = append(a.queue[:i], a.queue[i+1:]...)
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Interrupt cancels the running turn (session/cancel); agy answers the
+// prompt with stopReason cancelled. One that does not answer in cancelWait
+// is ended here.
+func (a *Adapter) Interrupt(context.Context) error {
+	a.mu.Lock()
+	t, p, session := a.turn, a.proc, a.session
+	if t == nil || p == nil {
+		a.mu.Unlock()
+		return nil
+	}
+	t.cancelled = true
+	a.mu.Unlock()
+	a.waits.Withdraw(func(turn, _ string) bool { return turn == t.id })
+	if err := p.conn.notify("session/cancel", sessionOnly{SessionID: session}); err != nil {
+		return err
+	}
+	go func() {
+		time.Sleep(cancelWait)
+		a.mu.Lock()
+		if a.turn == t {
+			a.endTurnLocked("")
+		}
+		a.mu.Unlock()
+		a.next()
+	}()
+	return nil
+}
+
+// Answer hands an answer to agy's own question that waits for it
+// (elicitation/create).
+func (a *Adapter) Answer(_ context.Context, askID string, answer json.RawMessage) error {
+	return a.waits.Answer(askID, answer)
+}
+
+// Command runs one of agy's commands: compact, mode <id>, or a slash command
+// agy offers, as a prompt of its own.
+func (a *Adapter) Command(ctx context.Context, name, args string) error {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "/")
+	args = strings.TrimSpace(args)
+	switch name {
+	case "compact":
+		return a.submitCommand("/compact", args)
+	case "mode", "plan":
+		mode := args
+		if name == "plan" {
+			mode = "plan"
+			if args == "off" {
+				mode = ""
+			}
+		}
+		return a.setMode(ctx, mode)
+	}
+	a.mu.Lock()
+	known := false
+	for _, c := range a.commands {
+		if c.Name == name {
+			known = true
+			break
+		}
+	}
+	a.mu.Unlock()
+	if !known {
+		return agent.ErrUnknownCommand
+	}
+	return a.submitCommand("/"+name, args)
+}
+
+// submitCommand runs a slash command as a turn of its own, queued like a
+// message.
+func (a *Adapter) submitCommand(command, args string) error {
+	text := command
+	if args != "" {
+		text += " " + args
+	}
+	j := job{text: text, display: text}
+	a.mu.Lock()
+	if a.ending {
+		a.mu.Unlock()
+		return errStopped
+	}
+	if a.prompting || a.turn != nil || len(a.queue) > 0 {
+		a.queue = append(a.queue, j)
+		a.mu.Unlock()
+		return nil
+	}
+	return a.runLocked(j)
+}
+
+// promptBlocks is a message as ACP content: its text, each image inline,
+// every other file as a link to its path, which agy reads itself.
+func promptBlocks(text string, attachments []agent.Attachment) ([]contentBlock, error) {
+	var blocks []contentBlock
+	if text != "" {
+		blocks = append(blocks, contentBlock{Type: "text", Text: text})
+	}
+	for _, att := range attachments {
+		if att.Path == "" {
+			continue
+		}
+		name := att.Name
+		if name == "" {
+			name = filepath.Base(att.Path)
+		}
+		mime := att.Mime
+		if strings.HasPrefix(mime, "image/") && att.Size <= maxImage {
+			raw, err := os.ReadFile(att.Path)
+			if err != nil {
+				return nil, fmt.Errorf("read the attachment %s: %w", name, err)
+			}
+			if len(raw) <= maxImage {
+				blocks = append(blocks, contentBlock{Type: "image", MimeType: mime, Data: base64.StdEncoding.EncodeToString(raw)})
+				continue
+			}
+		}
+		blocks = append(blocks, contentBlock{Type: "resource_link", URI: "file://" + att.Path, Name: name, MimeType: mime})
+	}
+	if len(blocks) == 0 {
+		blocks = append(blocks, contentBlock{Type: "text", Text: " "})
+	}
+	return blocks, nil
+}
+
+// isLimitError reports a refusal for the account's quota.
+func isLimitError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"quota", "resource_exhausted", "resource exhausted", "rate limit", "rate-limit",
+		"usage limit", "limit reached", "too many requests", "429", "exhausted your", "out of credits"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// isAuthError reports a missing or refused sign-in.
+func isAuthError(err error) bool {
+	msg := strings.ToLower(err.Error())
+	for _, s := range []string{"authentication required", "not authenticated", "unauthenticated", "invalid_grant",
+		"401", "sign in again", "log in again", "login required", "invalid api key", "api key not valid"} {
+		if strings.Contains(msg, s) {
+			return true
+		}
+	}
+	return false
+}

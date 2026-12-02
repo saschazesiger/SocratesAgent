@@ -14,7 +14,7 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/config"
 )
 
-// Kind is which of the five programs a session runs. The set is closed and it
+// Kind is which of the six programs a session runs. The set is closed and it
 // matches config's harness ids: one name for one thing, everywhere.
 type Kind string
 
@@ -24,13 +24,15 @@ const (
 	KindClaude   Kind = Kind(config.HarnessClaude)
 	KindCodex    Kind = Kind(config.HarnessCodex)
 	KindOpenCode Kind = Kind(config.HarnessOpenCode)
+	// KindAntigravity is Google's Antigravity CLI, agy.
+	KindAntigravity Kind = Kind(config.HarnessAntigravity)
 )
 
 // ErrNoModels is what a harness with no model list answers. It is not a
 // failure - the shell has no models - and the catalogue treats it as one.
 var ErrNoModels = errors.New("this harness has no model list")
 
-// Harness is one of the five programs, as the catalogue sees it: what it is
+// Harness is one of the six programs, as the catalogue sees it: what it is
 // called, where its binary is found, and what it can be run on.
 type Harness interface {
 	Kind() Kind
@@ -53,9 +55,9 @@ type Terminal interface {
 	Plan(ctx context.Context, req PlanRequest) (LaunchPlan, error)
 }
 
-// Registry is the five harnesses in the order the picker offers them.
+// Registry is the six harnesses in the order the picker offers them.
 func Registry() []Harness {
-	return []Harness{Shell{}, Claude{}, Codex{}, OpenCode{}, VSCode{}}
+	return []Harness{Shell{}, Claude{}, Codex{}, OpenCode{}, Antigravity{}, VSCode{}}
 }
 
 // Get returns one harness by its id.

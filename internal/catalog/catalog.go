@@ -134,11 +134,12 @@ func (s Snapshot) Agent(id string) (Agent, bool) {
 // Whether it is installed is the card's to say (admin.js programTrouble), so
 // a note never says how to install it.
 var notes = map[string]string{
-	config.HarnessVSCode:   "VS Code in your browser, powered by code-server.",
-	config.HarnessShell:    "A plain login shell in the session's working directory.",
-	config.HarnessClaude:   "Anthropic's Claude Code, resumed by the session id Socrates chooses for it.",
-	config.HarnessCodex:    "OpenAI's Codex, run as a chat over its app server.",
-	config.HarnessOpenCode: "OpenCode, run as a chat over its own password-protected server.",
+	config.HarnessVSCode:      "VS Code in your browser, powered by code-server.",
+	config.HarnessShell:       "A plain login shell in the session's working directory.",
+	config.HarnessClaude:      "Anthropic's Claude Code, resumed by the session id Socrates chooses for it.",
+	config.HarnessCodex:       "OpenAI's Codex, run as a chat over its app server.",
+	config.HarnessOpenCode:    "OpenCode, run as a chat over its own password-protected server.",
+	config.HarnessAntigravity: "Google's Antigravity CLI, run as a chat over the Agent Client Protocol.",
 }
 
 // Store is the little of the database this package needs.
