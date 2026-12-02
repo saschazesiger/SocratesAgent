@@ -18,6 +18,13 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 )
 
+// fakeOther is the second scripted agent's harness.
+const fakeOther = agent.FakeOtherHarness
+
+// A second scripted agent, for a subagent on another agent than its chat's;
+// the host processes are this test binary, so it registers in every one.
+func init() { agent.Register(fakeOther, agent.NewFake) }
+
 // withAgents gives the catalogue two agents with models, as a discovery
 // would have left it: the scripted agent of the chats, and a second one
 // (fakeOther) a subagent may run on.

@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agenthost"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 	"github.com/saschazesiger/SocratesAgent/internal/termux"
@@ -24,15 +23,9 @@ import (
 	zdash "github.com/saschazesiger/Z-Dash/server"
 )
 
-// fakeOther is the second scripted agent's harness.
-const fakeOther = agent.FakeOtherHarness
-
 // TestMain dispatches the subcommands the terminal substrate calls this
 // binary as, and cleans up what the whole package shares.
 func TestMain(m *testing.M) {
-	// A second scripted agent, for a subagent on another agent than its
-	// chat's (subagents_linux_test.go); the host processes are this binary.
-	agent.Register(fakeOther, agent.NewFake)
 	// The test binary also stands in for the Socrates executable, because the
 	// Manager points tmux at os.Executable() for the journal sink and for the
 	// hook a dying pane runs. Without this dispatch tmux would run the whole
