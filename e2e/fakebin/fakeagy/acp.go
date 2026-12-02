@@ -361,11 +361,13 @@ func (s *server) prompt(m rpcMsg) {
 		s.fail(m.ID, -32002, "Session not found")
 		return
 	}
-	defer func() {
+	// The prompt is over before its answer goes: the next one may come the
+	// moment the answer is read, as agy takes it.
+	done := func() {
 		s.mu.Lock()
 		sess.running = false
 		s.mu.Unlock()
-	}()
+	}
 	var text strings.Builder
 	var extras []string
 	for _, b := range p.Prompt {
@@ -391,10 +393,12 @@ func (s *server) prompt(m rpcMsg) {
 	sess.History = append(sess.History, entry{Role: "assistant", Text: t.said.String()})
 	s.save(sess)
 	if errMsg != "" {
+		done()
 		s.fail(m.ID, -32603, errMsg)
 		return
 	}
 	s.update(sess.ID, map[string]any{"sessionUpdate": "usage_update", "used": 12000 + len(t.user), "size": 1000000})
+	done()
 	s.reply(m.ID, map[string]any{"stopReason": stop, "usage": map[string]any{"totalTokens": 1500, "inputTokens": 1200,
 		"outputTokens": 250, "thoughtTokens": 50, "cachedReadTokens": 200}})
 }

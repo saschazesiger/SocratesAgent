@@ -310,6 +310,10 @@ func (a *Adapter) endTurnLocked(reason string) {
 		outcome = agent.OutcomeFailed
 	}
 	var events []agent.Event
+	if outcome == agent.OutcomeFailed || outcome == agent.OutcomeLimited {
+		// A command that failed says so where every turn's failure is.
+		events = append(events, a.answerLocked(t)...)
+	}
 	events = append(events, a.closeOpenLocked(t, outcome == agent.OutcomeCompleted)...)
 	if t.compact && outcome == agent.OutcomeCompleted {
 		// agy compacts without a word; the chat says it, as for Claude Code.
