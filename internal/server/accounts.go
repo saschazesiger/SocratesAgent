@@ -683,7 +683,7 @@ func (h *accountHub) onLimit(p *chatPeer, from, turnID string, until int64) {
 	if a, err := h.srv.store.GetAccount(from); err == nil {
 		fromLabel = a.Label
 	}
-	if readChatOptions(row.Options).AutoSwitch {
+	if readChatOptions(row.Options).AutoSwitch && accounts.SwitchesAtLimit(row.Harness) {
 		ctx, cancel := context.WithTimeout(context.Background(), limitsWait+time.Minute)
 		defer cancel()
 		views, _, err := h.views(ctx)

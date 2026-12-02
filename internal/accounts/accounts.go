@@ -123,6 +123,21 @@ func Refused(a *store.Account) bool {
 	return a.State == Failed && (a.StateDetail == RefusedDetail || a.StateDetail == KeyRefusedDetail)
 }
 
+// SwitchesAtLimit reports whether a chat of an agent may be moved to
+// another of its accounts by itself when it runs into a limit. Never an
+// Antigravity chat: Google's terms let a login be one person's own Google
+// account, and rotating accounts to get past a quota is what they forbid.
+func SwitchesAtLimit(agentName string) bool { return agentName != Antigravity }
+
+// ContinuesAtLimitWith reports whether a limit card's "Continue with" may
+// carry a chat of an agent on with an account: any account, except that an
+// Antigravity chat goes on only with an API key (billed by usage, so no
+// quota is being stretched), never another Google sign-in. The account picker
+// still switches between them by hand.
+func ContinuesAtLimitWith(agentName string, a *store.Account) bool {
+	return agentName != Antigravity || a.Kind == APIKey
+}
+
 // DefaultLabel is what the account the migration makes of an agent's own
 // sign-in is called, and the account a chat of an agent without any gets.
 const DefaultLabel = "Default"

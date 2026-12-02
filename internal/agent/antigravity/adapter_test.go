@@ -148,6 +148,16 @@ func TestLimitHolds(t *testing.T) {
 	if got[1] != agent.OutcomeLimited {
 		t.Fatalf("outcomes %v", got)
 	}
+	// "Your quota will reset after 2h0m0s": the turn says when.
+	r.rec.view(func(_ *agent.Projection, evs []agent.Event) {
+		for _, ev := range evs {
+			if ev.Type == agent.TypeTurnEnded && ev.Outcome == agent.OutcomeLimited {
+				if left := time.Until(time.Unix(ev.ResetsAt, 0)); left < 119*time.Minute || left > 2*time.Hour {
+					t.Fatalf("renews in %s", left)
+				}
+			}
+		}
+	})
 	time.Sleep(300 * time.Millisecond)
 	if r.messageState(held) != agent.MessageQueued || len(r.rec.turns()) != 2 {
 		t.Fatalf("the held message ran: %s %v", r.messageState(held), r.rec.turns())
@@ -458,4 +468,19 @@ func decode[T any](t *testing.T, raw json.RawMessage) T {
 		t.Fatalf("decode %s: %v", raw, err)
 	}
 	return v
+}
+
+// TestRenewsAt reads the wait out of a quota error.
+func TestRenewsAt(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	for msg, want := range map[string]int64{
+		"RESOURCE_EXHAUSTED: Your quota will reset after 2h17m58s.": 1_000_000 + 2*3600 + 17*60 + 58,
+		"quota exceeded; resets in 45s":                             1_000_045,
+		"You have exhausted your capacity.":                         0,
+		"reset after 900h":                                          0,
+	} {
+		if got := renewsAt(msg, now); got != want {
+			t.Errorf("%q: %d, want %d", msg, got, want)
+		}
+	}
 }

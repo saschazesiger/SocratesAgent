@@ -434,6 +434,14 @@ export const AGENT_NOTES = {
 export function switchesAtLimit(agent) { return agent !== 'antigravity'; }
 
 /**
+ * continuesWith says whether a limit card's "Continue with" may carry a chat
+ * of an agent on with an account (the server's ContinuesAtLimitWith): any,
+ * except that an Antigravity chat goes on only with an API key, never with
+ * another Google sign-in. The account picker still switches by hand.
+ */
+export function continuesWith(agent, account) { return agent !== 'antigravity' || account.kind === 'api_key'; }
+
+/**
  * addAccountDialog asks for a new account - its agent, a subscription or an
  * API key, its name, and the key - adds it, and signs a subscription in
  * straight away. It answers the account, or null.

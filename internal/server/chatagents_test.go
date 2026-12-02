@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	_ "github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/claude"
 	_ "github.com/saschazesiger/SocratesAgent/internal/agent/codex"
 	_ "github.com/saschazesiger/SocratesAgent/internal/agent/opencode"
@@ -20,8 +21,8 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/termux"
 )
 
-// The three agents' adapters are in this test binary - which is also every
-// host it launches - with their scripted CLIs (e2e/fakebin) on the PATH.
+// The agents' adapters are in this test binary - which is also every host it
+// launches - with their scripted CLIs (e2e/fakebin) on the PATH.
 
 var (
 	fakeAgentsOnce sync.Once
@@ -29,8 +30,8 @@ var (
 	fakeAgentsErr  error
 )
 
-// withFakeAgents puts fakeclaude, fakecodex and fakeopencode on the PATH as
-// claude, codex and opencode, built once for the whole run.
+// withFakeAgents puts fakeclaude, fakecodex, fakeopencode and fakeagy on the
+// PATH as claude, codex, opencode and agy, built once for the whole run.
 func withFakeAgents(t *testing.T) {
 	t.Helper()
 	fakeAgentsOnce.Do(func() {
@@ -40,7 +41,7 @@ func withFakeAgents(t *testing.T) {
 		}
 		_, file, _, _ := runtime.Caller(0)
 		root := filepath.Join(filepath.Dir(file), "..", "..")
-		for name, pkg := range map[string]string{"claude": "fakeclaude", "codex": "fakecodex", "opencode": "fakeopencode"} {
+		for name, pkg := range map[string]string{"claude": "fakeclaude", "codex": "fakecodex", "opencode": "fakeopencode", "agy": "fakeagy"} {
 			build := exec.Command("go", "build", "-o", filepath.Join(fakeAgentsDir, name), "./e2e/fakebin/"+pkg)
 			build.Dir = root
 			if out, err := build.CombinedOutput(); err != nil {
@@ -141,9 +142,13 @@ func TestUltracodeReachesAClaudeChat(t *testing.T) {
 // news: no push, no unread mark, until a new turn ends.
 func TestALostChatFolderIsRebuiltFromTheTranscript(t *testing.T) {
 	withFakeAgents(t)
-	for _, harness := range []string{"claude", "codex", "opencode"} {
+	for _, harness := range []string{"claude", "codex", "opencode", "antigravity"} {
 		t.Run(harness, func(t *testing.T) {
 			c := newChatEnv(t, time.Hour)
+			if harness == "antigravity" {
+				// agy has no sign-in of its own to adopt: a Google one.
+				c.agyAccount(t, "Google", "subscription", "")
+			}
 			id := c.createAgentChat(t, harness, nil)
 			// The chat's first host is starting as the message comes: it may
 			// be queued for it rather than acked, and reaches the agent once

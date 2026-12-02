@@ -451,7 +451,7 @@ export function mountChat(ctx) {
       return [a.email ? 'Signed in as ' + a.email : '', a.plan ? 'Plan: ' + a.plan : ''];
     },
     // continueWith is whether a limit card offers to go on with another
-    // account (chooseAccount lists them all): only under the newest limit
+    // account (chooseAccount lists those it may go on with): only under the newest limit
     // nothing has happened after, while no turn runs, for an agent with an
     // account to go to.
     continueWith(entry) {
@@ -459,7 +459,7 @@ export function mountChat(ctx) {
       // from anywhere the journal already says - the button is gone, so a
       // second tap or a redraw cannot send it again.
       if (!session || chat.turn || !lastLimit(entry) || chat.pendingSwitch || continuing === session.id) return false;
-      return accounts.forAgent(session.harness).some((a) => a.id !== chat.account);
+      return accounts.forAgent(session.harness).some((a) => a.id !== chat.account && accounts.continuesWith(session.harness, a));
     },
   };
 

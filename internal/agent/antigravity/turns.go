@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -38,11 +39,14 @@ type turnState struct {
 	toolOrder []string
 	cancelled bool
 	limited   bool
-	failure   string
-	usage     agent.Usage
-	cost      float64
-	model     string
-	ended     bool
+	// renews is when the limit that stopped the turn renews, in Unix
+	// seconds, when agy said (0 when not).
+	renews  int64
+	failure string
+	usage   agent.Usage
+	cost    float64
+	model   string
+	ended   bool
 }
 
 func newTurnID() string { return "t_" + randomHex(8) }
@@ -210,6 +214,7 @@ func (a *Adapter) failLocked(t *turnState, err error) {
 	case isLimitError(err):
 		t.limited = true
 		t.failure = err.Error()
+		t.renews = renewsAt(err.Error(), time.Now())
 	case isAuthError(err):
 		t.failure = err.Error()
 		a.out.Emit(agent.Event{Type: agent.TypeError, Code: agent.ErrorAuth,
@@ -265,7 +270,8 @@ func (a *Adapter) endTurnLocked(reason string) {
 	}
 	events = append(events,
 		agent.Event{Type: agent.TypeMessageState, MessageID: t.answer, State: state},
-		agent.Event{Type: agent.TypeTurnEnded, TurnID: t.id, Outcome: outcome, Usage: &usage, CostUSD: t.cost, Text: text})
+		agent.Event{Type: agent.TypeTurnEnded, TurnID: t.id, Outcome: outcome, Usage: &usage, CostUSD: t.cost, Text: text,
+			ResetsAt: t.renews})
 	a.held = ""
 	if outcome == agent.OutcomeLimited {
 		a.held = t.id
@@ -484,6 +490,24 @@ func isLimitError(err error) bool {
 		}
 	}
 	return false
+}
+
+// resetAfter finds the wait in a quota error ("Your quota will reset after
+// 2h17m58s.", as Google's backend words it).
+var resetAfter = regexp.MustCompile(`(?i)reset(?:s)?\s+(?:after|in)\s+((?:\d+(?:\.\d+)?(?:h|m|s|ms))+)`)
+
+// renewsAt is when the limit an error names renews, in Unix seconds from
+// now; 0 when the error does not say.
+func renewsAt(msg string, now time.Time) int64 {
+	m := resetAfter.FindStringSubmatch(msg)
+	if m == nil {
+		return 0
+	}
+	d, err := time.ParseDuration(m[1])
+	if err != nil || d <= 0 || d > 30*24*time.Hour {
+		return 0
+	}
+	return now.Add(d).Unix()
 }
 
 // isAuthError reports a missing or refused sign-in.

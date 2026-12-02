@@ -85,6 +85,10 @@ func (s *Server) handleChatAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Sign in to "+target.Label+" first")
 		return
 	}
+	if body.Continue && limited && !accounts.ContinuesAtLimitWith(row.Harness, target) {
+		writeError(w, http.StatusConflict, "An Antigravity chat goes on at a limit only with an API key, not with another Google account: switch it in the account picker when you mean to")
+		return
+	}
 	reason := ""
 	if body.Continue && limited && from != "" {
 		// A tap on "Continue with" under a limit says why; a switch in the
