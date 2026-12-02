@@ -31,7 +31,7 @@ import { ChatStream, POLL_EVERY } from './chatstream.js';
 import { loadChat, saveChat } from './chatcache.js';
 import {
   assistantMessage, userMessage, lineHtml, askCard, answerLine, todoList, todoItems, renewsIn, seconds, outboxState,
-  backgroundJobs, jobsList, jobDetail, agentsFold, jobsFold, schedulesFold, recurringFold, clock, infoButton, tickLive,
+  backgroundJobs, jobsList, jobDetail, agentsFold, jobsFold, schedulesFold, recurringFold, subagentsFold, clock, infoButton, tickLive,
   peerMessage,
   socratesMessage,
 } from './chatparts.js';
@@ -160,6 +160,9 @@ function writePlanNote(askId, text) {
 // TASK_ENDED_SHOWN is how long a recurring task that ended stays in its
 // chat's fold.
 const TASK_ENDED_SHOWN = 3 * 24 * 3600 * 1000;
+// SUB_ENDED_SHOWN is how long a subagent that ended stays in the fold of the
+// chat that started it.
+const SUB_ENDED_SHOWN = 3600 * 1000;
 
 export function mountChat(ctx) {
   const host = ctx.host;
@@ -259,6 +262,9 @@ export function mountChat(ctx) {
   // The messages being taken back: their Withdraw is gone until the server
   // answers.
   const withdrawing = new Set();
+  // The subagents being stopped, by id: their Stop is busy until their row
+  // no longer runs.
+  const stoppingSubs = new Set();
   // The chat a "Continue with" is being sent for, until the server answers.
   let continuing = '';
   // The asks whose answer has been seen, whose draft has been let go.
@@ -402,6 +408,10 @@ export function mountChat(ctx) {
     // and agent as the sidebar has them now, null for one that is gone.
     peerChat: (id) => (ctx.sessionOf ? ctx.sessionOf(id) : null),
     harnessLabel: (id) => harnesses.label(id),
+    modelName: (harness, model) => harnesses.modelName(harness, model),
+    // The subagent this chat is (its options' "subagent"), '' for a chat
+    // that is none: a message from a subagent's parent is its job here.
+    subagentSelf: () => (session && session.options && session.options.subagent ? session.options.subagent.id || '' : ''),
     // What the chat was started on, for the first model line (lineHtml).
     started: () => (session ? { model: session.model || '', effort: session.effort || '' } : null),
     // where is a path as the chat's folder sees it: relative to it when it
@@ -916,6 +926,15 @@ export function mountChat(ctx) {
       const run = session.options.task;
       const parent = ctx.sessionOf ? (ctx.sessionOf(taskParent(run.id)) || null) : null;
       line = html`<div class="ds-alert" data-ds-key="taskrun" role="status">${raw(icon('repeat', 20))}<span class="ds-alert__text">${'Run ' + run.run + ' of a recurring task, started by Socrates. What it finds goes to ' + (parent ? '“' + parent.title + '”' : 'the chat that made the task') + '.'}</span><button class="ds-btn ds-sm" type="button" data-action="task" data-task="${run.id}">Open the task</button></div>`;
+    } else if (session.options && session.options.subagent) {
+      // A subagent (subagents.go): the agent of another chat started it,
+      // nobody has to answer here, and what it ends its turn with goes back
+      // to that agent.
+      const sub = session.options.subagent;
+      const parent = ctx.sessionOf ? (ctx.sessionOf(sub.parent) || null) : null;
+      line = html`<div class="ds-alert" data-ds-key="subagent" role="status">${raw(icon('bot', 20))}<span class="ds-alert__text">${'Subagent “' + session.title + '”, started by the agent of ' + (parent ? '“' + parent.title + '”' : 'a chat that is gone') + '. Its final answer goes back to that agent as its report.'}</span>${
+        parent ? html`<a class="ds-btn ds-sm" href="${'#' + parent.id}">Open that chat</a>` : ''
+      }</div>`;
     }
     // The questions that wait for the person stand above the composer for
     // as long as they wait: a question is never in the conversation, so
@@ -975,9 +994,11 @@ export function mountChat(ctx) {
   }
 
   // drawJobs is what runs in the background, at the foot of the chat over
-  // the composer, where the eye is while it waits: three folds built alike
-  // (chatparts.js footFold) - the workflows, the subagents, and the other
-  // background jobs (a shell, a monitor, what the agent only counts) - each
+  // the composer, where the eye is while it waits: folds built alike
+  // (chatparts.js footFold) - the workflows, the agent's own subagents, the
+  // subagents it started on any agent through Socrates (start_subagent, the
+  // row's `subagents`), and the other background jobs (a shell, a monitor,
+  // what the agent only counts) - each
   // one quiet line of what it is doing until it is opened, then its cards
   // or its rows - and, under them, what the agent will start a turn for by
   // itself later (a wakeup, a cron job). Nothing while nothing runs.
@@ -989,7 +1010,11 @@ export function mountChat(ctx) {
     // A task that ended stays in the fold for three days, to be read.
     const recurring = ((session && session.recurring) || []).filter((t) => t.state === 'active' || t.state === 'paused' || t.run
       || !t.ended_at || Date.now() - t.ended_at < TASK_ENDED_SHOWN);
-    jobsSlot.hidden = !rest.length && !others && !agents.length && !schedules.length && !recurring.length;
+    // A subagent shows while it runs, and for an hour after it ended.
+    const subs = ((session && session.subagents) || []).filter((a) => a.state === 'running'
+      || !a.ended_at || Date.now() - a.ended_at < SUB_ENDED_SHOWN);
+    for (const id of stoppingSubs) if (!subs.some((a) => a.id === id && a.state === 'running')) stoppingSubs.delete(id);
+    jobsSlot.hidden = !rest.length && !others && !agents.length && !schedules.length && !recurring.length && !subs.length;
     if (jobsSlot.hidden) { morph(jobsSlot, ''); return; }
     const now = Date.now();
     const parts = (kind) => agents.filter((job) => job.kind === kind).map((job) => chat.parts.get(job.id));
@@ -1001,7 +1026,10 @@ export function mountChat(ctx) {
     const background = rest.length || others ? jobsFold(rest, others, { open: view.isOpen('foot:jobs', false), now }) : '';
     const scheduled = schedules.length ? schedulesFold(schedules, { open: view.isOpen('foot:scheduled', false), now }) : '';
     const tasks = recurring.length ? recurringFold(recurring, { open: view.isOpen('foot:recurring', false), now }) : '';
-    morph(jobsSlot, html`${fold('workflow')}${fold('agent')}${background}${scheduled}${tasks}`, wheelHooks);
+    const helpers = subs.length ? subagentsFold(subs, {
+      open: view.isOpen('foot:subagents', false), now, stopping: stoppingSubs, modelName: view.modelName, harnessLabel: view.harnessLabel,
+    }) : '';
+    morph(jobsSlot, html`${fold('workflow')}${fold('agent')}${helpers}${background}${scheduled}${tasks}`, wheelHooks);
   }
 
   // drawSchedule is the scheduled start of a chat that has not started: a
@@ -1174,6 +1202,23 @@ export function mountChat(ctx) {
       stoppingJobs.delete(task);
       button.removeAttribute('aria-busy');
       toast('The job could not be stopped: ' + errorMessage(err), 'error');
+    }
+  }
+
+  // stopSubagent stops one of the subagents this chat's agent started
+  // (subagents.go): its agent hears of it by a message. Its Stop says it is
+  // on its way until the row no longer runs (stoppingSubs).
+  async function stopSubagent(button, id) {
+    if (!session || !id || stoppingSubs.has(id)) return;
+    stoppingSubs.add(id);
+    button.setAttribute('aria-busy', 'true');
+    try {
+      await api('/api/subagents/' + encodeURIComponent(id) + '/stop', { method: 'POST', body: {} });
+      toast('The subagent was stopped.');
+    } catch (err) {
+      stoppingSubs.delete(id);
+      button.removeAttribute('aria-busy');
+      toast('The subagent could not be stopped: ' + errorMessage(err), 'error');
     }
   }
 
@@ -1609,6 +1654,9 @@ export function mountChat(ctx) {
         break;
       case 'task':
         if (target.dataset.task) taskDialog(target.dataset.task, target);
+        break;
+      case 'subagent-stop':
+        stopSubagent(target, target.dataset.subagent || '');
         break;
       case 'send-now':
         sendNow();

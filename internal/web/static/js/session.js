@@ -1062,16 +1062,19 @@ function refreshAsking() {
 }
 
 // listed is the sessions the sidebar and Home list: all but the runs of the
-// recurring tasks (the server's tasks.go), whose options name their task.
+// recurring tasks (the server's tasks.go), whose options name their task,
+// and the subagents (subagents.go), whose options name the chat that
+// started them: each is opened from there.
 function listed(rows) {
-  return rows.filter((row) => !(row.options && row.options.task));
+  return rows.filter((row) => !(row.options && (row.options.task || row.options.subagent)));
 }
 
 function drawList() {
   // The empty editor goes where VS Code is switched off, like a folder's mark.
   dom.blankIDE.hidden = !harnesses.ideAvailable();
   const host = dom.sessionList;
-  // The runs of recurring tasks are no rows: each is opened from its task.
+  // The runs of recurring tasks and the subagents are no rows: each is
+  // opened from its task or from the chat that started it.
   const wanted = listed(state.sessions);
   const glide = glideList;
   glideList = false;

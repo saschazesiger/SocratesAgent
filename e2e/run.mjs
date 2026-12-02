@@ -20,6 +20,7 @@ import { docs } from './docs.mjs';
 import { startFakeGitHub } from './fakegithub.mjs';
 import { pages as chatPages } from './pages.mjs';
 import { tasks as chatTasks } from './tasks.mjs';
+import { subagents as chatSubagents } from './subagents.mjs';
 import http from 'node:http';
 import net from 'node:net';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17000,6 +17001,7 @@ const ALL = [
   ['home-followup', 'a follow-up asked right after the answer, slower to read than "Answered" lasts', homefollowup],
   ['ask-withdrawn', 'questions counted on the top bar\u2019s Questions as they come and go, one with what waits for it withdrawn by the agent while the dialog shows it: the dialog says why, and nothing offers an answer', askwithdrawn],
   ['chat-tasks', 'a recurring task: made by the agent\u2019s tool, its run\u2019s update a line in the chat, the fold and the task opened, Pause, Resume, a run opened, Delete', chatTasks],
+  ['chat-subagents', 'subagents: started by the agent\u2019s tool, the fold over the composer, a subagent\u2019s chat and its job, the report a line in the chat, Stop from the fold', chatSubagents],
   ['livesession', 'one real chat against the real Claude Code CLI, with no model turn', livesession, { live: true }],
   ['livechats', 'two real Claude Code chats on haiku: the chat tools, a recurring task, the chat view', livechats, { live: true }],
 ];

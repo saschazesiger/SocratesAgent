@@ -679,6 +679,8 @@
   color: inherit;
   font: inherit;
   text-align: start;
+  /* A row that opens a chat is a link: it reads as the row it is. */
+  text-decoration: none;
 }
 
 .so-job:first-child .so-job__open {
@@ -746,6 +748,12 @@
   color: var(--ds-text-3);
   font: var(--ds-font-meta);
   font-variant-numeric: tabular-nums;
+}
+
+/* A subagent that runs has its Stop beside the row that opens its chat. */
+.so-sub__stop {
+  flex: none;
+  padding-inline-end: var(--ds-space-3);
 }
 
 .so-job--others .so-job__icon {

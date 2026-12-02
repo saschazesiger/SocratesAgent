@@ -1280,6 +1280,14 @@ export function peerMessage({ key, sender, text, state, view, sendNow = false, w
       key: key + ':card', sender, text, view, fold: 'peer:' + key,
     })}${waiting}</article>`;
   }
+  if (sender.subagent) {
+    // The job (or a follow-up) in the subagent's own chat, its report in
+    // the chat that started it.
+    const job = !!(view && view.subagentSelf && view.subagentSelf() === sender.subagent);
+    return html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-from="subagent" data-sub="${job ? 'job' : 'report'}" data-state="${state || 'delivered'}">${
+      (job ? subJobCard : subReportCard)({ key: key + ':card', sender, text, view, fold: 'peer:' + key })
+    }${waiting}</article>`;
+  }
   return html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-state="${state || 'delivered'}">${peerCard({
     key: key + ':card', dir: 'from', chat: sender.chat, title: sender.title, harness: sender.harness,
     harnessLabel: sender.harnessLabel, text: String(text || '').replace(FROM_CHAT, ''), view, fold: 'peer:' + key,
@@ -1300,6 +1308,55 @@ function taskCard({ key, sender, text, view, fold }) {
       : ' · run ' + sender.run;
   const who = sender.run ? html`Update from ${task}${where}` : html`Socrates about ${task}`;
   return peerLine({ key, dir: 'from', glyph: raw(icon('repeat', 16)), who, text, fold, view });
+}
+
+// A subagent's job as Socrates words it (chattools.SubPrompt): a line that
+// says whose it is, the job under "## The job", and what a report is under
+// "## Your report".
+const SUB_JOB = /^A job for you from the agent of the chat “[^\n]*\n+## The job\n+([\s\S]*?)\n+## Your report\n[\s\S]*$/;
+// Socrates' word that a subagent failed or was stopped (the server's
+// subagents.go deliver): "The subagent “T” (Agent, model (effort e)) failed: why".
+const SUB_END_SAID = /^The subagent “[^”\n]*” \((?:[^()\n]|\([^()\n]*\))*\) (failed|stopped): /;
+
+// chatLink is another chat by its title: a link to it while it is there.
+function chatLink(id, title, view, tip) {
+  const there = id && view && view.peerChat ? view.peerChat(id) : null;
+  const name = (there && there.title) || title || 'a chat';
+  return there
+    ? html`<a class="so-peer__chat" href="${'#' + id}" data-tip="${tip}">${name}</a>`
+    : html`<span class="so-peer__chat">${name}</span>`;
+}
+
+/**
+ * subReportCard is a subagent's report (the server's subagents.go), in the
+ * chat whose agent started it: the subagent by its title, a link to its chat
+ * while that is there, its agent and model, and what it reported - or
+ * Socrates' word that it failed or was stopped.
+ */
+function subReportCard({ key, sender, text, view, fold }) {
+  const words = String(text || '');
+  const ended = SUB_END_SAID.exec(words);
+  const agent = (sender.harness && view && view.harnessLabel ? view.harnessLabel(sender.harness) : '') || sender.harness || '';
+  const model = sender.model ? (view && view.modelName ? view.modelName(sender.harness, sender.model) : sender.model) : '';
+  const about = [agent, model].filter(Boolean).join(' · ');
+  const sub = chatLink(sender.chat, sender.title || 'a subagent', view, 'Open the subagent’s chat');
+  const who = ended
+    ? html`Subagent ${sub} ${ended[1]}${about ? ' · ' + about : ''}`
+    : html`Report from subagent ${sub}${about ? ' · ' + about : ''}`;
+  return peerLine({ key, dir: 'from', glyph: raw(icon('bot', 16)), who, text: ended ? words.slice(ended[0].length) : words, fold, view });
+}
+
+/**
+ * subJobCard is the job a subagent was given (or a follow-up to it), in the
+ * subagent's own chat: whose agent gave it, a link to that chat while it is
+ * there, and the job itself without Socrates' words around it.
+ */
+function subJobCard({ key, sender, text, view, fold }) {
+  const words = String(text || '');
+  const job = SUB_JOB.exec(words);
+  const parent = chatLink(sender.chat, sender.title, view, 'Open the chat that started this subagent');
+  const who = html`${job ? 'Job from the agent of ' : 'Follow-up from the agent of '}${parent}`;
+  return peerLine({ key, dir: 'from', glyph: raw(icon('bot', 16)), who, text: job ? job[1] : words, fold, view });
 }
 
 // peerQueue is where a line's message is while it is not the agent's yet,
@@ -1805,6 +1862,54 @@ export function recurringFold(tasks, { open = false, now = Date.now() } = {}) {
       return html`<li class="so-job" data-ds-key="${'task:' + t.id}"><button class="ds-pressable ds-pressable--inset so-job__open" type="button" data-action="task" data-task="${t.id}" aria-label="${'Show the recurring task ' + t.title}"><span class="so-job__icon" aria-hidden="true">${raw(icon('repeat', 18))}</span><span class="so-job__main"><span class="so-job__name">${t.title}</span><span class="so-job__summary">${facts}</span>${
         t.end_reason && t.state !== 'active' ? html`<span class="so-job__note">${t.end_reason}</span>` : ''
       }</span><span class="so-job__state"><span class="${'ds-status ds-sm' + tone(standing.tone)}">${standing.words}</span></span>${raw(icon('chevronRight', 18, 'so-job__go'))}</button></li>`;
+    })}</ul></div>`,
+  });
+}
+
+// How a subagent (the server's subagents.go) that no longer runs ended, in
+// words and a tone.
+const SUB_END = { done: ['Done', 'success'], failed: ['Failed', 'error'], stopped: ['Stopped', 'warning'] };
+
+/**
+ * subagentsFold is the subagents this chat's agent started on any agent
+ * (start_subagent; the row's `subagents`), folded over the composer like
+ * the rest of what runs beside the chat: shut, the one subagent and how it
+ * stands, or how many and how many of them run; opened, a row each - its
+ * title, its agent and model, and how it stands - that opens its chat while
+ * that is there, with Stop beside one that runs. `stopping` is the ids
+ * asked to stop; `modelName(harness, model)` names a model and
+ * `harnessLabel(harness)` an agent.
+ */
+export function subagentsFold(subs, { open = false, now = Date.now(), stopping = null, modelName = null, harnessLabel = null } = {}) {
+  const running = subs.filter((a) => a.state === 'running');
+  const counted = count(subs.length, 'subagent', 'subagents');
+  const standing = (a) => (a.state === 'running' ? 'Running' : (SUB_END[a.state] || [a.state])[0]);
+  const tally = ['running', 'done', 'failed', 'stopped'].map((state) => {
+    const n = subs.filter((a) => a.state === state).length;
+    return n ? n + ' ' + state : '';
+  }).filter(Boolean).join(', ');
+  const words = subs.length === 1 ? subs[0].title + ' · ' + standing(subs[0]) : counted + (tally ? ' · ' + tally : '');
+  const since = running.map((a) => Number(a.turn_at) || 0).filter(Boolean);
+  const model = (a) => (a.model ? (modelName ? modelName(a.harness, a.model) : a.model) : 'its default model');
+  return footFold({
+    kind: 'subagents', glyph: 'bot', words, counted, open, now, since: since.length ? Math.min(...since) : 0,
+    body: () => html`<div class="so-foldbox__body so-jobs-foot"><ul class="so-jobs">${subs.map((a) => {
+      const live = a.state === 'running';
+      const [endWords, endTone] = SUB_END[a.state] || [String(a.state || ''), ''];
+      const facts = [(harnessLabel && harnessLabel(a.harness)) || a.agent || a.harness, model(a), a.jobs > 1 ? a.jobs + ' jobs' : ''].filter(Boolean).join(' · ');
+      const note = !live && a.error ? a.error : a.child_gone ? 'Its chat was deleted.' : '';
+      const state = live
+        ? html`<span class="ds-status ds-status--running ds-sm"><span class="ds-spinner ds-status__spinner" aria-hidden="true"></span><span>Running for <span data-since="${a.turn_at}" data-format="seconds">${ticking(Math.max(0, now - (Number(a.turn_at) || now)), 'seconds')}</span></span></span>`
+        : html`<span class="${'ds-status ds-sm' + tone(endTone)}">${endWords}</span>`;
+      const main = html`<span class="so-job__icon" aria-hidden="true">${raw(icon('bot', 18))}</span><span class="so-job__main"><span class="so-job__name">${a.title}</span><span class="so-job__summary">${facts}</span>${
+        note ? html`<span class="so-job__note">${note}</span>` : ''
+      }</span><span class="so-job__state">${state}</span>`;
+      const busy = !!(stopping && stopping.has(a.id));
+      return html`<li class="so-job so-sub" data-ds-key="${'sub:' + a.id}" data-state="${a.state}">${
+        a.child_gone
+          ? main
+          : html`<a class="ds-pressable ds-pressable--inset so-job__open" href="${'#' + a.child}" data-sub-open aria-label="${'Open the subagent ' + a.title}">${main}${raw(icon('chevronRight', 18, 'so-job__go'))}</a>`
+      }${live ? html`<span class="so-sub__stop"><button class="ds-btn ds-btn--tonal ds-sm" type="button" data-action="subagent-stop" data-subagent="${a.id}" aria-label="${'Stop the subagent ' + a.title}"${busy ? html` aria-busy="true"` : ''}>${raw(icon('stop', 16))}<span>Stop</span></button></span>` : ''}</li>`;
     })}</ul></div>`,
   });
 }

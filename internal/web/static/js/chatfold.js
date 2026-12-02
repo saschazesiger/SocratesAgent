@@ -570,7 +570,9 @@ export function apply(chat, ev) {
       }
       // A message from another chat's agent is a card that names the chat
       // (chatparts.js peerMessage): the notice before it says nothing more.
-      if (ev.code === 'chat_message' || ev.code === 'task_update') break;
+      // So is a subagent's job in its chat, and its report in the chat that
+      // started it.
+      if (ev.code === 'chat_message' || ev.code === 'task_update' || ev.code === 'subagent_job' || ev.code === 'subagent_report') break;
       // Neither does the notice before a message of Socrates' own.
       if (SOCRATES_SENT[ev.code]) break;
       line(chat, ev, { kind: 'notice', code: ev.code || '', text: ev.text || '', askId: ev.ask_id || '' });
