@@ -2906,7 +2906,9 @@ the four final audits (a desk, a phone, a deploy rehearsal, the real binaries) f
   first turn or after a switch is not a change.
 - **A program that could not list its models** keeps the sheet's model field, a plain one with
   no list's arrow, for an id typed in or nothing (its own default); Admin says so in words, the
-  program's error behind the "i".
+  program's error behind the "i". Antigravity without a signed-in Google account (agy lists
+  nothing without a login, and a key has no plan to list) says that instead: it lists its models
+  once a Google account is signed in (`harnesses.js` `waitsForSignIn`).
 - **A question stands where it was asked.** An ask that names its tool part (`part_id`, §10 of
   AGENT-HOST.md) is drawn at that call inside the answer, and its own timeline entry draws
   nothing; one that names none cuts its turn's answers where they were, and what they say after

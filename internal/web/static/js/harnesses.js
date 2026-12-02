@@ -246,6 +246,22 @@ export function harness(id, dir = '') {
 export function isChat(id) { return !!id && !isTool(id); }
 
 /**
+ * waitsForSignIn says whether a program lists its models only for a signed-in
+ * account and has none: Antigravity asks agy as each signed-in Google account
+ * (a key has no plan to list), and agy without a login lists nothing. Its
+ * error then means "sign in", not "broken".
+ */
+export function waitsForSignIn(id) {
+  return id === 'antigravity'
+    && !accounts.forAgent(id).some((a) => accounts.usable(a) && a.kind === 'subscription');
+}
+
+/** signInWords is waitsForSignIn's sentence for a program. */
+export function signInWords(entry) {
+  return entry.label + ' lists its models once a Google account is signed in to it.';
+}
+
+/**
  * ideAvailable says whether a folder offers a VS Code: whether the dashboard
  * has it switched on. Whether it is installed is not asked - the probe that
  * says so can time out on a slow start, and a mark that comes and goes with
@@ -1294,8 +1310,10 @@ export function settingsForm(options = {}) {
         // The program's own error is detail (details() below); the line
         // says what it means here.
         if (entry.error) {
+          const why = waitsForSignIn(entry.id) ? signInWords(entry) + ' Until then, type'
+            : entry.label + ' could not list its models. Type';
           parts.push(entry.installed
-            ? entry.label + ' could not list its models. Type a model’s id, or leave it empty for its own default.'
+            ? why + ' a model’s id, or leave it empty for its own default.'
             : entry.label + ' is not installed on this machine.');
         }
         if (entry.installed && !entry.static && !defaultModelFor(entry.id, pick.folder) && !pick.model && !modelField.hidden && !unlisted(entry)) {

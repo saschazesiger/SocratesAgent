@@ -16628,9 +16628,14 @@ async function antigravityscenario() {
     ok(/forbid switching accounts to get past a limit.*Admin → Programs/.test(note), 'the Antigravity group says what Google’s terms say',
       oneLine(note).slice(0, 200));
 
+    // Without a Google account agy lists no models, and Admin says why.
+    await page.waitForSelector('#harness-antigravity [data-accounts="antigravity"]', { timeout: 20000 });
+    const unlisted = await page.$eval('#harness-antigravity', (n) => n.innerText);
+    ok(/lists its models once a Google account is signed in/.test(unlisted) && !/could not list its models/.test(unlisted),
+      'with no Google account signed in, Admin says Antigravity lists its models once one is', oneLine(unlisted).slice(0, 200));
+
     // Every agent with accounts has the same account settings in Admin;
     // only the defaults differ.
-    await page.waitForSelector('#harness-antigravity [data-accounts="antigravity"]', { timeout: 20000 });
     const policyOf = (agent) => page.evaluate((id) => ({
       auto_switch: document.getElementById('opt-' + id + '-accounts-auto_switch').checked,
       auto_continue: document.getElementById('opt-' + id + '-accounts-auto_continue').checked,

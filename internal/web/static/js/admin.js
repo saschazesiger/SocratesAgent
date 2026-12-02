@@ -1069,6 +1069,9 @@ function programTrouble(harness) {
   if (!harness.installed) {
     return [harness.label + ' is not installed on this machine.', INSTALL_HINTS[harness.id]].filter(Boolean).join(' ');
   }
+  if (harnesses.waitsForSignIn(harness.id)) {
+    return harnesses.signInWords(harness) + ' Until then, the sheet takes a model’s id typed in, or starts it on its own default.';
+  }
   return harness.label + ' could not list its models. The sheet takes a model’s id typed in, or starts it on its own default.';
 }
 
