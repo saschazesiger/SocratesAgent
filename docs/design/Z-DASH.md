@@ -142,7 +142,7 @@ Still Socrates' own, on purpose: the composer's growth (DS's `autosize()` hides 
 `max-height`, which the first message's field that fills the view has), the chat's stick-to-the-end and its
 "Latest" (it also lifts the snackbars and waits for a replay), the chat's Markdown (`.so-md`) and fenced
 blocks with their bar (`.so-code`), the session's name in the top bar (a rename button, not a
-`.ds-topbar__title`), Home's tile grid (two a row on a phone, each row filled), the focus fallback to the terminal
+`.ds-topbar__title`), Home's tile grid (two a row on a phone, each row filled, each tile one line), the focus fallback to the terminal
 (`setFocusFallback`), `alertDialog` (lines and facts, which DS's `alert()` has not), the snackbar room in the session page's own
 view (it does not scroll, so it keeps none of DS's room, `data-ds-toast-room="off"`, and `placeToasts` keeps the
 room above the key bar, the chat's dock and at the conversation's end), and the folders of the session

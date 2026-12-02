@@ -7,11 +7,9 @@
  *   .so-ns                     the sheet itself (its question wraps: DS's sheet title)
  *   .so-settings               the form's column of fields; a list entry's
  *                              description under its name wraps
- *     __groups                 the agents' and the tools' groups, one under the other
- *     __programs               a group of program cards (.ds-radios) laid out as a grid
- *     __tools                  the tools' group: each card a thin one across the whole
- *                              width, its mark beside its name
- *     __program                one program card (.ds-radio): its mark above its name
+ *     __programs               the program cards (.ds-radios), the agents and the
+ *                              shell alike, laid out as a grid
+ *     __program                one program card (.ds-radio): its mark beside its name
  *     __note                   a field's hint with a button at its end (the account's
  *                              Sign in)
  *   .so-drop                   the dropdown: DS's select-only combobox
@@ -57,59 +55,45 @@
 
 /* ── Program cards ───────────────────────────────────────────────────── */
 
-/* The agents and the shell share one grid, so the two groups read as one
-   question in two kinds. The shell is not an agent: it is a thin card of its
-   own across the whole width under them (.so-settings__tools), its mark
-   beside its name, so the agents fill their rows by themselves. */
+/* Every program is one card of one grid, the shell as much as the agents:
+   the radio, the mark and the name in one line, so five programs take two
+   rows on a desk and three on a phone. The cards keep a finger's height and
+   less of DS's padding: the choice is the first of the form, not all of it. */
 .so-settings__programs {
-  grid-template-columns: repeat(auto-fill, minmax(var(--so-settings-card-min), 1fr));
-}
-
-.so-settings__groups {
-  display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(var(--so-settings-card-min), 100%), 1fr));
-  gap: var(--ds-space-2);
-  min-width: 0;
 }
 
-.so-settings__groups > .so-settings__programs {
-  display: contents;
-}
-
-/* A phone has room for two cards a row: three to a row break "OpenCode"
-   inside the word. */
+/* A phone has room for two cards a row: "Claude Code" beside its mark still
+   fits in half of it. */
 @media (max-width: 600px) {
-  .so-settings__groups {
+  .so-settings__programs {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 .so-settings__program {
+  --ds-radio-padding: var(--ds-space-2);
+  align-items: center;
+  gap: var(--ds-space-2);
   min-width: 0;
 }
 
-.so-settings__tools > .so-settings__program {
-  grid-column: 1 / -1;
-}
-
-.so-settings__tools .so-settings__program-body {
-  grid-auto-flow: column;
-  justify-content: start;
-  align-items: center;
-  gap: var(--ds-space-2);
-}
-
-/* The mark over the name, so "Claude Code" fits beside the radio in a third
-   of the sheet. */
+/* The mark beside the name; a "Not installed" note goes under the name. */
 .so-settings__program-body {
   display: grid;
-  justify-items: start;
-  gap: var(--ds-space-1);
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--ds-space-1) var(--ds-space-2);
   min-width: 0;
 }
 
 .so-settings__program-body > strong {
   overflow-wrap: anywhere;
+}
+
+.so-settings__program-body > .ds-radio__note {
+  grid-column: 2;
+  margin-top: 0;
 }
 
 /* A program that is not installed shows its mark without its colour: the

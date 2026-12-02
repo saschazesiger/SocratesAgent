@@ -68,10 +68,12 @@
   --so-copy-height: min(60vh, 520px);
 
   /* Home: the Questions card beside the tiles, the column basis of the
-     session cards, and how tall a finger's target is in touch mode. */
+     session cards, and how tall a finger's target is in touch mode (a
+     phone's one-line tiles: -row). */
   --so-home-questions-min: 240px;
   --so-home-card-basis: 340px;
   --so-home-touch-tile: 104px;
+  --so-home-touch-tile-row: 64px;
   --so-home-touch-card: 88px;
 
   /* Sheet: the program cards' narrowest width, and the profile list's usage meters. */

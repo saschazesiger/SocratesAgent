@@ -346,6 +346,25 @@
     display: none;
   }
 
+  /* Each tile one line, its word at the start and its number at the end:
+     nine tiles stacked as word over number were a screen and a half of
+     figures before the first session. */
+  .so-home__tile {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--ds-space-2);
+    padding-block: var(--ds-space-3);
+  }
+
+  .so-home__tile .ds-tile__label {
+    align-items: center;
+  }
+
+  .so-home__tile .ds-tile__value {
+    flex: none;
+    margin: 0;
+  }
+
   .so-home__q-end {
     flex-basis: 100%;
   }
@@ -387,6 +406,14 @@
 
 .so-touch .so-home__tile {
   min-height: var(--so-home-touch-tile);
+}
+
+/* A phone's tiles are one line each: a finger's height and some, not the
+   height of a word over a number. */
+@container ds-content (max-width: 560px) {
+  .so-touch .so-home__tile {
+    min-height: var(--so-home-touch-tile-row);
+  }
 }
 
 .so-touch .so-home__card {

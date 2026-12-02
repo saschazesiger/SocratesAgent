@@ -28,7 +28,7 @@ try {
  await s.page.goto(s.url+'/#'+shell.session.id);
  await s.page.reload();
  await s.page.locator('#newSession').click();
- assert.equal(await s.page.locator('#nsTools [data-value="vscode"]').count(),0);
+ assert.equal(await s.page.locator('#nsHarness [data-value="vscode"]').count(),0);
  await s.page.locator('#nsCancel').click();
  console.log('VS Code is not on the new-session sheet');
  writeFileSync(join(project,'smoke.txt'),'hello from Socrates\n');

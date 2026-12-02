@@ -541,19 +541,15 @@ export function settingsForm(options = {}) {
 
   /* ------------------------------------------------------------- markup */
 
-  // The program is one choice in two groups of radio cards: the agents, and
-  // under them the shell, which is not an agent - nothing is asked of it and
-  // nothing is reported back - so the choice reads as two kinds of thing: the
-  // shell is a thin card across the whole width beneath the agents. VS
-  // Code is not here at all: a folder has one editor, opened from its mark in
-  // the sidebar. One radio name across both groups makes them one choice for
-  // the keyboard as well.
+  // The program is one choice of radio cards, one card a program: the agents
+  // and the shell side by side, each its mark beside its name, so that all
+  // of them fit in a row or two and the form below starts high up. VS Code
+  // is not here at all: a folder has one editor, opened from its mark in the
+  // sidebar.
   const harnessName = id('HarnessChoice');
-  const harnessRow = el('div', { class: 'ds-radios so-settings__programs', id: id('Harness'), role: 'group', 'aria-label': 'Agent' });
-  const toolsRow = el('div', { class: 'ds-radios so-settings__programs so-settings__tools', id: id('Tools'), role: 'group', 'aria-label': 'Tool' });
+  const harnessRow = el('div', { class: 'ds-radios so-settings__programs', id: id('Harness') });
   const harnessField = el('fieldset', { class: 'ds-field', id: id('HarnessField') },
-    el('legend', { class: 'ds-field__label', text: 'Program' }),
-    el('div', { class: 'so-settings__groups' }, harnessRow, toolsRow));
+    el('legend', { class: 'ds-field__label', text: 'Program' }), harnessRow);
 
   // Where a chat works (REPOS.md §4.1): a repository of the GitHub App's,
   // the base branch its own branch is made from, and that branch - or No
@@ -685,16 +681,15 @@ export function settingsForm(options = {}) {
     onChange('ultracode');
   });
 
-  for (const entry of entries) {
+  // The agents first, the shell after them: one more card, but the last one.
+  const agentsFirst = [...entries.filter((entry) => !isTool(entry.id)), ...entries.filter((entry) => isTool(entry.id))];
+  for (const entry of agentsFirst) {
     // The mark and the name are what a person picks by. The build a CLI is and
     // where it was found are not part of that choice, and are not here.
-    // Which of the two groups it lands in is the one other thing the choice
-    // is: an agent to give work to, or a window onto the machine.
-    (isTool(entry.id) ? toolsRow : harnessRow).append(harnessCard(entry, harnessName));
+    harnessRow.append(harnessCard(entry, harnessName));
   }
-  // A group with nothing in it would be an empty box on the form.
+  // A form with no program to offer has no box for one.
   harnessRow.hidden = !harnessRow.childElementCount;
-  toolsRow.hidden = !toolsRow.childElementCount;
   harnessField.addEventListener('change', (event) => {
     if (event.target.name !== harnessName) return;
     selectHarness(event.target.value);

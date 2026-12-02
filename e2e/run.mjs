@@ -554,11 +554,11 @@ async function pages() {
           `the sheet is a full-width bottom sheet at ${tag}`, JSON.stringify(rect));
       }
       // Every harness with its own mark: §E.10 rule 2. The agents come first
-      // and the shell, which is not one, is the row beneath them. VS Code is
-      // not on the sheet: a folder's editor is opened from the folder.
-      const marks = await s.page.$$eval('#nsHarness .so-settings__program .so-agent, #nsTools .so-settings__program .so-agent',
+      // and the shell, which is not one, is the last card. VS Code is not on
+      // the sheet: a folder's editor is opened from the folder.
+      const marks = await s.page.$$eval('#nsHarness .so-settings__program .so-agent',
         (nodes) => nodes.map((n) => n.dataset.agent));
-      ok(marks.join(',') === 'claude,codex,opencode,shell',
+      ok(marks.join(',') === 'claude,codex,opencode,antigravity,shell',
         `the sheet offers the agents and then the tools, each with its mark at ${tag}`,
         marks.join(',') || 'none');
 
@@ -3459,19 +3459,26 @@ async function sheetmcp() {
     await wait(900);
     const cards = await page.evaluate(() => {
       const box = (n) => n.getBoundingClientRect();
-      const groups = box(document.querySelector('#newSessionSheet .so-settings__groups'));
-      const agent = box(document.querySelector('#nsHarness .so-settings__program'));
-      const shell = box(document.querySelector('#nsTools .so-settings__program[data-value="shell"]'));
-      const mark = box(document.querySelector('#nsTools .so-settings__program .so-agent'));
-      const name = box(document.querySelector('#nsTools .so-settings__program strong'));
+      const all = [...document.querySelectorAll('#newSessionSheet .so-settings__program')];
+      const agent = box(document.querySelector('#nsHarness .so-settings__program[data-value="claude"]'));
+      const shell = box(document.querySelector('#nsHarness .so-settings__program[data-value="shell"]'));
+      const beside = all.every((card) => {
+        const mark = box(card.querySelector('.so-agent'));
+        const name = box(card.querySelector('strong'));
+        return name.left > mark.right && Math.abs((name.top + name.bottom) / 2 - (mark.top + mark.bottom) / 2) <= 4
+          && name.height < 2 * parseFloat(getComputedStyle(card.querySelector('strong')).lineHeight);
+      });
       return {
-        groups: Math.round(groups.width), shell: Math.round(shell.width), shellHeight: Math.round(shell.height),
-        agentHeight: Math.round(agent.height), below: shell.top >= agent.bottom,
-        beside: name.left > mark.right && Math.abs((name.top + name.bottom) / 2 - (mark.top + mark.bottom) / 2) <= 4,
+        cards: all.length, inOneGrid: all.every((card) => card.parentElement.id === 'nsHarness'),
+        last: all[all.length - 1].dataset.value, tools: !!document.getElementById('nsTools'),
+        shell: [Math.round(shell.width), Math.round(shell.height)], agent: [Math.round(agent.width), Math.round(agent.height)],
+        beside,
       };
     });
-    ok(Math.abs(cards.shell - cards.groups) <= 1 && cards.below && cards.shellHeight < cards.agentHeight && cards.beside,
-      'the shell is a thin card across the whole width under the agents, its mark beside its name', JSON.stringify(cards));
+    ok(cards.inOneGrid && !cards.tools && cards.last === 'shell'
+      && Math.abs(cards.shell[0] - cards.agent[0]) <= 1 && Math.abs(cards.shell[1] - cards.agent[1]) <= 1 && cards.beside,
+      'the shell is a card like the agents, the last of one grid, and every card has its mark beside its name on one line',
+      JSON.stringify(cards));
 
     // An unused account is the one taken, and says why.
     await page.waitForSelector('#nsAccountLimits:not([hidden]) .so-limits__row', { timeout: 10000 });
@@ -5382,15 +5389,15 @@ async function design() {
     // and the row in the list names this session's.
     await s.page.click('#newSession');
     await s.page.waitForSelector('#newSessionSheet[open]', { timeout: 15000 });
-    const sheetMarks = await s.page.$$eval('#nsHarness .so-settings__program, #nsTools .so-settings__program', (nodes) =>
+    const sheetMarks = await s.page.$$eval('#nsHarness .so-settings__program', (nodes) =>
       nodes.map((n) => ({
         harness: n.dataset.value,
         mark: (n.querySelector('.so-agent') || { dataset: {} }).dataset.agent || 'none',
       })));
     // VS Code is opened from a folder's head in the list, not from the sheet
-    // (`pages` pins the same four), so the sheet names four programs - and
+    // (`pages` pins the same five), so the sheet names five programs - and
     // the scripted agent, which this scenario's server offers for its chat.
-    ok(sheetMarks.map((one) => one.harness).filter((h) => h !== 'fake').join(',') === 'claude,codex,opencode,shell'
+    ok(sheetMarks.map((one) => one.harness).filter((h) => h !== 'fake').join(',') === 'claude,codex,opencode,antigravity,shell'
       && sheetMarks.every((one) => one.mark === one.harness),
       'the sheet gives every harness its own mark', JSON.stringify(sheetMarks));
 

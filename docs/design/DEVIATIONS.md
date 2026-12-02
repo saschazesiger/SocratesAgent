@@ -1848,6 +1848,8 @@ window onto the machine. Three changes, all of them about that one line.
    with nothing in it is `display: none`, because an empty hairline box is a
    control that failed to draw. `harnesses.TOOLS` is the list, and
    `needsModel` already had it inline.
+   > **Superseded (2026-12-02):** one grid of cards again, the shell the last
+   > card; see "Compact program cards" below.
 2. **A tool has no status.** `activityOf(session)` in `session.js` answers
    `null` for those two, and every drawing of activity goes through it: the
    ring on the row, the bold of an unread name, the roll-up on a shut folder
@@ -3191,3 +3193,19 @@ folder what it remembered ("One VS Code per folder", above).
   went on. `onLimit` now leaves a chat that is moving to another account to that switch. And the
   switch no longer waits for background work once the limit has stopped the agent: a shell left
   running held the chat at the limit for as long as it ran.
+
+## Compact program cards, and Home's one-line tiles on a phone (2026-12-02)
+
+- **The shell is one more card.** The sheet asked for the program in two groups, the agents in
+  cards with their mark over their name and the shell as a thin card across the whole width under
+  them (§"Shell and VS Code are tools, not agents", point 1). It read as two questions and took
+  five rows of a phone. Now every program is one card of one grid (`#nsHarness`; `#nsTools` is
+  gone), the agents first and the shell last, each its radio, mark and name in one line, with
+  `--ds-radio-padding` at `--ds-space-2`: five programs take two rows at a desk and three on a
+  phone, and the form under them starts higher. The shell is still not an agent everywhere else
+  (`activityOf`, no model, no account).
+- **Home's tiles are one line each on a phone.** Two a row, each a word over a number, the nine
+  tiles were a screen and a half before the first session. Under 560px of content each tile is
+  its icon and word at the start and its number at the end (`so-home.css`), and in touch mode a
+  tile's least height there is `--so-home-touch-tile-row` (64px) rather than the 104px of a
+  tile that is a word over a number. A desk is unchanged.
