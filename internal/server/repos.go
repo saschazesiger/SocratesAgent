@@ -533,7 +533,7 @@ func (p *chatPeer) sendNoticesLocked(conn *agenthost.Conn) {
 // ------------------------------------------------------ the chat's lifetime
 
 // pushAfterTurn pushes a chat's branch when a turn has ended with commits
-// GitHub does not have (REPOS.md §4.6). A push that fails is a notice.
+// GitHub does not have (REPOS.md §4.4). A push that fails is a notice.
 func (p *chatPeer) pushAfterTurn() {
 	s := p.hub.srv
 	row, err := s.store.GetSession(p.id)
@@ -560,7 +560,7 @@ func pushFailure(branch string, err error) string {
 	return "The branch " + branch + " could not be pushed to GitHub: " + err.Error()
 }
 
-// repoDone deals with the worktree of a chat that is done (REPOS.md §4.6),
+// repoDone deals with the worktree of a chat that is done (REPOS.md §4.4),
 // once the host has parked: the turn-end push, then the worktree goes when it
 // is clean and everything is on GitHub, and the chat says why it stays
 // otherwise. A host still running is left alone; the sweep parks the chat
