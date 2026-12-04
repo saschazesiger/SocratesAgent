@@ -949,7 +949,8 @@ type createChatBody struct {
 	// worktree of its own on Branch, made from Base (REPOS.md §4.2): Base
 	// empty is the repository's default branch, Branch empty socrates/ and
 	// the first words of the message. Without Repo the chat gets a folder
-	// of its own (workdir_mode dynamic).
+	// of its own (workdir_mode dynamic) or works in one of Admin's Folders
+	// (workdir_mode preset, Workdir its path; REPOS.md §4.4).
 	Repo   string `json:"repo"`
 	Base   string `json:"base"`
 	Branch string `json:"branch"`
@@ -1043,9 +1044,9 @@ func (s *Server) handleCreateChat(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		inRepo, workdir, mode = made, made.checkout.Path, store.WorkdirRepo
-	case mode != harnesses.WorkdirDynamic && !folderChatsAllowed():
-		writeError(w, http.StatusBadRequest, "Presets and typed folders are gone: a chat works in a GitHub repository (repo), "+
-			"or without one in a folder of its own (workdir_mode dynamic).")
+	case mode != harnesses.WorkdirDynamic && mode != harnesses.WorkdirPreset && !folderChatsAllowed():
+		writeError(w, http.StatusBadRequest, "A typed-in folder is not taken: a chat works in a GitHub repository (repo), "+
+			"in one of Admin's Folders (workdir_mode preset, workdir its path), or in a folder of its own (workdir_mode dynamic).")
 		return
 	default:
 		dir, err := harnesses.ResolveWorkdir(settings, body.WorkdirMode, body.Workdir, harness, id)

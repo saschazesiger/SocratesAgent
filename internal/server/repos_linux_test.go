@@ -218,9 +218,11 @@ func TestAChatInARepositoryGetsItsOwnWorktree(t *testing.T) {
 	}
 
 	t.Setenv("SOCRATES_FOLDER_CHATS", "")
-	for _, mode := range []string{"custom", "preset"} {
+	// A typed-in folder is refused; so is a path that is not one of Admin's
+	// Folders (TestAChatWorksInOneOfAdminsFolders has one that is).
+	for mode, words := range map[string]string{"custom": "typed-in", "preset": "Admin → Folders"} {
 		code, body = c.createIn(t, "folder-"+mode, map[string]any{"workdir_mode": mode, "workdir": c.data})
-		if msg, _ := body["error"].(string); code != http.StatusBadRequest || !strings.Contains(msg, "gone") {
+		if msg, _ := body["error"].(string); code != http.StatusBadRequest || !strings.Contains(msg, words) {
 			t.Fatalf("a %s folder: %d %v", mode, code, body)
 		}
 	}

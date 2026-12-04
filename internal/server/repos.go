@@ -120,10 +120,11 @@ func (s *Server) githubReady() (repoGitHub, error) {
 	return gh, nil
 }
 
-// folderChatsAllowed is whether POST /api/chats still takes a preset or a
-// typed folder (SOCRATES_FOLDER_CHATS=1): for the test suites, whose chats
-// work in folders they made, and for a server that has to make one by hand.
-// Everyone else picks a repository or none (REPOS.md §4.2).
+// folderChatsAllowed is whether POST /api/chats still takes a typed-in
+// folder (SOCRATES_FOLDER_CHATS=1): for the test suites, whose chats work in
+// folders they made, and for a server that has to make one by hand.
+// Everyone else picks a repository, one of Admin's Folders or none
+// (REPOS.md §4.2, §4.4).
 func folderChatsAllowed() bool { return os.Getenv("SOCRATES_FOLDER_CHATS") == "1" }
 
 // branchSlugMax is how long the words of a default branch name may be.

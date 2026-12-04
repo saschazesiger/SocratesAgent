@@ -16,7 +16,9 @@ const (
 	// the workspace root. It is the default because two agents in one
 	// directory is how a morning gets lost.
 	WorkdirDynamic = "dynamic"
-	// WorkdirPreset is one of the places the dashboard named.
+	// WorkdirPreset is one of Admin's folders (settings.workspace.presets):
+	// a fixed folder on the server that chats share, such as one an outside
+	// tool keeps in sync (REPOS.md §4.4).
 	WorkdirPreset = "preset"
 	// WorkdirCustom is a path typed into the sheet, and it is only offered
 	// when the dashboard allows it: on a machine published through a tunnel,
@@ -81,10 +83,9 @@ func dynamicWorkdir(settings config.Settings, harness, id string) (string, error
 	return dir, nil
 }
 
-// presetWorkdir accepts one of the dashboard's own presets and nothing else.
-// The path is not created: a preset that is gone is a configuration that no
-// longer describes this machine, and quietly making the directory would hide
-// that.
+// presetWorkdir accepts one of Admin's folders and nothing else. The path is
+// not created: a folder that is not there is a mount that is down or a sync
+// that has not run, and quietly making an empty directory would hide that.
 func presetWorkdir(settings config.Settings, path string) (string, error) {
 	clean, err := checkPath(path)
 	if err != nil {
@@ -98,11 +99,28 @@ func presetWorkdir(settings config.Settings, path string) (string, error) {
 		}
 	}
 	if !known {
-		return "", fmt.Errorf("%s is not one of the preset directories", clean)
+		return "", fmt.Errorf("%s is not one of the folders in Admin → Folders", clean)
 	}
 	info, err := os.Stat(clean)
 	if err != nil || !info.IsDir() {
-		return "", fmt.Errorf("the preset directory %s is gone", clean)
+		return "", fmt.Errorf("the folder %s is not there on this server", clean)
+	}
+	return clean, nil
+}
+
+// CheckFolder is what a folder of Admin's has to be: an absolute path, and
+// not one of the places an agent is never given (the root of the disk, /etc,
+// the kernel's filesystems). It answers the cleaned path. Whether the folder
+// is there is not asked: a mount that is down is saved with a warning.
+func CheckFolder(path string) (string, error) {
+	clean, err := checkPath(path)
+	if err != nil {
+		return "", err
+	}
+	for _, candidate := range []string{clean, resolveExisting(clean)} {
+		if blockedPath(candidate) {
+			return "", fmt.Errorf("%s is not a place to run an agent", clean)
+		}
 	}
 	return clean, nil
 }

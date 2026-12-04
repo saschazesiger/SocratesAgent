@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/saschazesiger/SocratesAgent/internal/catalog"
 	"github.com/saschazesiger/SocratesAgent/internal/config"
 	"github.com/saschazesiger/SocratesAgent/internal/googletts"
+	"github.com/saschazesiger/SocratesAgent/internal/harnesses"
 	"github.com/saschazesiger/SocratesAgent/internal/openrouter"
 	"github.com/saschazesiger/SocratesAgent/internal/termux"
 )
@@ -53,7 +55,21 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		"defaults":  config.Default(),
 		"version":   Version,
 		"local_url": s.LocalURL(),
+		// Admin's Folders that are not on this server (yet): a row says so.
+		"missing_folders": missingFolders(settings),
 	})
+}
+
+// missingFolders is the paths of Admin's Folders that are not a folder on
+// this server right now: a mount that is down, a sync that has not run yet.
+func missingFolders(settings config.Settings) []string {
+	missing := []string{}
+	for _, folder := range settings.Workspace.Presets {
+		if info, err := os.Stat(folder.Path); err != nil || !info.IsDir() {
+			missing = append(missing, folder.Path)
+		}
+	}
+	return missing
 }
 
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +108,14 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the workspace root cannot be used: "+err.Error())
 		return
 	}
+	// A folder chats may work in is an absolute path, and never one of the
+	// places an agent is not given (harnesses.CheckFolder).
+	for _, folder := range next.Workspace.Presets {
+		if _, err := harnesses.CheckFolder(folder.Path); err != nil {
+			writeError(w, http.StatusBadRequest, "Folders: "+folder.Label+": "+err.Error())
+			return
+		}
+	}
 	previous := s.Settings().Terminal
 	// settings.github is written by the GitHub endpoints only (github.go):
 	// a page loaded before GitHub was connected would otherwise disconnect
@@ -106,13 +130,14 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	saved := s.Settings()
 
-	// A preset that does not exist is a warning and not a refusal: a mount
+	// A folder that does not exist is a warning and not a refusal: a mount
 	// that is not up yet is the ordinary reason, and refusing the save would
-	// take the other nine presets with it.
+	// take the other nine folders with it.
 	warnings := []string{}
-	for _, preset := range saved.Workspace.Presets {
-		if _, err := os.Stat(preset.Path); err != nil {
-			warnings = append(warnings, preset.Label+": "+preset.Path+" is not there yet")
+	missing := missingFolders(saved)
+	for _, folder := range saved.Workspace.Presets {
+		if slices.Contains(missing, folder.Path) {
+			warnings = append(warnings, folder.Label+": "+folder.Path+" is not there yet")
 		}
 	}
 	if terminalChanged(previous, saved.Terminal) {
@@ -121,7 +146,7 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 				"the terminal settings were saved, but tmux would not take them live: "+err.Error())
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"settings": saved, "warnings": warnings})
+	writeJSON(w, http.StatusOK, map[string]any{"settings": saved, "warnings": warnings, "missing_folders": missing})
 }
 
 // terminalChanged reports whether anything the tmux server holds has moved.
