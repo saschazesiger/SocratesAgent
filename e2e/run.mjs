@@ -3713,6 +3713,122 @@ async function repochat() {
   } finally { await s.stop(); }
 }
 
+/* ---------------------------------------------------------- adminfolders */
+
+// adminfolders: Admin's Folders (REPOS.md §4.6) on a server without
+// SOCRATES_FOLDER_CHATS and without GitHub. Admin's Folders card adds two
+// rows, one of them a path that is not there, and saves them: the missing
+// one says so under its row. The new-chat sheet lists both under Folders,
+// each with a folder's mark and its path, beside No repository; choosing
+// one names it in the field, asks for no base or branch, and the chat is
+// made in that folder (workdir_mode preset). The sidebar groups it under
+// Admin's name for the folder, with a + that opens the sheet on the folder,
+// and the folder is this device's last choice.
+async function adminfolders() {
+  const s = await chatServer({ env: { SOCRATES_FOLDER_CHATS: '' } });
+  const { page } = s;
+  try {
+    const synced = join(s.data, 'onedrive');
+    const later = join(s.data, 'not-mounted');
+    mkdirSync(synced, { recursive: true });
+    await page.goto(s.url + '/admin#foldersCard', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#folderAdd', { timeout: 15000 });
+    await page.click('#folderAdd');
+    await page.click('#folderAdd');
+    const rows = await page.$$('#folderRows .so-admin-folder');
+    ok(rows.length === 2, 'Add a folder adds a row of a name and a path', rows.length);
+    const fill = async (row, name, path) => {
+      const [label, where] = await row.$$('input');
+      await label.fill(name);
+      await where.fill(path);
+    };
+    await fill(rows[0], 'OneDrive', synced + '/');
+    await fill(rows[1], 'Later', later);
+    await page.click('#saveTop');
+    await page.waitForFunction(() => /Settings saved/.test(document.getElementById('toasts').textContent), null, { timeout: 15000 });
+    const saved = await (await s.context.request.get(s.url + '/api/settings')).json();
+    const kept = saved.settings.workspace.presets || [];
+    ok(kept.map((f) => f.label + '=' + f.path).join() === 'OneDrive=' + synced + ',Later=' + later
+      && saved.missing_folders.join() === later,
+      'the folders are saved, the slash at the end gone, and the server names the one that is not there',
+      JSON.stringify({ kept, missing: saved.missing_folders }));
+    await page.waitForFunction(() => document.querySelectorAll('#folderRows .so-admin-folder').length === 2, null, { timeout: 5000 });
+    const hints = await page.$$eval('#folderRows .so-admin-folder', (list) => list.map((row) => {
+      const hint = row.querySelector('.so-admin-folder__hint');
+      return row.querySelectorAll('input')[0].value + ':' + (hint && !hint.hidden ? hint.textContent : '');
+    }));
+    ok(hints[0] === 'OneDrive:' && /^Later:Not on this server/.test(hints[1]),
+      'a folder that is not on the server says so under its row', hints.join(' | '));
+    await shot(page, 'adminfolders-admin');
+
+    // The sheet: No repository, then the folders under their heading.
+    await page.goto(s.url + '/', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#newSession', { timeout: 15000 });
+    await ensureNav(page);
+    await page.click('#newSession');
+    await page.waitForSelector('#newSessionSheet[open]', { timeout: 15000 });
+    await page.click('#newSessionSheet .so-settings__program[data-value="fake"]');
+    await page.waitForFunction(() => document.querySelector('label[for="nsRepoInput"]')?.textContent === 'Repository or folder',
+      null, { timeout: 10000 });
+    await page.click('#nsRepo .ds-combo__input');
+    await page.waitForSelector('#nsRepo .ds-combo__heading', { timeout: 5000 });
+    const listed = await page.$$eval('#nsRepo .ds-combo__group', (groups) => groups.map((g) =>
+      g.querySelector('.ds-combo__heading').textContent + ':' + [...g.querySelectorAll('.ds-combo__option')].map((o) => o.dataset.value).join('+')));
+    ok(listed.join() === 'Other:none,Folders:' + synced + '+' + later,
+      'without GitHub the list has No repository and Admin’s folders under their own heading', listed.join());
+    const option = await page.$eval('#nsRepo .ds-combo__option[data-value="' + synced + '"]', (o) => ({
+      name: o.querySelector('.ds-combo__name').textContent,
+      mark: !!o.querySelector('.ds-combo__name > svg.so-combo__icon'),
+      meta: o.querySelector('.ds-combo__meta')?.textContent || '',
+    }));
+    ok(option.name === 'OneDrive' && option.mark && option.meta === synced,
+      'a folder is its name with a folder’s mark, and its path', JSON.stringify(option));
+    await shot(page, 'adminfolders-list');
+    await page.click('#nsRepo .ds-combo__option[data-value="' + synced + '"]');
+    const chosen = await page.evaluate(() => ({
+      value: document.querySelector('#nsRepo .ds-combo__input').value,
+      hint: document.getElementById('nsRepoHint').textContent,
+      base: document.getElementById('nsBaseField').hidden,
+      branch: document.getElementById('nsBranchField').hidden,
+      start: document.getElementById('nsStart').disabled,
+    }));
+    ok(chosen.value === 'OneDrive' && /^This folder on the server/.test(chosen.hint) && chosen.base && chosen.branch && !chosen.start,
+      'chosen, the field names the folder and the sheet asks for no base or branch', JSON.stringify(chosen));
+    await shot(page, 'adminfolders-sheet');
+    await page.click('#nsStart');
+    await page.waitForSelector('#newSessionSheet[open]', { state: 'detached', timeout: 30000 });
+    await chatUp(page);
+    const id = await page.evaluate(() => location.hash.slice(1));
+    const row = await sessionRow(s, id);
+    ok(row.workdir === synced && row.workdir_mode === 'preset' && !row.repo,
+      'the chat is made in the folder, without SOCRATES_FOLDER_CHATS', JSON.stringify({ workdir: row.workdir, mode: row.workdir_mode }));
+    const answer = await answerTo(s, id, 'hello');
+    ok(/you said: hello/.test(answer), 'and its agent answers there', answer);
+    const group = await page.evaluate((chat) => {
+      const folder = document.querySelector('#sessionList .so-row[data-id="' + chat + '"]')?.closest('.so-folder:not(.so-folder--shelf)');
+      return {
+        key: folder?.dataset.folder || '',
+        name: folder?.querySelector('.so-folder__name')?.textContent || '',
+        plus: folder?.querySelector(':scope > .so-folder__bar > .so-folder__new')?.checkVisibility() || false,
+      };
+    }, id);
+    ok(group.key === synced && group.name === 'OneDrive' && group.plus,
+      'the sidebar groups it under Admin’s name for the folder, with a + for another chat there', JSON.stringify(group));
+    const recent = await page.evaluate(() => localStorage.getItem('socrates.recentRepos'));
+    ok(recent === JSON.stringify([synced]), 'the folder is this device’s last choice', recent);
+
+    // The group's + opens the sheet on the folder.
+    await page.click('#sessionList .so-folder[data-folder="' + synced + '"] > .so-folder__bar > .so-folder__new');
+    await page.waitForSelector('#newSessionSheet[open]', { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#nsRepo .ds-combo__input')?.value === 'OneDrive', null, { timeout: 10000 })
+      .catch(() => {});
+    const again = await page.$eval('#nsRepo .ds-combo__input', (n) => n.value);
+    ok(again === 'OneDrive', 'the group’s + opens the sheet on the folder', again);
+    await page.keyboard.press('Escape');
+    ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
+  } finally { await s.stop(); }
+}
+
 /* -------------------------------------------------------------- repoflow */
 
 // repoflow: a chat in a GitHub repository end to end, against a fake GitHub
@@ -17423,6 +17539,7 @@ const ALL = [
   ['sharedmcp', 'Admin\u2019s MCP servers reach every chat, and a chat switches them for itself', sharedmcp],
   ['sheetmcp', 'the new session sheet: the shell across the width, the account\u2019s limits, the MCP switches', sheetmcp],
   ['repochat', 'the new-chat sheet\u2019s repository: No repository without GitHub, and a repository, its base and branch', repochat],
+  ['adminfolders', 'Admin\u2019s Folders: added and saved in Admin, picked in the new-chat sheet, the chat made and grouped in the folder', adminfolders],
   ['repoflow', 'a chat in a GitHub repository end to end: connect, sheet, worktree, commit, push, pull request, done', repoflow],
   ['mcpcard', 'Admin\u2019s MCP card: the built-in server, the gallery, a test and its tools, a chat\u2019s test', mcpcard],
   ['chatpeers', 'the agents of the chats in one repository list, read and write to each other', chatpeers],
