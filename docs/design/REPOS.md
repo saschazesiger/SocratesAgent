@@ -1,6 +1,7 @@
 # Chats in repositories: a GitHub App, a worktree and a branch per chat
 
 Status: specification, 2026-11-11. Decided by the owner. Implementation follows in the same change set.
+Amended 2026-12-04: chats work in Admin's Folders again, beside the repositories (§4.6).
 
 ## 1. Why
 
@@ -25,7 +26,8 @@ background agents) is the model this change takes over:
 
 The owner's decisions (2026-11-11): repositories only, no more folders on the server for new chats; connection
 through a GitHub App of the owner's own; fallback rule "pull request"; a setup script per repository; build it
-right away.
+right away. On 2026-12-04 the owner brought one kind of folder back: the fixed folders Admin names, for a folder
+an outside tool keeps in sync (§4.6).
 
 ## 2. Terms
 
@@ -215,14 +217,15 @@ there may also read a config in a folder above it (the workspace root's, say) th
 the repository's root, does not.
 
 Presets and typed paths go from Admin and the sheet. Existing chats keep their folder, their group in the sidebar
-and their guidance (§6) until they are deleted. `PUT /api/sessions/{id}/workdir` ("Point to folder") stays for
+and their guidance (§6) until they are deleted. *Since 2026-12-04* the presets are back as Admin's **Folders**
+(§4.6), listed in the same field; typed paths stay gone. `PUT /api/sessions/{id}/workdir` ("Point to folder") stays for
 those chats and is refused for a chat in a repository.
 
 ### 4.2 Creating the chat
 
 `POST /api/chats` takes `{repo, base, branch}` instead of `{workdir_mode, workdir}` (both are still accepted for
-`workdir_mode: "dynamic"` = *No repository*; preset and custom answer 400 with a sentence that says presets are
-gone). With a repository the handler:
+`workdir_mode: "dynamic"` = *No repository*, and since 2026-12-04 `workdir_mode: "preset"` with `workdir` one of
+Admin's Folders, §4.6; custom answers 400 with a sentence that names the three ways). With a repository the handler:
 
 1. Checks that the App reaches the repository. *As built:* the row keeps the name as GitHub spells it (`Reaches`),
    whatever case the request used, and the cache path and the repository's lock follow it (the lock ignores
@@ -295,6 +298,37 @@ root changed keeps its own cache. A chat whose cache cannot be found is not push
   (`options.pr`) and shows them.
 - Merging into the base is plain git: `git fetch origin && git rebase origin/<base>`, tests, `git push origin
   HEAD:<base>` (fast-forward only). The credential helper has the rights.
+
+### 4.6 Admin's Folders (2026-12-04)
+
+**Why.** The owner keeps folders on the server in sync with an outside tool (`/data/onedrive`, kept by a OneDrive
+client) and starts agents on them: documents, not code, and no repository to push to. Repositories alone could not
+hold that, so the presets of before came back under a new name, without the typed path.
+
+**Admin → Folders** (`settings.workspace.presets`, `[{label, path}]`, the field it always was): a card beside
+GitHub with a row per folder (name, absolute path, remove) and *Add a folder*, saved with the page. `PUT
+/api/settings` refuses a path that is not absolute or is a place an agent is never given (`/`, `/etc`, `/proc`
+..., `harnesses.CheckFolder`), drops a trailing slash, and saves a folder that is not there with a warning (a
+mount may be down); `GET` and `PUT /api/settings` name those in `missing_folders`, and their rows say *Not on this
+server right now*. An empty name is the folder's last segment.
+
+**The sheet.** The repository field lists the folders under their own heading *Folders* after the repositories
+and *No repository*, each with the folder glyph, its name and its path; the field is called *Repository or
+folder* while there is one. It works without GitHub too (then *No repository* and the folders). A folder chosen
+asks for no base or branch, says it is the folder itself, shared with every chat in it, and previews the folder's
+own agent configuration and MCP servers (`/api/harnesses/folder` and `/api/mcp` with `workdir_mode=preset`). Start
+sends `{workdir_mode: "preset", workdir: <path>}`. The choice is remembered with the repositories
+(`socrates.recentRepos` holds the path; a full name never starts with `/`), so the sheet starts on it next time.
+
+**The server.** `POST /api/chats` takes a preset on every server, `SOCRATES_FOLDER_CHATS` or not: the path must be
+one of Admin's Folders (`presetWorkdir`) and be there; it is not created. A typed-in folder (`custom`) still needs
+`SOCRATES_FOLDER_CHATS=1`.
+
+**The chat.** It works in the folder itself, as a folder chat of before: the chats in one folder share its files
+and get the shared-tree guidance (`chattools.Guidance`) and each other through `list_chats` (`chatScope`: the
+nearest folder with a `.git`, else the folder); there is no branch, no push and no pull request. The sidebar groups
+it by the folder, named as Admin names it, and the group has its "+" again, which opens the sheet on the folder; a
+folder of older chats that is not one of Admin's still has none. Info says *Folder*.
 
 ## 5. The agent in a worktree
 
@@ -404,7 +438,8 @@ start of a Claude chat of a repository on an account, the memory of an older fol
 - kv: the sealed App keys (§3.1).
 - settings: `github = {app_id, slug, name, owner, html_url, repos: {"owner/name": {setup}}}`.
 - `workspace.presets` and `workspace.allow_custom` are no longer read for new chats and leave Admin; they stay in
-  the document so a downgrade still finds them.
+  the document so a downgrade still finds them. *Since 2026-12-04* `workspace.presets` is Admin's Folders again
+  (§4.6); `workspace.allow_custom` is still read only with `SOCRATES_FOLDER_CHATS=1`.
 
 ## 9. Tests
 
@@ -420,6 +455,9 @@ start of a Claude chat of a repository on an account, the memory of an older fol
 - e2e: Admin's GitHub card against a fake GitHub (connect, repositories, setup field); the sheet's repository,
   base and branch fields; a chat in a repository grouped under it with its branch chip; the fake CLI committing
   and the push at turn end arriving in the bare remote.
+- Admin's Folders (§4.6): `TestAChatWorksInOneOfAdminsFolders` and `TestAdminsFoldersAreChecked`
+  (`internal/server/folderchats_test.go`), and the e2e scenario `adminfolders` (Admin's card, the sheet, the chat
+  in the folder and its group, on a server without `SOCRATES_FOLDER_CHATS`).
 
 ## 10. Operations
 

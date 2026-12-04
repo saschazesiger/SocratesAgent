@@ -28,6 +28,7 @@
 | --- | --- |
 | 🤖 **Four agents, one place** | Claude Code, Codex, OpenCode and Google's Antigravity CLI as chats, plus a real **Shell** (tmux) and **VS Code** in the browser: fresh every time you open it, with your settings kept. |
 | 🐙 **GitHub repositories** | Connect GitHub once, pick your repositories, and every chat works in its own copy on its own branch, pushed as it goes. The repository's `AGENTS.md` decides: pull request or straight into `main` ([📐 spec](docs/design/REPOS.md)). |
+| 📁 **Folders on the server** | Name a folder in **Admin → Folders** (one OneDrive keeps in sync, say) and start chats right in it, with or without GitHub. |
 | 🔁 **Never lose a session** | Closed tab, dead phone, lost network, update: the agent keeps working on the server. |
 | 🏠 **Home dashboard** | See at a glance what's running, what's finished and what needs you. |
 | 🙋 **Questions, not guesswork** | Agents ask you with buttons (`ask_user`) and keep working on everything that does not need your answer. The questions never scroll away: ❓ in the top bar counts them and opens them. Answer on any device, even offline, whenever you have time, with files too: 📎 beside every field, paste or drop. Agents withdraw a question as soon as it is settled. |

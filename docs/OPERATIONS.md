@@ -117,7 +117,7 @@ The settings live in `/etc/socrates.env`:
 | `SOCRATES_REPO` / `SOCRATES_BRANCH` | this repo / `main` | Where Socrates is built from |
 | `SOCRATES_GITHUB_API` / `SOCRATES_GITHUB_WEB` / `SOCRATES_GITHUB_GIT` | `https://api.github.com` / `https://github.com` / `https://github.com` | Where GitHub is (only the tests change these) |
 | `SOCRATES_CLOUDFLARED` | `cloudflared` | The cloudflared to run; when it is not found, Socrates downloads its own to `<data>/bin` |
-| `SOCRATES_FOLDER_CHATS` | unset | `1` lets `POST /api/chats` still start a chat in a preset or typed folder (the test suites); the sheet never offers it |
+| `SOCRATES_FOLDER_CHATS` | unset | `1` lets `POST /api/chats` still start a chat in a typed-in folder (the test suites); the sheet never offers it. Admin's Folders need no variable |
 
 ---
 
@@ -161,7 +161,7 @@ New chats work in GitHub repositories: each chat gets its own worktree on its ow
 | 🏢 **Organisations** | **Add an organisation** opens the App's install page, where GitHub asks for the account. An App created before Socrates made them public is private and can only be installed on its owner: Socrates asks GitHub (`GET /apps/<slug>` without a login answers only for a public App), and for a private one the button explains instead, with a link to App settings → *Advanced* → *Make public* and **Check again** |
 | ✅ **Accepting** | Anyone can install a public App, so Socrates uses only the installations you accepted (`settings.github.accepted_installations`). Installing through the card (*Add an organisation*) and coming back signed in accepts that installation; one installed otherwise waits on the card (*installed on … — accept only if that is yours*) with **Accept** and **Remove**. **Remove** uninstalls the App from that account on GitHub. The installation on the App's owner is accepted on its own while nothing else is |
 | 🔑 **Rights** | The App may read and write contents, pull requests and workflows of the chosen repositories, nothing else. Every token Socrates hands out reaches one repository and lasts an hour; the App's private key is sealed with the data directory's key (`secrets.key`) |
-| 🌿 **A chat** | The sheet asks for the repository, the base branch and the branch (`socrates/…`; an existing branch is continued). *No repository* is an empty folder of its own |
+| 🌿 **A chat** | The sheet asks for the repository, the base branch and the branch (`socrates/…`; an existing branch is continued). *No repository* is an empty folder of its own; Admin's Folders are listed too (below) |
 | 🧰 **Setup** | Admin → GitHub → a repository's *Setup* (a dialog): a shell script run in every new worktree before the agent starts (`npm ci`, copying an `.env` …). Without it an executable `.socrates/setup` in the repository runs. Log: `<data>/chats/<chat>/setup.log` |
 | 📤 **Push** | At the end of every turn Socrates pushes the branch if it has new commits. How work comes back (pull request or merge into the base) is the repository's `AGENTS.md`; without a rule the agent opens a pull request |
 | 📋 **The list** | One line per repository, those with a setup script first; a filter once there are more than six, and the first eight until *Show all* |
@@ -170,6 +170,18 @@ New chats work in GitHub repositories: each chat gets its own worktree on its ow
 | 🔌 **Disconnect** | Admin → GitHub → *Disconnect* forgets the App's keys here; delete the App itself on GitHub (the card links to it) |
 
 Chats from before this change keep their folder.
+
+### 📁 Folders
+
+A fixed folder on the server can be a place to work too, beside the repositories: one another tool keeps in sync
+(a OneDrive client's `/data/onedrive`, say) ([📐 spec](design/REPOS.md#46-admins-folders-2026-12-04)).
+
+| | |
+| --- | --- |
+| ➕ **Add** | **Admin → Folders → Add a folder**: a name and an absolute path, then **Save** (`settings.workspace.presets`). `/`, `/etc`, `/proc` and the like are refused; a folder that is not there yet is saved with a warning and its row says so |
+| 🌿 **A chat** | The new-chat sheet lists the folders under *Folders* in the repository field, also without GitHub. The chat works in the folder itself: nothing is copied, branched or pushed, and every chat in the folder shares its files |
+| 🗂️ **Sidebar** | Its chats are grouped under the folder's name, and the group's **+** starts another chat there |
+| 🚫 **Not there** | A chat cannot start in a folder that is missing (a mount that is down); the folder is never created by Socrates |
 
 ---
 
