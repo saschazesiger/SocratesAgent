@@ -1103,7 +1103,7 @@ function drawList() {
   //
   // A project with nothing left to do in it goes into the Finished fold at
   // the bottom, shut, so the projects being worked on are all there is.
-  const all = foldersOf(wanted, placeOf);
+  const all = foldersOf(wanted, placeOf, harnesses.folderNames());
   // Which project folders have docs, for their menus: asked in one request
   // for the folders not asked about lately (docview.js). A repository's
   // group is asked by its key: its docs are its default branch on GitHub.
@@ -1258,7 +1258,7 @@ function openFolder(session) {
   if (!session) return;
   const key = folderKeyOf(session);
   let changed = closedFolders.delete(key);
-  const folder = foldersOf(state.sessions, placeOf).find((one) => one.key === key);
+  const folder = foldersOf(state.sessions, placeOf, harnesses.folderNames()).find((one) => one.key === key);
   if (folder && folder.finished && !closedFolders.has(FINISHED_KEY)) { closedFolders.add(FINISHED_KEY); changed = true; }
   const place = placeOf(session);
   if (place && !(session.harness === IDE && ideOf(state.sessions, key) === session)) {
@@ -1331,11 +1331,13 @@ function groupHtml(folder, children) {
 }
 
 // newButtonHtml is a group's +: the new-session sheet, opened on the
-// group's repository. A folder of chats made before repositories has none:
-// new chats are made in repositories only (REPOS.md §4.1).
+// group's repository, or on the group's folder where that is one of Admin's
+// Folders (`named`, REPOS.md §4.6). Any other folder of chats made before
+// repositories has none: a new chat is made in a repository, an Admin
+// folder or a folder of its own (REPOS.md §4.1).
 function newButtonHtml(folder) {
   const words = 'New chat in ' + folder.label;
-  return html`<button class="ds-btn ds-btn--quiet ds-btn--icon ds-sm so-folder__new" type="button" data-new="${folder.key}" aria-label="${words}" data-tip="${words}"${folder.repo ? '' : html` hidden`}>${raw(icon('plus', 16))}</button>`;
+  return html`<button class="ds-btn ds-btn--quiet ds-btn--icon ds-sm so-folder__new" type="button" data-new="${folder.key}" aria-label="${words}" data-tip="${words}"${folder.repo || folder.named ? '' : html` hidden`}>${raw(icon('plus', 16))}</button>`;
 }
 
 // folderMoreHtml is a project folder's ⋮: its menu of what belongs to the
@@ -2931,7 +2933,7 @@ async function openSessionMenu(anchor, id) {
  */
 async function openFolderMenu(anchor, key) {
   const menu = dom.sessionMenu;
-  const folder = foldersOf(state.sessions, placeOf).find((one) => one.key === key);
+  const folder = foldersOf(state.sessions, placeOf, harnesses.folderNames()).find((one) => one.key === key);
   if (!menu || !folder) return;
   if (!(await menuReady(anchor, menu))) return;
   // Whether the folder has docs is mostly known (the list asks for every
@@ -3187,7 +3189,7 @@ function showBoard(key, { replace = false } = {}) {
 // boardLabel is what the sidebar calls a folder, or the last part of its
 // path for one that has no sessions in the list (any more).
 function boardLabel(key) {
-  const folder = foldersOf(state.sessions, placeOf).find((one) => one.key === key);
+  const folder = foldersOf(state.sessions, placeOf, harnesses.folderNames()).find((one) => one.key === key);
   if (folder) return folder.label;
   return key.split('/').filter(Boolean).pop() || key;
 }
@@ -4227,9 +4229,11 @@ function measureForStart() {
 }
 
 // newSession opens the new-session sheet; `key`, a group's key from its +,
-// opens it on that group's repository.
+// opens it on that group's repository, or on its folder when that is one of
+// Admin's Folders (its key is its path).
 async function newSession(key = '') {
-  const pick = await harnesses.openNewSessionSheet({ repo: repoOfKey(key) });
+  const folder = harnesses.folderOf(key);
+  const pick = await harnesses.openNewSessionSheet({ repo: repoOfKey(key) || (folder ? folder.path : '') });
   if (!pick) return;
   // On a phone the drawer is what "New session" was tapped in, and the thing
   // being started is behind it. Leaving it open puts a list over the terminal
@@ -4286,10 +4290,10 @@ async function startChat(pick) {
         // Absent, the server takes the agent's setting.
         auto_switch: typeof pick.auto_switch === 'boolean' ? pick.auto_switch : undefined,
         mcp: pick.mcp && Object.keys(pick.mcp).length ? pick.mcp : undefined,
-        // A repository's worktree on its own branch (REPOS.md §4.2), or a
-        // fresh folder of its own.
+        // A repository's worktree on its own branch (REPOS.md §4.2), one of
+        // Admin's Folders (§4.6), or a fresh folder of its own.
         ...(pick.repo ? { repo: pick.repo, base: pick.base, branch: pick.branch }
-          : { workdir_mode: pick.workdir_mode || harnesses.DYNAMIC }),
+          : { workdir_mode: pick.workdir_mode || harnesses.DYNAMIC, workdir: pick.workdir || undefined }),
       },
     });
     replaceSession(data.session);

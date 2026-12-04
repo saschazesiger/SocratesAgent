@@ -18,7 +18,7 @@ const (
 	WorkdirDynamic = "dynamic"
 	// WorkdirPreset is one of Admin's folders (settings.workspace.presets):
 	// a fixed folder on the server that chats share, such as one an outside
-	// tool keeps in sync (REPOS.md §4.4).
+	// tool keeps in sync (REPOS.md §4.6).
 	WorkdirPreset = "preset"
 	// WorkdirCustom is a path typed into the sheet, and it is only offered
 	// when the dashboard allows it: on a machine published through a tunnel,

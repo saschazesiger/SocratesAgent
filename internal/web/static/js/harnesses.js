@@ -37,9 +37,12 @@ export const TOOLS = ['shell', 'vscode'];
 export function isTool(id) { return TOOLS.includes(id); }
 
 // A fresh folder of its own, as internal/harnesses names it: what a chat
-// without a repository and a Shell get. Presets and typed paths are gone
-// for new sessions (REPOS.md §4.1).
+// without a repository and a Shell get. Typed paths are gone for new
+// sessions (REPOS.md §4.1).
 export const DYNAMIC = 'dynamic';
+// One of Admin's Folders (settings.workspace.presets): a fixed folder on the
+// server that chats work in, beside the repositories (REPOS.md §4.6).
+export const PRESET = 'preset';
 
 // How a level reads on a button. A level nobody here has heard of is shown as
 // the CLI spells it: the CLI named it, so the CLI takes it.
@@ -233,6 +236,39 @@ export function resetDetail(window) {
 }
 
 export function workspace() { return snapshot().workspace || EMPTY_WORKSPACE; }
+
+// bareDir is a folder's path as the server stores a chat's: without a
+// trailing slash.
+const bareDir = (path) => String(path || '').trim().replace(/\/+$/, '') || '/';
+
+/**
+ * adminFolders is Admin's Folders ({label, path}), in Admin's order: the fixed
+ * folders on the server a chat may work in (REPOS.md §4.6).
+ */
+export function adminFolders() {
+  return (workspace().presets || []).filter((one) => one && one.path)
+    .map((one) => ({ label: one.label || bareDir(one.path).split('/').pop() || '/', path: bareDir(one.path) }));
+}
+
+/**
+ * isFolder says whether a choice of the sheet's repository field is a
+ * folder: a folder is its absolute path, and a repository's full name never
+ * starts with a slash.
+ */
+export function isFolder(choice) { return String(choice || '').startsWith('/'); }
+
+/** folderOf is the Admin folder at a path, or null. */
+export function folderOf(path) {
+  if (!isFolder(path)) return null;
+  const dir = bareDir(path);
+  return adminFolders().find((one) => one.path === dir) || null;
+}
+
+/** folderNames is Admin's name of each of its folders, by path: the sidebar's labels. */
+export function folderNames() {
+  return new Map(adminFolders().map((one) => [one.path, one.label]));
+}
+
 export function harness(id, dir = '') {
   return inFolder(dir).find((h) => h.id === id) || list().find((h) => h.id === id) || null;
 }
@@ -555,10 +591,12 @@ export function settingsForm(options = {}) {
   // the base branch its own branch is made from, and that branch - or No
   // repository, a fresh folder of its own. A Shell always gets the fresh
   // folder: a worktree is a chat's.
+  // Admin's Folders are in the same list, under their own heading: a chat
+  // there works in the folder itself (REPOS.md §4.6).
   const repoRow = el('div', { id: id('Repo') });
   const repoHint = el('small', { class: 'ds-field__hint so-break', id: id('RepoHint') });
-  const repoField = el('div', { class: 'ds-field', id: id('RepoField') },
-    el('label', { class: 'ds-field__label', for: id('RepoInput'), text: 'Repository' }), repoRow, repoHint);
+  const repoLabel = el('label', { class: 'ds-field__label', for: id('RepoInput'), text: 'Repository' });
+  const repoField = el('div', { class: 'ds-field', id: id('RepoField') }, repoLabel, repoRow, repoHint);
 
   const baseRow = el('div', { id: id('Base') });
   const baseHint = el('small', { class: 'ds-field__hint so-break', id: id('BaseHint'), hidden: true });
@@ -646,9 +684,10 @@ export function settingsForm(options = {}) {
   const pick = {
     harness: '', model: '', effort: '', ultracode: false,
     account: '', accountChosen: false, autoSwitch: false, autoSwitchChosen: false,
-    // The repository (NO_REPO for a fresh folder), whether the person picked
-    // it - an answer from GitHub arriving later does not move a choice -
-    // its base and the branch, and whether the branch was typed.
+    // The repository (NO_REPO for a fresh folder, an Admin folder's path
+    // for that folder), whether the person picked it - an answer from
+    // GitHub arriving later does not move a choice - its base and the
+    // branch, and whether the branch was typed.
     repo: NO_REPO, repoChosen: false, base: '', branch: '', branchTyped: false,
     // The repository's branches as the server said ({default, branches}),
     // null while they are asked for, and the problem when they could not be.
@@ -666,8 +705,9 @@ export function settingsForm(options = {}) {
   let mcpProblems = [];
   let mcpAsked = 0;
   let folderAsked = 0;
-  // The repository the folder answered for is ('' for none): another one
-  // drops the answer at once, another base of it keeps it until its own.
+  // The repository or Admin folder the folder answered for is ('' for
+  // none): another one drops the answer at once, another base of it keeps
+  // it until its own.
   let folderRepo = '';
   let branchesAsked = 0;
   // folderReady settles once the newest asking is answered.
@@ -704,14 +744,19 @@ export function settingsForm(options = {}) {
 
   // The repository is searched for by its name or its owner: an App can
   // reach dozens of them. While nothing is typed the list shows the ones
-  // used last on this device on top, then all the others by name.
+  // used last on this device on top, then all the others by name, then
+  // Admin's Folders.
   const repoPicker = combobox({
     value: NO_REPO,
     items: repoItems,
     strict: true,
     placeholder: 'Search repositories',
-    emptyText: 'No repository matches',
-    display: (value) => (!value || value === NO_REPO ? 'No repository' : value),
+    emptyText: 'Nothing matches',
+    display: (value) => {
+      if (!value || value === NO_REPO) return 'No repository';
+      const folder = folderOf(value);
+      return folder ? folder.label : value;
+    },
     onChange: (value) => {
       pick.repoChosen = true;
       selectRepo(value);
@@ -825,33 +870,43 @@ export function settingsForm(options = {}) {
 
   // repoItems is the repository field's list: the choices used last on this
   // device (No repository among them when it was one) under Recently used,
-  // then every other repository the App reaches by name, and No repository
-  // last. Before anything was used here it is one list without headings.
+  // then every other repository the App reaches by name, No repository last
+  // among them, and Admin's Folders under their own heading, each with a
+  // folder's mark and its path. Before anything was used here, and with no
+  // folder, it is one list without headings.
   function repoItems() {
     const offered = repos.snapshot().repos;
-    const entry = (fullName) => {
-      if (fullName === NO_REPO) return { value: NO_REPO, label: 'No repository', hint: 'a new folder of its own' };
-      const repo = repos.repoOf(fullName);
+    const places = adminFolders();
+    const entry = (choice) => {
+      if (choice === NO_REPO) return { value: NO_REPO, label: 'No repository', hint: 'a new folder of its own' };
+      const folder = folderOf(choice);
+      if (folder) return { value: folder.path, label: folder.label, hint: folder.path, icon: 'folder' };
+      const repo = repos.repoOf(choice);
       return {
-        value: fullName,
-        label: repos.nameOf(fullName),
-        hint: [repos.ownerOf(fullName), repo && repo.private ? 'private' : ''].filter(Boolean).join(' · '),
+        value: choice,
+        label: repos.nameOf(choice),
+        hint: [repos.ownerOf(choice), repo && repo.private ? 'private' : ''].filter(Boolean).join(' · '),
       };
     };
     const known = new Set(offered.map((repo) => repo.full_name));
+    const placed = new Set(places.map((one) => one.path));
     // A preset repository the list does not have (yet) is offered as itself:
     // the server says whether it is reached.
-    const preset = pick.repo !== NO_REPO && !known.has(pick.repo) ? [pick.repo] : [];
-    const recent = offered.length
-      ? [...preset, ...repos.recent().filter((one) => one === NO_REPO || known.has(one))].slice(0, RECENT_SHOWN)
+    const preset = pick.repo !== NO_REPO && !known.has(pick.repo) && !placed.has(pick.repo) ? [pick.repo] : [];
+    const recent = offered.length || places.length
+      ? [...preset, ...repos.recent().filter((one) => one === NO_REPO || known.has(one) || placed.has(one))]
+        .slice(0, RECENT_SHOWN)
       : preset;
     const rest = offered.map((repo) => repo.full_name).filter((one) => !recent.includes(one))
       .sort((a, b) => a.localeCompare(b));
     if (!recent.includes(NO_REPO)) rest.push(NO_REPO);
-    if (!recent.length) return rest.map(entry);
+    const others = places.map((one) => one.path).filter((one) => !recent.includes(one));
+    if (!recent.length && !places.length) return rest.map(entry);
+    const repoSection = rest.some((one) => one !== NO_REPO) ? (recent.length ? 'All repositories' : 'Repositories') : 'Other';
     return [
       ...recent.map((one) => ({ ...entry(one), section: 'Recently used' })),
-      ...rest.map((one) => ({ ...entry(one), section: rest.some((one) => one !== NO_REPO) ? 'All repositories' : 'Other' })),
+      ...rest.map((one) => ({ ...entry(one), section: repoSection })),
+      ...others.map((one) => ({ ...entry(one), section: 'Folders' })),
     ];
   }
 
@@ -877,8 +932,10 @@ export function settingsForm(options = {}) {
   }
 
   // inRepo says whether the chat about to be made works in a repository:
-  // one is chosen and the program is an agent.
-  const inRepo = () => pick.repo !== NO_REPO && isChat(pick.harness);
+  // one is chosen and the program is an agent. inPlace says the same of one
+  // of Admin's Folders.
+  const inRepo = () => pick.repo !== NO_REPO && !isFolder(pick.repo) && isChat(pick.harness);
+  const inPlace = () => isFolder(pick.repo) && isChat(pick.harness);
 
   // existing is whether the branch typed is one GitHub already has: the chat
   // continues it rather than making it from the base.
@@ -893,7 +950,7 @@ export function settingsForm(options = {}) {
       pick.branches = null;
       pick.branchesError = '';
       pick.base = '';
-      if (pick.repo !== NO_REPO) loadBranches();
+      if (pick.repo !== NO_REPO && !isFolder(pick.repo)) loadBranches();
     }
     renderRepo();
     if (changed && pick.harness) {
@@ -938,9 +995,16 @@ export function settingsForm(options = {}) {
     // An open field is left alone, so an answer arriving while the person
     // types does not wipe what they typed.
     if (!repoPicker.isOpen() || repoPicker.value() !== pick.repo) repoPicker.setValue(pick.repo, false);
+    const places = adminFolders().length > 0;
+    repoLabel.textContent = places ? 'Repository or folder' : 'Repository';
+    repoPicker.input.placeholder = places ? 'Search repositories and folders' : 'Search repositories';
     const github = repos.snapshot();
     const words = [];
-    if (!github.connected) {
+    const folder = folderOf(pick.repo);
+    if (folder) {
+      words.push('This folder on the server, shared with every chat that works in it. Nothing is pushed anywhere.',
+        infoTip([folder.path], { label: 'The folder' }));
+    } else if (!github.connected) {
       words.push('GitHub is not connected, so a chat works in a new folder of its own. ',
         el('a', { class: 'ds-link', href: '/admin#github', text: 'Connect GitHub in Admin' }), '.');
     } else if (github.problem) {
@@ -954,7 +1018,7 @@ export function settingsForm(options = {}) {
     } else {
       words.push('Its own worktree and branch, pushed to GitHub as it works.');
     }
-    if (repos.stale() && github.repos.length) words.push(' Showing the repositories from your last visit.');
+    if (!folder && repos.stale() && github.repos.length) words.push(' Showing the repositories from your last visit.');
     repoHint.replaceChildren(...words);
 
     const repo = inRepo();
@@ -1002,8 +1066,9 @@ export function settingsForm(options = {}) {
   // would get: a fresh one, or a worktree of a repository made from its
   // base, whose configuration the server looks at (REPOS.md §4.1).
   function folderQuery() {
-    return inRepo() ? '?repo=' + encodeURIComponent(pick.repo) + '&base=' + encodeURIComponent(pick.base)
-      : '?workdir_mode=' + DYNAMIC + '&workdir=';
+    if (inRepo()) return '?repo=' + encodeURIComponent(pick.repo) + '&base=' + encodeURIComponent(pick.base);
+    if (inPlace()) return '?workdir_mode=' + PRESET + '&workdir=' + encodeURIComponent(pick.repo);
+    return '?workdir_mode=' + DYNAMIC + '&workdir=';
   }
 
   // askFolder asks what the chosen folder makes of the agents: an
@@ -1017,6 +1082,8 @@ export function settingsForm(options = {}) {
     const asked = ++folderAsked;
     const repo = inRepo() ? pick.repo : '';
     const base = repo ? pick.base : '';
+    // One of Admin's Folders is there already: its own configuration.
+    const place = inPlace() ? pick.repo : '';
     const settle = (dir) => {
       if (asked !== folderAsked) return;
       pick.folder = dir;
@@ -1029,13 +1096,14 @@ export function settingsForm(options = {}) {
       }
       onChange('folder');
     };
-    if (repo !== folderRepo) {
-      folderRepo = repo;
+    if ((repo || place) !== folderRepo) {
+      folderRepo = repo || place;
       settle('');
     }
     const wait = repo ? new Promise((resolve) => { setTimeout(resolve, FOLDER_DEBOUNCE); }) : Promise.resolve();
+    const where = place ? { mode: PRESET, workdir: place } : { mode: DYNAMIC, workdir: '', repo, base };
     folderReady = wait
-      .then(() => (asked === folderAsked ? loadFolder({ mode: DYNAMIC, workdir: '', repo, base }) : ''))
+      .then(() => (asked === folderAsked ? loadFolder(where) : ''))
       .then(settle, () => settle(''));
   }
 
@@ -1246,13 +1314,14 @@ export function settingsForm(options = {}) {
         model: modelField.hidden ? '' : pick.model,
         effort: pick.effort,
         ultracode: !ultracodeField.hidden && pick.ultracode,
-        // A chat in a repository is made from {repo, base, branch}; every
-        // other session gets a fresh folder of its own.
+        // A chat in a repository is made from {repo, base, branch}, one in
+        // an Admin folder from its path; every other session gets a fresh
+        // folder of its own.
         repo: inRepo() ? pick.repo : '',
         base: inRepo() ? pick.base : '',
         branch: inRepo() ? pick.branch : '',
-        workdir_mode: inRepo() ? '' : DYNAMIC,
-        workdir: '',
+        workdir_mode: inRepo() ? '' : inPlace() ? PRESET : DYNAMIC,
+        workdir: inPlace() ? pick.repo : '',
         account: accountField.hidden ? '' : pick.account,
         // Hidden, the server takes the agent's setting.
         auto_switch: autoSwitchField.hidden ? undefined : pick.autoSwitch,
@@ -1334,13 +1403,13 @@ export function settingsForm(options = {}) {
       const space = workspace();
       const first = entries.find((h) => h.id === space.default_harness && h.enabled && h.installed)
         || entries.find((h) => h.enabled && h.installed);
-      selectRepo(repos.lastChoice());
+      selectRepo(repos.lastChoice(adminFolders().map((one) => one.path)));
       if (first) selectHarness(first.id);
     },
 
     /**
-     * selectRepo starts the form in a repository: the sidebar's + on a
-     * repository's group.
+     * selectRepo starts the form in a repository, or in one of Admin's
+     * Folders by its path: the sidebar's + on its group.
      */
     selectRepo(fullName) {
       if (!fullName) return;
@@ -1356,19 +1425,20 @@ export function settingsForm(options = {}) {
     async refreshRepos() {
       await repos.load();
       if (!node.isConnected) return;
-      if (!pick.repoChosen) selectRepo(repos.lastChoice());
+      if (!pick.repoChosen) selectRepo(repos.lastChoice(adminFolders().map((one) => one.path)));
       else renderRepo();
     },
 
     /**
-     * remember keeps the repository chosen as this device's last choice,
-     * once the chat is made from it.
+     * remember keeps the repository or folder chosen as this device's last
+     * choice, once the chat is made from it.
      */
     remember() {
-      // No repository is a choice only where there was a repository to
-      // choose: without GitHub it is all there is.
-      if (!isChat(pick.harness) || (!inRepo() && !repos.snapshot().repos.length)) return;
-      repos.rememberRepo(inRepo() ? pick.repo : NO_REPO);
+      // No repository is a choice only where there was a repository or a
+      // folder to choose: without either it is all there is.
+      if (!isChat(pick.harness)) return;
+      if (inRepo() || inPlace()) repos.rememberRepo(pick.repo);
+      else if (repos.snapshot().repos.length || adminFolders().length) repos.rememberRepo(NO_REPO);
     },
 
     /** refreshAccounts reads the accounts and their usage again, then draws them. */
@@ -1381,11 +1451,12 @@ export function settingsForm(options = {}) {
 
 /**
  * openNewSessionSheet asks the questions a session is bound by; `repo`
- * opens it on that repository instead of the one used last (the sidebar's +
- * on a repository). It resolves with {harness, model, effort, ultracode,
- * repo, base, branch, workdir_mode, workdir, account, auto_switch, mcp,
- * chat} or null if the person backed out: `repo` empty and `workdir_mode`
- * dynamic for a fresh folder. `chat` says the agent is a chat: agent,
+ * opens it on that repository - or on one of Admin's Folders, by its path -
+ * instead of the one used last (the sidebar's + on its group). It resolves
+ * with {harness, model, effort, ultracode, repo, base, branch, workdir_mode,
+ * workdir, account, auto_switch, mcp, chat} or null if the person backed
+ * out: `repo` empty and `workdir_mode` dynamic for a fresh folder, preset
+ * with `workdir` its path for an Admin folder. `chat` says the agent is a chat: agent,
  * repository, model and account are what it asks; a Shell gets a fresh
  * folder and nothing else.
  *

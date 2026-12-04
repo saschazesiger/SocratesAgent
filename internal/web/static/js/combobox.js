@@ -13,7 +13,7 @@
 
 import { el } from './api.js';
 import { guard } from './keyboard.js';
-import { DS, html, iconEl, morph } from './ui.js';
+import { DS, html, icon, iconEl, morph, raw } from './ui.js';
 
 let comboCount = 0;
 
@@ -50,6 +50,9 @@ function keepFocus(part) {
  *                      that is not on the list is shown as it is, so what is
  *                      typed runs on from the value and not from its label.
  * options.emptyText    what the list says when nothing matches.
+ *
+ * An item may carry an `icon` (a glyph's name, ui.js icon()), drawn before
+ * its name: the folders among the repositories.
  *
  * An item may carry a `section`: while nothing is typed, the entries are
  * drawn under a heading per section, in the order they come (DS's
@@ -178,7 +181,8 @@ export function combobox(options = {}) {
     list.hidden = !filtered.length;
     const rows = filtered.map((item, index) => {
       const meta = [item.tag, item.group, item.hint].filter(Boolean).join(' · ');
-      return html`<li class="ds-combo__option" id="${optionId(item.value)}" role="option" data-value="${item.value}" data-ds-key="${item.value}" aria-selected="${item.value === current ? 'true' : 'false'}"${index === active ? html` data-active` : ''}><span class="ds-combo__name">${item.label || item.value}</span>${meta ? html`<span class="ds-combo__meta">${meta}</span>` : ''}</li>`;
+      const glyph = item.icon ? raw(icon(item.icon, 16, 'so-combo__icon')) : '';
+      return html`<li class="ds-combo__option" id="${optionId(item.value)}" role="option" data-value="${item.value}" data-ds-key="${item.value}" aria-selected="${item.value === current ? 'true' : 'false'}"${index === active ? html` data-active` : ''}><span class="ds-combo__name">${glyph}${item.label || item.value}</span>${meta ? html`<span class="ds-combo__meta">${meta}</span>` : ''}</li>`;
     });
     // The options stay in the order of `filtered` inside their groups, so
     // the keyboard's place (an index into it) is the same either way.

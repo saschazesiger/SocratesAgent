@@ -221,7 +221,7 @@ func (v VoiceSettings) GoogleVoice(language string) string {
 // WorkspaceSettings decides where a session may work. Root is where a
 // "dynamic" session gets its own fresh directory; Presets are Admin's
 // Folders, the fixed folders on the server the new-chat sheet offers beside
-// the repositories (REPOS.md §4.4); AllowCustom decides whether a path may be
+// the repositories (REPOS.md §4.6); AllowCustom decides whether a path may be
 // typed in at all (only through the API, with SOCRATES_FOLDER_CHATS=1),
 // because on a machine that is published through a tunnel "anywhere on the
 // disk" is a decision and not a default.

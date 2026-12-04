@@ -16,7 +16,7 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/config"
 )
 
-// A chat works in one of Admin's Folders (REPOS.md §4.4) on any server, not
+// A chat works in one of Admin's Folders (REPOS.md §4.6) on any server, not
 // only with SOCRATES_FOLDER_CHATS: a folder another tool keeps in sync is
 // a place chats share. A path that is not one of them is refused, and a
 // typed-in folder still needs the variable.

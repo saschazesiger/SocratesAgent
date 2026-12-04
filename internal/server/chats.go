@@ -950,7 +950,7 @@ type createChatBody struct {
 	// empty is the repository's default branch, Branch empty socrates/ and
 	// the first words of the message. Without Repo the chat gets a folder
 	// of its own (workdir_mode dynamic) or works in one of Admin's Folders
-	// (workdir_mode preset, Workdir its path; REPOS.md §4.4).
+	// (workdir_mode preset, Workdir its path; REPOS.md §4.6).
 	Repo   string `json:"repo"`
 	Base   string `json:"base"`
 	Branch string `json:"branch"`

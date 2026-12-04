@@ -124,7 +124,7 @@ func (s *Server) githubReady() (repoGitHub, error) {
 // folder (SOCRATES_FOLDER_CHATS=1): for the test suites, whose chats work in
 // folders they made, and for a server that has to make one by hand.
 // Everyone else picks a repository, one of Admin's Folders or none
-// (REPOS.md §4.2, §4.4).
+// (REPOS.md §4.2, §4.6).
 func folderChatsAllowed() bool { return os.Getenv("SOCRATES_FOLDER_CHATS") == "1" }
 
 // branchSlugMax is how long the words of a default branch name may be.
@@ -533,7 +533,7 @@ func (p *chatPeer) sendNoticesLocked(conn *agenthost.Conn) {
 // ------------------------------------------------------ the chat's lifetime
 
 // pushAfterTurn pushes a chat's branch when a turn has ended with commits
-// GitHub does not have (REPOS.md §4.4). A push that fails is a notice.
+// GitHub does not have (REPOS.md §4.6). A push that fails is a notice.
 func (p *chatPeer) pushAfterTurn() {
 	s := p.hub.srv
 	row, err := s.store.GetSession(p.id)
@@ -560,7 +560,7 @@ func pushFailure(branch string, err error) string {
 	return "The branch " + branch + " could not be pushed to GitHub: " + err.Error()
 }
 
-// repoDone deals with the worktree of a chat that is done (REPOS.md §4.4),
+// repoDone deals with the worktree of a chat that is done (REPOS.md §4.6),
 // once the host has parked: the turn-end push, then the worktree goes when it
 // is clean and everything is on GitHub, and the chat says why it stays
 // otherwise. A host still running is left alone; the sweep parks the chat

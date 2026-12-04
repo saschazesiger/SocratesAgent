@@ -12,6 +12,8 @@
  *     __program                one program card (.ds-radio): its mark beside its name
  *     __note                   a field's hint with a button at its end (the account's
  *                              Sign in)
+ *   .so-combo__icon            a glyph before an entry's name in a combobox's
+ *                              list (combobox.js item.icon): a folder's mark
  *   .so-drop                   the dropdown: DS's select-only combobox
  *                              (.ds-combo--select); __field and __value are hooks
  *   .so-limits                 an account's limit windows in the dropdown's list, each
@@ -23,6 +25,13 @@
 .so-settings .ds-combo__option .ds-combo__meta {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* A folder among the repositories wears a folder's mark before its name,
+   in the line of the name's text. */
+.so-combo__icon {
+  vertical-align: text-bottom;
+  margin-inline-end: var(--ds-space-2);
 }
 
 .so-settings {

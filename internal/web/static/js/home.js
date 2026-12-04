@@ -20,7 +20,7 @@
 import { api, setClass } from './api.js';
 import { M, html, raw, icon, morph, flipMorph, ms, tone as toneClass } from './ui.js';
 import { agentMarkHtml } from './logos.js';
-import { isTool } from './harnesses.js';
+import { folderNames, isTool } from './harnesses.js';
 import { recurringOf, recurringLine } from './tasks.js';
 import { subagentsOf, subagentLine } from './chatparts.js';
 import { foldersOf, folderKeyOf, momentOf, notStarted as unstarted } from './folders.js';
@@ -648,11 +648,11 @@ export function mountHome(ctx) {
   /* ----------------------------------------------------------- the cards */
 
   // The folder a card works in, by the name the sidebar gives its folder -
-  // which is the directory's own name, widened only as far as it takes to
-  // tell two of them apart.
+  // Admin's name for one of its Folders, else the directory's own name,
+  // widened only as far as it takes to tell two of them apart.
   function folderLabels() {
     const labels = new Map();
-    for (const folder of foldersOf(ctx.sessions())) labels.set(folder.key, folder.label);
+    for (const folder of foldersOf(ctx.sessions(), undefined, folderNames())) labels.set(folder.key, folder.label);
     return labels;
   }
 

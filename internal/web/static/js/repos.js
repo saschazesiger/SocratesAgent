@@ -103,8 +103,8 @@ function readRecent() {
 }
 
 /**
- * rememberRepo puts a choice of the sheet - a repository or NO_REPO - at the
- * top of this device's recent ones: the sheet starts on it next time and
+ * rememberRepo puts a choice of the sheet - a repository, an Admin folder's
+ * path or NO_REPO - at the top of this device's recent ones: the sheet starts on it next time and
  * lists the repositories used last first.
  */
 export function rememberRepo(choice) {
@@ -113,7 +113,7 @@ export function rememberRepo(choice) {
   try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch { /* private window */ }
 }
 
-/** recent is this device's choices of the sheet, the last one first: full names and NO_REPO. */
+/** recent is this device's choices of the sheet, the last one first: full names, folders' paths and NO_REPO. */
 export function recent() { return readRecent(); }
 
 /**
@@ -136,11 +136,11 @@ export function ordered() {
 
 /**
  * lastChoice is what the sheet starts on: the choice made last on this
- * device, if it is still on offer; else the first repository; else
- * NO_REPO.
+ * device, if it is still on offer - a repository, or one of `folders`
+ * (Admin's Folders, by path) - else the first repository; else NO_REPO.
  */
-export function lastChoice() {
-  const offered = new Set(snapshot().repos.map((one) => one.full_name));
+export function lastChoice(folders = []) {
+  const offered = new Set([...snapshot().repos.map((one) => one.full_name), ...folders]);
   const last = readRecent().find((one) => one === NO_REPO || offered.has(one));
   if (last) return last;
   const first = ordered()[0];

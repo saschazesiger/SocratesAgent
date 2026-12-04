@@ -64,6 +64,7 @@
       <div class="ds-drawer__group">
         <p class="ds-drawer__heading">New sessions</p>
         <a class="ds-drawer__item" href="#github" data-section="github" data-icon="gitBranch" data-icon-place="start"><span class="ds-drawer__label">GitHub</span></a>
+        <a class="ds-drawer__item" href="#foldersCard" data-section="foldersCard" data-icon="folderOpen" data-icon-place="start"><span class="ds-drawer__label">Folders</span></a>
         <a class="ds-drawer__item" href="#workspaceCard" data-section="workspaceCard" data-icon="folder" data-icon-place="start"><span class="ds-drawer__label">Workspace</span></a>
         <a class="ds-drawer__item" href="#terminalCard" data-section="terminalCard" data-icon="monitor" data-icon-place="start"><span class="ds-drawer__label">Terminal</span></a>
       </div>
@@ -154,9 +155,21 @@
             <div class="so-gh-body" id="githubBody"></div>
           </section>
 
+          <!-- Admin's Folders (settings.workspace.presets, REPOS.md §4.6):
+               rows of a name and a path, saved with the page. -->
+          <section class="ds-card" id="foldersCard" aria-labelledby="foldersTitle">
+            <h2 class="ds-card__title" id="foldersTitle">Folders</h2>
+            <p class="ds-muted">Folders on this server that chats can work in, beside the repositories: a folder another tool keeps in sync, such as OneDrive. The new-chat sheet offers each one. Every chat there works in the folder itself, so the chats in one folder share its files, and nothing is pushed anywhere.</p>
+            <div class="ds-form">
+              <div class="so-rows" id="folderRows"></div>
+              <button class="ds-btn ds-btn--text ds-add-row" id="folderAdd" type="button" data-icon="plus" data-icon-size="16" data-icon-place="start">Add a folder</button>
+              <small class="ds-field__hint">An absolute path. A folder that is not there yet is saved with a warning, because a mount may simply be down.</small>
+            </div>
+          </section>
+
           <section class="ds-card" id="workspaceCard" aria-labelledby="workspaceTitle">
             <h2 class="ds-card__title" id="workspaceTitle">Workspace</h2>
-            <p class="ds-muted">Where a session works, which program it starts on, and how long a done session is kept. Chats work in GitHub repositories (GitHub, below).</p>
+            <p class="ds-muted">Where a session works, which program it starts on, and how long a done session is kept. Chats work in GitHub repositories (GitHub, above) or in your Folders.</p>
             <div class="ds-form">
               <div class="ds-field">
                 <label class="ds-field__label" for="workspaceRoot">Workspace root</label>

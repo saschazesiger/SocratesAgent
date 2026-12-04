@@ -135,18 +135,25 @@ function segmentsOf(path) {
  * folders take a parent each until they differ - and a folder with no more
  * parents to take falls back to its whole path, which is unique by
  * construction.
+ *
+ * One of Admin's Folders is called by the name Admin gave it (`names`, path
+ * to name; REPOS.md §4.6): the person chose that word for it. Such a name is
+ * kept as it is; another folder that clashes with it widens instead.
  */
-function nameFolders(folders) {
+function nameFolders(folders, names) {
   nameRepos(folders.filter((folder) => folder.repo));
   const dirs = folders.filter((folder) => folder.key !== MORE_KEY && !folder.repo);
-  for (const folder of dirs) folder.label = segmentsOf(folder.path).slice(-1)[0] || folder.path || '/';
+  for (const folder of dirs) {
+    folder.named = !!(names && names.get(folder.path));
+    folder.label = folder.named ? names.get(folder.path) : segmentsOf(folder.path).slice(-1)[0] || folder.path || '/';
+  }
   for (let depth = 2; depth <= 12; depth += 1) {
     const byLabel = new Map();
     for (const folder of dirs) {
       const same = byLabel.get(folder.label);
       if (same) same.push(folder); else byLabel.set(folder.label, [folder]);
     }
-    const clashing = [...byLabel.values()].filter((same) => same.length > 1).flat();
+    const clashing = [...byLabel.values()].filter((same) => same.length > 1).flat().filter((folder) => !folder.named);
     if (!clashing.length) break;
     let widened = false;
     for (const folder of clashing) {
@@ -265,9 +272,11 @@ export function isFinished(folder) {
  *
  * shelfOf names the shelf a session is on, or '' for its folder's list; by
  * default that is its status. A chat not started yet is work about to be
- * done, so it orders its folder as a row does.
+ * done, so it orders its folder as a row does. names is Admin's name of
+ * each of its Folders, by path (harnesses.js folderNames()): such a folder
+ * is called that, and says so in `named`.
  */
-export function foldersOf(sessions, shelfOf = shelfByStatus) {
+export function foldersOf(sessions, shelfOf = shelfByStatus, names = null) {
   const byKey = new Map();
   for (const session of sessions || []) {
     if (!session) continue;
@@ -300,7 +309,7 @@ export function foldersOf(sessions, shelfOf = shelfByStatus) {
     const rest = [folder.ide, folder.shelves.background, folder.shelves.done].flat();
     folder.at = work.length ? Math.max(...work.map(momentOf)) : Math.max(0, ...rest.map(momentOf));
   }
-  nameFolders(folders);
+  nameFolders(folders, names);
   for (const folder of folders) folder.finished = isFinished(folder);
   const working = (folder) => folder.sessions.length > 0 || folder.shelves.unstarted.length > 0;
   folders.sort((a, b) => {

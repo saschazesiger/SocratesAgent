@@ -46,6 +46,9 @@ function facedButton(label, busyLabel, doneLabel, attrs = {}) {
 
 let settings = null;
 let defaults = null;
+// The paths of Admin's Folders that are not on the server, as it said when
+// the page was loaded or last saved (missing_folders).
+let missingFolders = new Set();
 
 // The OpenRouter models are ids typed by hand: there is no model catalogue
 // endpoint any more - it went with the chat API. They are plain text fields
@@ -243,10 +246,12 @@ async function load() {
   const data = await api('/api/settings');
   settings = data.settings;
   defaults = data.defaults;
+  missingFolders = new Set(data.missing_folders || []);
   $('versionLabel').textContent = 'Socrates ' + (data.version || '');
   fillForm();
   buildModelPickers();
   renderDefaultHarness();
+  renderFolders();
   mcpCard.load(settings);
   savedJSON = canonical(settings);
   bind();
@@ -297,6 +302,7 @@ function collect() {
     else if (type === 'number') setPath(next, path, Number(node.value) || 0);
     else setPath(next, path, node.value);
   }
+  next.workspace.presets = readFolders();
   next.mcp = { ...(next.mcp || {}), ...mcpCard.collect() };
   return next;
 }
@@ -545,6 +551,52 @@ function syncModelPickers() {
 }
 
 /* ------------------------------------------------------------- workspace */
+
+/* ---------------------------------------------------------------- folders */
+
+// Admin's Folders (settings.workspace.presets, REPOS.md §4.6) are fixed
+// folders on the server that chats work in, beside the repositories: one an
+// outside tool keeps in sync, say. Each is a row of its name and its path,
+// read back as a list when the page is saved rather than written into the
+// document on every keystroke: a half-typed path is not a folder yet. A
+// folder the server did not find says so under its row, until its path is
+// changed.
+function folderRow(folder = { label: '', path: '' }) {
+  const label = el('input', {
+    class: 'ds-input', type: 'text', placeholder: 'Name', value: folder.label || '', 'aria-label': 'Name',
+  });
+  const path = el('input', {
+    class: 'ds-input', type: 'text', spellcheck: 'false', autocapitalize: 'none', autocorrect: 'off',
+    placeholder: '/data/onedrive', value: folder.path || '', 'aria-label': 'Path',
+  });
+  const missing = !!folder.path && missingFolders.has(folder.path);
+  const hint = el('small', { class: 'ds-field__hint ds-field__hint--warning so-admin-folder__hint', hidden: !missing },
+    iconEl('alert', 16), el('span', { text: 'Not on this server right now. A chat can start in it once it is there.' }));
+  const row = el('div', { class: 'so-admin-folder' }, label, path,
+    el('button', {
+      class: 'ds-btn ds-btn--quiet ds-btn--icon ds-sm', type: 'button',
+      'aria-label': 'Remove this folder', 'data-tip': 'Remove this folder',
+      onclick: () => M.flip(row.parentElement, () => row.remove()),
+    }, iconEl('trash', 18)), hint);
+  // The warning is about the path saved, not the one being typed.
+  path.addEventListener('input', () => { hint.hidden = true; });
+  return row;
+}
+
+function renderFolders() {
+  const host = $('folderRows');
+  if (!host) return;
+  host.replaceChildren(...(getPath(settings, 'workspace.presets') || []).map((folder) => folderRow(folder)));
+}
+
+function readFolders() {
+  const host = $('folderRows');
+  if (!host) return getPath(settings, 'workspace.presets') || [];
+  return [...host.querySelectorAll('.so-admin-folder')].map((row) => {
+    const [label, path] = row.querySelectorAll('input');
+    return { label: label.value.trim(), path: path.value.trim() };
+  }).filter((folder) => folder.path !== '');
+}
 
 // The default program is one choice of six, each with its mark: radio
 // chips, which keep the choice in the form and the tab order.
@@ -1426,6 +1478,12 @@ function bind() {
   $('saveBottom').addEventListener('click', save);
   $('runChecks').addEventListener('click', runChecks);
   $('changePw').addEventListener('click', changePassword);
+  $('folderAdd').addEventListener('click', () => {
+    const host = $('folderRows');
+    const row = folderRow();
+    M.flip(host, () => host.append(row));
+    row.querySelector('input').focus();
+  });
   mcpCard.mountMCP({ save, dirty: isDirty });
   githubCard.mountGitHub({ save, dirty: isDirty });
   $('windowSize').addEventListener('change', renderWindowSizeHint);
@@ -1467,9 +1525,11 @@ async function save() {
     // Both Save buttons are one action, and they say so together.
     const [data] = await Promise.all([M.busy($('saveTop'), work), M.busy($('saveBottom'), work)]);
     settings = data.settings;
+    missingFolders = new Set(data.missing_folders || []);
     fillForm();
     syncModelPickers();
-      mcpCard.load(settings);
+    renderFolders();
+    mcpCard.load(settings);
     savedJSON = canonical(settings);
     mcpCard.refresh();
     // The cards are drawn from the settings they just wrote, so they have to
