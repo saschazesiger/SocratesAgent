@@ -2429,7 +2429,13 @@ export function lineHtml(entry, view) {
         const words = died
           ? (l.retried ? 'The agent stopped during the turn. Socrates started it again by itself.' : 'The agent stopped during the turn. The next message starts it again.')
           : 'The turn failed.' + (l.text ? ' ' + l.text : '') + (l.retried ? ' Socrates tried again by itself.' : '');
-        return html`<div class="ds-alert ds-tone-error so-line-alert" data-ds-key="${key}" data-kind="failed" role="alert">${raw(icon('alertCircle', 20))}<span class="ds-alert__text">${words}</span>${infoButton([died ? died[1] : '', l.code ? 'code ' + l.code : '', ...silentTurnFacts(l.turn, view)], 'Error details')}</div>`;
+        // Google refusing the account until it is verified there: the page
+        // it named, under the words.
+        const verify = view.verifyAt ? view.verifyAt(l) : '';
+        const text = verify
+          ? html`<span class="ds-alert__text so-line-alert__stack"><span>${words}</span><span class="so-line-alert__actions"><a class="ds-btn ds-sm" href="${verify}" target="_blank" rel="noopener noreferrer" data-action="verify">${raw(icon('external', 16))}<span>Verify at Google</span></a></span></span>`
+          : html`<span class="ds-alert__text">${words}</span>`;
+        return html`<div class="ds-alert ds-tone-error so-line-alert" data-ds-key="${key}" data-kind="failed" role="alert">${raw(icon('alertCircle', 20))}${text}${infoButton([died ? died[1] : '', l.code ? 'code ' + l.code : '', ...silentTurnFacts(l.turn, view)], 'Error details')}</div>`;
       }
       return html`<div class="ds-divider ds-divider--label so-line" data-ds-key="${key}" data-kind="interrupted">${raw(icon('ban', 16))}<span class="so-line__text">Interrupted</span>${infoButton(silentTurnFacts(l.turn, view), 'Usage of this answer')}</div>`;
     }

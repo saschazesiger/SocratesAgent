@@ -18,6 +18,7 @@ func TestRetryableFailure(t *testing.T) {
 		"API Error: 400 prompt is too long: 210000 tokens > 200000 maximum":                               false,
 		"Your credit balance is too low to access the Anthropic API.":                                     false,
 		"Invalid API key · Please run /login":                                                             false,
+		"Google asks to verify this Google account before Antigravity may use it (Verify your account).":  false,
 		"API Error: 403 {\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"message\":\"…\"}}": false,
 	} {
 		if got := retryableFailure(text); got != want {

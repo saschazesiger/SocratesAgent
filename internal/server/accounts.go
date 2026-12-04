@@ -34,6 +34,7 @@ import (
 
 	"github.com/saschazesiger/SocratesAgent/internal/accounts"
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
+	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	"github.com/saschazesiger/SocratesAgent/internal/agenthost"
 	"github.com/saschazesiger/SocratesAgent/internal/config"
 	"github.com/saschazesiger/SocratesAgent/internal/harnesses"
@@ -45,6 +46,10 @@ const (
 	// codexUsageEvery is how often Codex is asked for an account's limits:
 	// each reading is an app-server started and stopped.
 	codexUsageEvery = 5 * time.Minute
+	// verifyEvery is how often an Antigravity account Google wants
+	// verified is asked again: soon after the person has done it there,
+	// the account card says so.
+	verifyEvery = 30 * time.Second
 	// limitsWait bounds reading every account's limits for one list.
 	limitsWait = 6 * time.Second
 	// unknownRenewal is how long an account that ran into a limit whose
@@ -82,6 +87,9 @@ type accountHub struct {
 type codexReading struct {
 	at    time.Time
 	usage accounts.CodexUsage
+	// verify is, for an Antigravity account, the page Google asked it to be
+	// verified on (accounts.VerifyError), "" when it did not ask.
+	verify string
 }
 
 func newAccountHub(s *Server) *accountHub {
@@ -131,6 +139,10 @@ type accountView struct {
 	// them, from 1 (rankAccounts).
 	Rank   int            `json:"rank,omitempty"`
 	SignIn *accounts.Flow `json:"signin,omitempty"`
+	// VerifyURL is, for an Antigravity account Google refuses until it is
+	// verified at Google, the page to do it on (antigravity/verify.go). No
+	// chat runs on it until then: it is not recommended.
+	VerifyURL string `json:"verify_url,omitempty"`
 }
 
 // chatOptions is what a chat keeps of its account in its row's options.
@@ -228,6 +240,9 @@ func (h *accountHub) views(ctx context.Context) ([]accountView, map[string]strin
 		go func(v *accountView, a store.Account) {
 			defer wg.Done()
 			v.Limits = h.limitsOf(lctx, &a)
+			if a.Agent == accounts.Antigravity && a.State == accounts.SignedIn && a.Kind == accounts.Subscription {
+				v.VerifyURL = h.verifyOf(a.ID)
+			}
 		}(&views[i], a)
 	}
 	wg.Wait()
@@ -326,16 +341,28 @@ func (h *accountHub) antigravityLimits(ctx context.Context, a *store.Account) []
 	h.codexMu.Lock()
 	r, ok := h.codexUsage[a.ID]
 	h.codexMu.Unlock()
-	if !ok || time.Since(r.at) > codexUsageEvery {
+	every := codexUsageEvery
+	if r.verify != "" {
+		every = verifyEvery
+	}
+	if !ok || time.Since(r.at) > every {
 		bin, env, err := h.antigravityCLI(a)
 		if err != nil {
 			return nil
 		}
 		windows, err := accounts.ReadAntigravityUsage(ctx, bin, env)
+		verify := ""
+		var asked *accounts.VerifyError
+		if errors.As(err, &asked) {
+			verify = asked.URL
+			if verify == "" {
+				verify = antigravity.VerifyFallback
+			}
+		}
 		if err != nil {
 			log.Printf("accounts: the limits of %s: %v", a.ID, err)
 		}
-		r = codexReading{at: time.Now(), usage: accounts.CodexUsage{Windows: windows}}
+		r = codexReading{at: time.Now(), usage: accounts.CodexUsage{Windows: windows}, verify: verify}
 		h.codexMu.Lock()
 		h.codexUsage[a.ID] = r
 		h.codexMu.Unlock()
@@ -346,6 +373,22 @@ func (h *accountHub) antigravityLimits(ctx context.Context, a *store.Account) []
 		}
 	}
 	return windowsOf(r.usage.Windows)
+}
+
+// verifyOf is the page Google asked an Antigravity account to be verified
+// on, as the last reading of it said; "" when it did not ask.
+func (h *accountHub) verifyOf(id string) string {
+	h.codexMu.Lock()
+	defer h.codexMu.Unlock()
+	return h.codexUsage[id].verify
+}
+
+// forgetReading drops the last reading of an account's limits, so the next
+// list asks its agent again.
+func (h *accountHub) forgetReading(id string) {
+	h.codexMu.Lock()
+	delete(h.codexUsage, id)
+	h.codexMu.Unlock()
 }
 
 // windowsOf is an agent's reading as the dashboard shows it.
@@ -393,13 +436,14 @@ func (h *accountHub) antigravityCLI(a *store.Account) (string, []string, error) 
 // it is the first signed-in account in the card's order, whatever its usage:
 // Google's terms forbid rotating accounts to get past a quota, so a new chat
 // or a task's next run does not go to another Google account because one ran
-// into its limit. The person picks another one by hand.
+// into its limit. The person picks another one by hand. An account Google
+// wants verified first (VerifyURL) is never the one: no chat runs on it.
 func recommendAccount(views []accountView, agentName, pick, exclude string, now time.Time) string {
 	if pick == config.PickFirst {
 		best := ""
 		order := 0
 		for _, v := range views {
-			if v.Agent != agentName || v.ID == exclude || v.State != accounts.SignedIn {
+			if v.Agent != agentName || v.ID == exclude || v.State != accounts.SignedIn || v.VerifyURL != "" {
 				continue
 			}
 			if best == "" || v.Order < order {
@@ -409,7 +453,7 @@ func recommendAccount(views []accountView, agentName, pick, exclude string, now 
 		return best
 	}
 	for _, v := range rankAccounts(views, agentName, now) {
-		if v.ID == exclude {
+		if v.ID == exclude || v.VerifyURL != "" {
 			continue
 		}
 		if tier, _ := standing(v, now); tier <= standUnknown {
@@ -715,6 +759,30 @@ func (h *accountHub) noteTurnEnd(p *chatPeer, id string, ev agent.Event, limits 
 		}
 		_ = h.srv.store.SetAccountLimitedUntil(id, until)
 		go h.onLimit(p, id, ev.TurnID, until)
+	}
+}
+
+// beforeTurnEnd takes a turn's end before any browser hears of it: a turn
+// Google refused until the account is verified at Google, or one that got
+// through on an account it had asked that of, has the account's reading
+// taken anew, so the list a browser reads on hearing it says so
+// (antigravity/verify.go). account is the account the turn ran on, "" for
+// the chat's own.
+func (h *accountHub) beforeTurnEnd(chat, account string, ev agent.Event) {
+	if ev.Type != agent.TypeTurnEnded {
+		return
+	}
+	if account == "" {
+		if row, err := h.srv.store.GetSession(chat); err == nil {
+			account = readChatOptions(row.Options).Account
+		}
+	}
+	if account == "" {
+		return
+	}
+	if (ev.Outcome == agent.OutcomeFailed && antigravity.IsVerifyError(ev.Text)) ||
+		(ev.Outcome == agent.OutcomeCompleted && h.verifyOf(account) != "") {
+		h.forgetReading(account)
 	}
 }
 

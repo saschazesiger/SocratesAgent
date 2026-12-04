@@ -644,6 +644,13 @@ function accountRow(account) {
   const meters = el('div', { class: 'so-account__meters' });
   morph(meters, accounts.meters(account));
   const actions = [];
+  // Google refuses the account until it is verified there: the page it
+  // named, in a new tab.
+  if (account.verify_url) {
+    actions.push(el('a', {
+      class: 'ds-btn ds-sm', href: account.verify_url, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'verify',
+    }, iconEl('external', 16), el('span', { text: 'Verify at Google' })));
+  }
   if (!signedIn) {
     actions.push(el('button', {
       class: 'ds-btn ds-sm', type: 'button', 'data-action': 'signin',

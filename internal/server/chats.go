@@ -757,6 +757,9 @@ func (p *chatPeer) apply(ev agent.Event) {
 		log.Printf("chats: %s: events %d to %d are missing", p.id, last+1, ev.Seq-1)
 	}
 	turnAccount := accountOfTurn(p.proj, nil)
+	if !p.rebuilding {
+		p.hub.srv.accounts.beforeTurnEnd(p.id, turnAccount, ev)
+	}
 	p.feed.Append(ev)
 	p.proj.Apply(ev)
 	p.brief = briefOf(p.proj)

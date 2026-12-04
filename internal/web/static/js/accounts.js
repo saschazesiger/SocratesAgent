@@ -111,6 +111,9 @@ export function usable(account) { return !!account && account.state === 'signed_
 export function stateChip(account) {
   switch (account.state) {
     case 'signed_in':
+      if (account.verify_url) {
+        return html`<span class="ds-status ds-tone-warning" data-state="verify">${raw(icon('shieldAlert', 16))}<span>Google asks to verify it</span></span>`;
+      }
       return html`<span class="ds-status ds-tone-success" data-state="signed_in">${raw(icon('check', 16))}<span>Signed in</span></span>`;
     case 'error':
       return html`<span class="ds-status ds-tone-error" data-state="error">${raw(icon('alertCircle', 16))}<span>Sign-in failed</span></span>`;
@@ -230,6 +233,7 @@ export function entry(account, { recommended: best = false, current = false } = 
   if (!usable(account)) {
     meta.push(html`<span data-tag="signin">${account.state === 'error' ? 'sign-in failed' : 'not signed in'}</span>`);
   }
+  if (account.verify_url) meta.push(html`<span data-tag="verify">Google asks to verify it</span>`);
   const renew = renewal(account);
   if (renew) meta.push(html`<span data-tag="limited">${'at its limit, ' + renew + ', ' + renewalAt(account)}</span>`);
   if (current) meta.push(html`<span data-tag="current">this chat’s</span>`);
@@ -257,6 +261,7 @@ export function facts(account) {
   if (account.plan) out.push((account.agent === 'opencode' ? 'Providers: ' : 'Plan: ') + account.plan);
   if (account.provider) out.push('Provider: ' + account.provider);
   if (account.state_detail) out.push(account.state_detail);
+  if (account.verify_url) out.push('Google asks to verify this account at Google before Antigravity may use it: Verify at Google. Until then no new chat starts on it.');
   const origin = originWords(account.origin);
   if (origin) out.push(origin);
   const renew = renewal(account);

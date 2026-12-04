@@ -450,6 +450,15 @@ export function mountChat(ctx) {
       for (const limit of Object.values(chat.rateLimits)) if (limit.used >= 1 && limit.resetsAt > latest) latest = limit.resetsAt;
       return latest * 1000 > ended ? renewsIn(latest) : '';
     },
+    // verifyAt is the page Google named for verifying the chat's account,
+    // for a failure that is Google asking for it (antigravity/verify.go):
+    // '' for any other failure, and once the account list no longer says so.
+    verifyAt(l) {
+      if (!/verify your account/i.test(String((l && l.text) || ''))) return '';
+      const id = chat.account || session?.options?.account || '';
+      const a = id ? accounts.byId(id) : null;
+      return (a && a.verify_url) || '';
+    },
     // An id the list does not have (an account deleted since) is said as
     // the journal has it.
     accountLabel: (id) => (id ? accounts.labelOf(id) || id : ''),
@@ -599,8 +608,9 @@ export function mountChat(ctx) {
       rev = entry.rev;
       // A command line says when the agent refused what this browser sent.
       if (entry.line && entry.line.kind === 'command') rev += ':' + outboxRev;
-      // A switch line says the accounts' names, which may come later.
-      if (entry.line && entry.line.kind === 'account') rev += ':' + accountsRev;
+      // A switch line says the accounts' names, which may come later, and a
+      // failure the page to verify the account on (verifyAt).
+      if (entry.line && (entry.line.kind === 'account' || (entry.line.kind === 'turn' && entry.line.outcome === 'failed'))) rev += ':' + accountsRev;
       make = () => lineHtml(entry, view);
     }
     const hit = renders.get(entry.key);
@@ -1517,7 +1527,9 @@ export function mountChat(ctx) {
         // A switch, or a limit, changes what the accounts' list says: the
         // account now in use (perhaps one made since the list was read),
         // and which ones have room left. A replay of old events does not.
-        if (synced && (f.type === 'account.switched' || (f.type === 'turn.ended' && f.outcome === 'limited'))) {
+        // A failure may be Google asking for the account to be verified,
+        // which the list then says with its page (verifyAt).
+        if (synced && (f.type === 'account.switched' || (f.type === 'turn.ended' && (f.outcome === 'limited' || f.outcome === 'failed')))) {
           accounts.load().catch(() => {});
         }
         break;

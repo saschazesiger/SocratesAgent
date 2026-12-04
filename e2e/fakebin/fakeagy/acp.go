@@ -651,6 +651,10 @@ func (t *turn) play(text string, extras []string) (string, string) {
 		t.say("\n⚠ agent executor error: generating and executing: Error 429, Message: Resource has been exhausted (e.g. check quota). Your quota will reset after 1h30m0s., ")
 		t.say("Status: RESOURCE_EXHAUSTED, Details: []")
 		return "end_turn", ""
+	case "/verify":
+		// agy 1.5.x for an account Google wants verified first.
+		t.say("\n⚠ agent executor error: generating and executing: transport error (PermissionDenied, HTTP 403): Verify your account to continue.: PERMISSION_DENIED (code 403): Verify your account to continue.")
+		return "end_turn", ""
 	case "/fail":
 		return "", "Internal error: the model backend failed"
 	case "/auth":

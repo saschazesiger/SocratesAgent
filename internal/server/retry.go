@@ -67,6 +67,9 @@ var permanentFailures = []string{
 	"invalid_request_error",
 	"not_found_error",
 	"permission_error",
+	// Google refusing an Antigravity account until it is verified at
+	// Google (antigravity.VerifyFailure).
+	"verify your account",
 	"api error: 400",
 	"api error: 404",
 	"api error: 413",

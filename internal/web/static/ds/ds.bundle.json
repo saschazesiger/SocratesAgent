@@ -191,7 +191,7 @@
     },
     {
       "name": "combobox",
-      "reason": "static/js/accounts.js:237 ds-combo__name",
+      "reason": "static/js/accounts.js:241 ds-combo__name",
       "bytes": 13500,
       "gzip": 3016
     },
@@ -363,7 +363,7 @@
     },
     {
       "name": "expandable",
-      "reason": "static/js/chatview.js:678 DS.expandable.create"
+      "reason": "static/js/chatview.js:686 DS.expandable.create"
     },
     {
       "name": "form",
@@ -469,7 +469,7 @@
     },
     {
       "name": "external",
-      "reason": "static/js/accounts.js:339"
+      "reason": "static/js/accounts.js:344"
     },
     {
       "name": "plus",
@@ -1077,7 +1077,7 @@
     },
     {
       "name": "shieldAlert",
-      "reason": "config \"icons\": \"all\""
+      "reason": "static/js/accounts.js:115"
     },
     {
       "name": "unlock",
@@ -1566,11 +1566,11 @@
     "ds-card__title": "static/admin.html:105",
     "ds-center": "static/index.html:326",
     "ds-check": "static/admin.html:183",
-    "ds-chevron": "static/js/admin.js:1439",
-    "ds-chip": "static/js/accounts.js:479",
-    "ds-chip__body": "static/js/accounts.js:479",
-    "ds-chip__check": "static/js/accounts.js:479",
-    "ds-chip__input": "static/js/accounts.js:479",
+    "ds-chevron": "static/js/admin.js:1446",
+    "ds-chip": "static/js/accounts.js:484",
+    "ds-chip__body": "static/js/accounts.js:484",
+    "ds-chip__check": "static/js/accounts.js:484",
+    "ds-chip__input": "static/js/accounts.js:484",
     "ds-chip__label": "static/js/boards.js:440",
     "ds-chips": "static/admin.html:168",
     "ds-chips--wrap": "static/js/boards.js:441",
@@ -1578,7 +1578,7 @@
     "ds-code-block": "static/admin.html:456",
     "ds-code-block--wrap": "static/admin.html:456",
     "ds-col--secondary": "static/admin.html:482",
-    "ds-col--text": "static/js/admin.js:874",
+    "ds-col--text": "static/js/admin.js:881",
     "ds-collapsible": "static/admin.html:332",
     "ds-combo": "static/js/combobox.js:112",
     "ds-combo--select": "static/js/combobox.js:411",
@@ -1586,8 +1586,8 @@
     "ds-combo__heading": "static/js/combobox.js:195",
     "ds-combo__input": "static/js/combobox.js:95",
     "ds-combo__list": "static/js/combobox.js:109",
-    "ds-combo__meta": "static/js/accounts.js:237",
-    "ds-combo__name": "static/js/accounts.js:237",
+    "ds-combo__meta": "static/js/accounts.js:241",
+    "ds-combo__name": "static/js/accounts.js:241",
     "ds-combo__option": "static/js/combobox.js:181",
     "ds-combo__popup": "static/js/combobox.js:111",
     "ds-combo__status": "static/js/combobox.js:110",
@@ -1600,7 +1600,7 @@
     "ds-dialog--contained": "static/index.html:211",
     "ds-dialog--full": "static/js/askdialog.js:473",
     "ds-dialog--full-narrow": "static/js/boards.js:392",
-    "ds-dialog--lg": "static/js/admin.js:1406",
+    "ds-dialog--lg": "static/js/admin.js:1413",
     "ds-dialog__actions": "static/index.html:291",
     "ds-dialog__backdrop": "static/index.html:212",
     "ds-dialog__body": "static/js/adminmcp.js:858",
@@ -1646,12 +1646,12 @@
     "ds-field__hint--success": "static/js/adminmcp.js:911",
     "ds-field__label": "static/admin.html:162",
     "ds-field__optional": "static/js/adminmcp.js:809",
-    "ds-field__row": "static/js/admin.js:1374",
+    "ds-field__row": "static/js/admin.js:1381",
     "ds-field__row--top": "static/js/askdialog.js:985",
-    "ds-fieldset": "static/js/admin.js:1193",
-    "ds-fieldset--outlined": "static/js/admin.js:1193",
-    "ds-fieldset__hint": "static/js/admin.js:1195",
-    "ds-fieldset__legend": "static/js/admin.js:1194",
+    "ds-fieldset": "static/js/admin.js:1200",
+    "ds-fieldset--outlined": "static/js/admin.js:1200",
+    "ds-fieldset__hint": "static/js/admin.js:1202",
+    "ds-fieldset__legend": "static/js/admin.js:1201",
     "ds-filters": "static/costs.html:75",
     "ds-form": "static/admin.html:160",
     "ds-form-actions": "static/admin.html:407",
@@ -1688,11 +1688,11 @@
     "ds-loader": "static/admin.html:116",
     "ds-loading": "static/admin.html:116",
     "ds-menu": "static/index.html:257",
-    "ds-menu__check": "static/js/accountpicker.js:229",
-    "ds-menu__divider": "static/js/accountpicker.js:187",
+    "ds-menu__check": "static/js/accountpicker.js:230",
+    "ds-menu__divider": "static/js/accountpicker.js:188",
     "ds-menu__heading": "static/js/session.js:2826",
-    "ds-menu__item": "static/js/accountpicker.js:187",
-    "ds-menu__label": "static/js/accountpicker.js:187",
+    "ds-menu__item": "static/js/accountpicker.js:188",
+    "ds-menu__label": "static/js/accountpicker.js:188",
     "ds-menu__meta": "static/js/session.js:2708",
     "ds-meta": "static/admin.html:108",
     "ds-meter": "static/js/costs.js:650",
@@ -1785,9 +1785,9 @@
     "ds-timeline__title": "static/js/chattests.js:599",
     "ds-toast": "static/js/session.js:3811",
     "ds-toasts": "static/admin.html:616",
-    "ds-tone-error": "static/js/accounts.js:116",
+    "ds-tone-error": "static/js/accounts.js:119",
     "ds-tone-neutral": "static/js/admingithub.js:195",
-    "ds-tone-success": "static/js/accounts.js:114",
+    "ds-tone-success": "static/js/accounts.js:117",
     "ds-tone-warning": "static/admin.html:584",
     "ds-toolbar": "static/costs.html:71",
     "ds-topbar": "static/admin.html:33",

@@ -43,6 +43,10 @@ func main() {
 			fmt.Fprintln(os.Stderr, "Error: not logged in. Run agy to log in.")
 			os.Exit(1)
 		}
+		if _, err := os.Stat(verifyFile()); err == nil {
+			fmt.Fprint(os.Stderr, verifyText)
+			os.Exit(1)
+		}
 		fmt.Println(usageJSON(time.Now()))
 	case "acp":
 		geminiDir, login := filepath.Join(home(), ".gemini"), false
@@ -68,6 +72,19 @@ func main() {
 }
 
 func home() string { return os.Getenv("HOME") }
+
+// verifyFile, when it exists in the account's folder, has the fake play an
+// account Google wants verified first: `agy usage` fails as agy 1.5.x does.
+func verifyFile() string { return filepath.Join(home(), ".gemini", "fake-verify") }
+
+// verifyText is what agy 1.5.x prints to stderr then.
+const verifyText = `Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.
+
+Alternatively, try signing in with another personal Google account.
+
+Please verify your account in your browser to continue:
+https://accounts.google.com/v3/signin/continue?plt=FAKE-verify&continue=https://developers.google.com/gemini-code-assist/auth/auth_success_gemini&sarp=1&scc=1&flowName=GlifWebSignIn&authuser
+`
 
 // loginFile is where the fake keeps a login, as agy does with file storage.
 func loginFile(geminiDir string) string {

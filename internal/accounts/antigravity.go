@@ -66,7 +66,8 @@ func loggedInAs(out string) string {
 // a five-hour and a weekly window. Gemini's are the account's "5h" and "7d"
 // (the models a chat runs on unless told otherwise), the other groups' are
 // named after them ("Claude and GPT 5h"). A window never used - agy says it
-// renews in 1970 - reads 0% with no renewal.
+// renews in 1970 - reads 0% with no renewal. An account Google wants
+// verified first is a *VerifyError.
 func ReadAntigravityUsage(ctx context.Context, bin string, env []string) ([]Window, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -77,12 +78,25 @@ func ReadAntigravityUsage(ctx context.Context, bin string, env []string) ([]Wind
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
+		said := plainText(stderr.String() + "\n" + string(out))
+		if antigravity.IsVerifyError(said) {
+			return nil, &VerifyError{URL: antigravity.VerifyURL(said)}
+		}
 		if words := lastWords(stderr.String()); words != "" {
 			return nil, fmt.Errorf("agy usage: %s", words)
 		}
 		return nil, fmt.Errorf("agy usage: %w", err)
 	}
 	return parseAntigravityUsage(out)
+}
+
+// VerifyError is `agy usage` saying that Google asks for the account to be
+// verified at Google before Antigravity may use it (antigravity/verify.go).
+// URL is the page agy named for it, "" when it named none.
+type VerifyError struct{ URL string }
+
+func (e *VerifyError) Error() string {
+	return "agy usage: Google asks to verify the account at Google"
 }
 
 // parseAntigravityUsage reads `agy usage --json`.

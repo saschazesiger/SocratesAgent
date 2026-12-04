@@ -304,6 +304,23 @@ a quota. Antigravity has the same account settings as every agent with accounts 
 The person may change each of them (the owner asked for that on 2026-12-02). Admin's card and the
 Accounts group say what Google's terms say.
 
+**Google asks to verify an account.** Google may refuse a Google account Antigravity until its
+owner verifies it at Google: 403 `PERMISSION_DENIED`, reason `VALIDATION_REQUIRED`, "Your current
+account is not eligible for Antigravity. Verify your account to continue." It happened on
+2026-12-04 to accounts that had just signed in from the server's address. The login stands; the
+account works again once it is verified there (`antigravity/verify.go`):
+
+- `agy usage` then fails and prints the page to do it on. Socrates keeps it with the account's
+  reading (`verify_url` in `GET /api/accounts`, read again every 30 seconds while Google asks).
+  Admin → Accounts shows "Google asks to verify it" and a **Verify at Google** button. The account
+  pickers say it too.
+- A turn Google refuses this way fails with `antigravity.VerifyFailure`, not as a refused sign-in:
+  the account stays signed in. The failure's alert in the chat has the same button. The server
+  takes the account's reading again before the browsers hear of the failure, and does not retry
+  the turn by itself (`retry.go`, "verify your account").
+- No new chat, task run or automatic switch starts on such an account (`recommendAccount`), at
+  either `pick`. A chat moved to it by hand fails as above.
+
 ## Accounts
 
 Every agent with accounts (Claude Code, Codex, OpenCode, Antigravity) has the same four account

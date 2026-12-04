@@ -204,6 +204,14 @@ bucket that was never used says it resets in 1970. Socrates reads it every 5 min
 account: Gemini's windows are the account's `5h` and `7d`, and the other group's are
 "Claude and GPT 5h" / "… 7d".
 
+For an account Google wants verified first (HTTP 403, reason `VALIDATION_REQUIRED`, seen on
+2026-12-04 with 1.5.x), `agy usage` exits 1 and prints to stderr "Error: Eligibility check failed:
+Your current account is not eligible for Antigravity. Verify your account to continue." followed
+by "Please verify your account in your browser to continue:" and an
+`https://accounts.google.com/v3/signin/continue?plt=…` page. A turn's error says
+"transport error (PermissionDenied, HTTP 403): Verify your account to continue." with no page.
+`agy models` still lists the models.
+
 ## 8. What is not used
 
 - `--cloud_code_endpoint`, `GOOGLE_GEMINI_BASE_URL`: they would point agy elsewhere.

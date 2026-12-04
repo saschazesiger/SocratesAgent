@@ -62,7 +62,8 @@ it: `claude -p` stream-json with the control protocol and the in-process MCP
 server that carries ask_user, `codex app-server` JSON-RPC with its dynamic
 tool, `opencode serve` over authenticated HTTP and its event stream with the
 `socrates mcp-ask` server, and `agy acp` (the Agent Client Protocol on stdio,
-with the same MCP server, its sign-in by code and `agy usage`).
+with the same MCP server, its sign-in by code and `agy usage`, which plays an
+account Google wants verified while `<account>/.gemini/fake-verify` exists).
 What a message makes them do is the script in each package's comment (and
 docs/design/AGENT-HOST.md §5 and §8): `/stream`, `/slow`, `/tool`, `/edit`,
 `/todo`, `/sh`, `/bg`, `/plan`, `/askuser`, `/whoami`, `/crash`, `/argv` and the rest;

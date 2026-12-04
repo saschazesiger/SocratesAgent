@@ -221,6 +221,36 @@ func TestErrorsInTheAnswer(t *testing.T) {
 	if got := r.waitTurns(3); got[2] != agent.OutcomeCompleted {
 		t.Fatalf("outcomes %v", got)
 	}
+	// Google wanting the account verified is a failure that says where to
+	// do it, not a refused sign-in: the account stays signed in.
+	r.send("/verify")
+	if got := r.waitTurns(4); got[3] != agent.OutcomeFailed {
+		t.Fatalf("outcomes %v", got)
+	}
+	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+		if p.LastTurn.Error != VerifyFailure {
+			t.Fatalf("the failure %q", p.LastTurn.Error)
+		}
+	})
+	if n := r.rec.count(agent.TypeError, func(ev agent.Event) bool { return ev.Code == agent.ErrorAuth }); n != 1 {
+		t.Fatalf("%d auth errors", n)
+	}
+}
+
+// What agy says when Google wants an account verified, and the page it
+// names (agy 1.5.x, as it printed it).
+func TestVerifyWords(t *testing.T) {
+	out := "Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n\n" +
+		"Please verify your account in your browser to continue:\nhttps://accounts.google.com/v3/signin/continue?plt=AKg&continue=https://developers.google.com/x&sarp=1&authuser\n"
+	if !IsVerifyError(out) || !IsVerifyError(`"reason": "VALIDATION_REQUIRED"`) || IsVerifyError("PERMISSION_DENIED (code 403): caller lacks permission") {
+		t.Fatal("IsVerifyError")
+	}
+	if got := VerifyURL(out); got != "https://accounts.google.com/v3/signin/continue?plt=AKg&continue=https://developers.google.com/x&sarp=1&authuser" {
+		t.Fatalf("VerifyURL %q", got)
+	}
+	if VerifyURL("Verify your account to continue.") != "" {
+		t.Fatal("a page out of nothing")
+	}
 }
 
 // TestErrors: a failed prompt, a refused sign-in, and agy dying mid-turn.

@@ -1733,7 +1733,8 @@ before it looks at the row.
 **Limits and the recommendation.** Claude Code's windows are read for the account's folder as the
 dashboard reads usage; Codex's with `account/rateLimits/read` (a short-lived app-server, every 5
 minutes at most); Antigravity's with `agy usage --json` (as the account, every 5 minutes at most:
-Gemini's windows are `5h` and `7d`, the Claude and GPT group's are named after it); every other
+Gemini's windows are `5h` and `7d`, the Claude and GPT group's are named after it; an account Google
+wants verified first is its `verify_url` instead, HARNESS-POLICY.md "Antigravity"); every other
 account's are the last `rate_limit` events its chats reported. The
 recommended account of an agent is, of its signed-in accounts that have not run into a limit,
 one still unused (every window of its reading at 0%, `unused`; of several, the most headroom),

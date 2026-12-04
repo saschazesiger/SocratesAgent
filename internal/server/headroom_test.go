@@ -116,6 +116,21 @@ func TestRankAccounts(t *testing.T) {
 	if r := recommendAccount(agy, "antigravity", config.PickMostLeft, "", now); r != "fresh" {
 		t.Fatalf("antigravity at most left recommended %q", r)
 	}
+	// An account Google wants verified first is never the one.
+	agy[1].VerifyURL, agy[2].VerifyURL = "https://accounts.google.com/x", "https://accounts.google.com/y"
+	for _, pick := range []string{config.PickFirst, config.PickMostLeft} {
+		if r := recommendAccount(agy, "antigravity", pick, "", now); r != "" {
+			t.Fatalf("an account to verify was recommended at %s: %q", pick, r)
+		}
+	}
+	agy[1].VerifyURL = ""
+	if r := recommendAccount(agy, "antigravity", config.PickFirst, "", now); r != "first" {
+		t.Fatalf("the first account not to verify: %q", r)
+	}
+	agy[1].VerifyURL, agy[2].VerifyURL = "https://accounts.google.com/x", ""
+	if r := recommendAccount(agy, "antigravity", config.PickFirst, "", now); r != "fresh" {
+		t.Fatalf("past the account to verify: %q", r)
+	}
 }
 
 // An account nobody has used yet comes before every other, however much

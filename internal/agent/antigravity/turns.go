@@ -249,8 +249,8 @@ func (a *Adapter) prompt(p *process, session string, t *turnState, blocks []cont
 	go a.next()
 }
 
-// failLocked records why a prompt failed: a limit, a refused sign-in, or
-// anything else.
+// failLocked records why a prompt failed: a limit, Google asking for the
+// account to be verified, a refused sign-in, or anything else.
 func (a *Adapter) failLocked(t *turnState, err error) {
 	said := backendMessage(err.Error())
 	switch {
@@ -260,6 +260,10 @@ func (a *Adapter) failLocked(t *turnState, err error) {
 		t.limited = true
 		t.failure = said
 		t.renews = renewsAt(err.Error(), time.Now())
+	case IsVerifyError(err.Error()):
+		// Not a refused sign-in: the login stands, and works again once the
+		// account is verified at Google (verify.go).
+		t.failure = VerifyFailure
 	case isAuthError(err):
 		t.failure = said
 		a.out.Emit(agent.Event{Type: agent.TypeError, Code: agent.ErrorAuth,

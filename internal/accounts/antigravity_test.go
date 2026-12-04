@@ -2,13 +2,16 @@ package accounts
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/saschazesiger/SocratesAgent/internal/agent/antigravity"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 )
 
@@ -70,6 +73,15 @@ func TestAnAntigravitySignInTakesThePastedCode(t *testing.T) {
 	}
 	if u := windows[1].UsedPercent; u < 11.9 || u > 12.1 {
 		t.Fatalf("5h used %v", u)
+	}
+	// Google wanting the account verified first: the page agy names.
+	if err := os.WriteFile(filepath.Join(antigravity.GeminiDir(Folder(data, a.Agent, a.ID)), "fake-verify"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = ReadAntigravityUsage(ctx, fakeAgy, env)
+	var asked *VerifyError
+	if !errors.As(err, &asked) || !strings.HasPrefix(asked.URL, "https://accounts.google.com/v3/signin/continue?plt=FAKE-verify&") {
+		t.Fatalf("an account to verify: %v", err)
 	}
 }
 

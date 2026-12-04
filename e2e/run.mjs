@@ -16793,6 +16793,33 @@ async function antigravityscenario() {
     const offered = await page.$$eval('.so-account-menu:not([hidden]) [data-account]', (n) => n.map((x) => x.dataset.account));
     ok(offered.includes(b.id) && offered.includes(a.id), 'and then Continue with offers Google B too', JSON.stringify(offered));
     await page.keyboard.press('Escape');
+
+    // Google wants Google B verified before Antigravity may use it: a turn
+    // on it fails saying so, with the page agy named under it, the account
+    // card has the same button, and no new chat starts on it.
+    writeFileSync(join(s.data, 'accounts', b.id, '.gemini', 'fake-verify'), '');
+    const onB = (await post('/api/chats', { client_id: 'e2e-agy-verify', harness: 'antigravity', account: b.id, workdir_mode: 'dynamic' })).session.id;
+    await open(s);
+    await openChat(page, onB);
+    await say(page, '/verify');
+    const verifyBtn = await page.waitForSelector('#chat [data-kind="failed"] a[data-action="verify"]', { timeout: 30000 }).catch(() => null);
+    const failedText = await page.$eval('#chat [data-kind="failed"]', (n) => n.innerText).catch(() => '');
+    const href = verifyBtn ? await verifyBtn.getAttribute('href') : '';
+    ok(!!verifyBtn && /Verify at Google/.test(failedText) && /^https:\/\/accounts\.google\.com\/v3\/signin\/continue\?plt=FAKE-verify&/.test(href),
+      'a turn Google refuses until the account is verified offers the page agy named', oneLine(failedText) + ' ' + href);
+    await shot(page, 'antigravity-verify-chat');
+    list = await accountsOf(s);
+    const bView = list.find((x) => x.id === b.id) || {};
+    ok(bView.state === 'signed_in' && /FAKE-verify/.test(bView.verify_url || ''), 'the account stays signed in and says Google wants it verified',
+      JSON.stringify({ state: bView.state, verify: bView.verify_url }));
+    const retried = (await historyOf(s, onB)).messages.filter((m) => m.role === 'user' && /^auto-retry-/.test(m.client_id || '')).length;
+    ok(retried === 0, 'and Socrates does not try that turn again by itself', String(retried));
+    await page.goto(s.url + '/admin', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector(accountRowSel(b.id) + ' [data-state="verify"]', { timeout: 20000 });
+    const rowHref = await page.$eval(accountRowSel(b.id) + ' a[data-action="verify"]', (n) => n.getAttribute('href')).catch(() => '');
+    ok(/FAKE-verify/.test(rowHref), 'Admin → Accounts has Verify at Google on the account', rowHref);
+    await page.$eval(accountRowSel(b.id), (n) => n.scrollIntoView({ block: 'center' }));
+    await shot(page, 'antigravity-verify-account');
     // The refused code is a 400 the browser logs: no other error.
     const others = unexpected(s.errors, /status of 400 .*\/signin\/code/);
     ok(others.length === 0, 'no console errors', others.join(' | ') || '0');

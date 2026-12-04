@@ -147,6 +147,7 @@ setInterval(() => {
 function metaOf(account, best, { all = false, current = false } = {}) {
   const parts = [accounts.who(account)];
   if (!accounts.usable(account)) parts.push(account.state === 'error' ? 'sign-in failed' : 'not signed in');
+  if (account.verify_url) parts.push('Google asks to verify it');
   const usage = accounts.usageWords(account, Date.now(), { all });
   if (usage) parts.push(usage);
   const renew = accounts.renewal(account);
