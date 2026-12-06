@@ -7386,8 +7386,10 @@ async function dictate() {
     });
     ok(saved.ok(), 'the gateway is pointed at the stub', saved.status() + ' ' + stub.url);
     const transcribes = [];
+    const formats = [];
     await s.page.route('**/api/voice/transcribe', async (route) => {
       transcribes.push(route.request().method());
+      try { formats.push(JSON.parse(route.request().postData() || '{}').format); } catch { formats.push('?'); }
       await route.fallback();
     });
 
@@ -7488,6 +7490,17 @@ async function dictate() {
     ok(landed, 'Send puts what was heard in the composer, verbatim and unconfirmed', JSON.stringify(await composer()));
     ok(transcribes.length === 1, 'and it was transcribed exactly once',
       transcribes.length + ' request(s)');
+    // Chromium has an Opus encoder, so the upload is the compressed file, a
+    // tenth of the WAV; the server hands it to the transcriber and its
+    // transcript to the cleanup model, which the stub answers with the same
+    // words.
+    ok(formats[0] === 'webm', 'the recording went up compressed, as Opus in WebM', JSON.stringify(formats));
+    const toGateway = stub.calls.map((c) => c.path);
+    const cleanup = stub.calls.find((c) => c.json && Array.isArray(c.json.messages) &&
+      String(c.json.messages[0].content || '').includes('raw speech-to-text transcript'));
+    ok(toGateway.includes('/audio/transcriptions') && cleanup && cleanup.json.model === 'anthropic/claude-haiku-5.5' &&
+      String(cleanup.json.messages[1].content).includes(stub.text),
+    'the transcript was cleaned up by Haiku before it came back', JSON.stringify(toGateway));
 
     // And it stops there. The words are in the composer, not sent: the agent
     // has been told nothing, because nothing pressed Send for it.

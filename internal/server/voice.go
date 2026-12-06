@@ -78,7 +78,9 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "the audio is not valid base64")
 		return
 	}
-	if len(raw) < 2000 {
+	// A compressed second of speech is a few kilobytes, a WAV one thirty: the
+	// floor is what the page's own 0.4 seconds come to in each.
+	if minimum := 600; len(raw) < minimum || (format == "wav" && len(raw) < 2000) {
 		writeError(w, http.StatusBadRequest, "the recording is too short")
 		return
 	}

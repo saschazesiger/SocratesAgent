@@ -226,6 +226,65 @@ async function openMicrophone() {
   throw last;
 }
 
+// The compressed recording. A WAV of the same words is ten times the upload,
+// and on a phone in a car the upload is most of the wait, so the browser's
+// own encoder records beside the PCM capture: Opus where it has one, AAC in
+// an MP4 on Safari. The PCM stays as the fallback, for a browser without an
+// encoder and for a model that refuses the compressed audio.
+const COMPRESSED_TYPES = [
+  ['audio/webm;codecs=opus', 'webm'],
+  ['audio/ogg;codecs=opus', 'ogg'],
+  ['audio/mp4;codecs=mp4a.40.2', 'mp4'],
+  ['audio/mp4', 'mp4'],
+];
+// Speech needs nothing like music's bitrate; 32 kbit/s Opus is transparent
+// for a voice and leaves the transcriber nothing to complain about.
+const COMPRESSED_BITRATE = 32000;
+
+function compressedType() {
+  if (typeof window.MediaRecorder !== 'function' || typeof MediaRecorder.isTypeSupported !== 'function') return null;
+  for (const [mime, format] of COMPRESSED_TYPES) {
+    try { if (MediaRecorder.isTypeSupported(mime)) return { mime, format }; } catch { /* next */ }
+  }
+  return null;
+}
+
+// startEncoder starts the browser's encoder on the stream, or answers null
+// where there is none. It never fails a recording: the PCM is still there.
+function startEncoder(stream) {
+  const type = compressedType();
+  if (!type) return null;
+  try {
+    const recorder = new MediaRecorder(stream, { mimeType: type.mime, audioBitsPerSecond: COMPRESSED_BITRATE });
+    const encoder = { recorder, format: type.format, parts: [] };
+    recorder.ondataavailable = (event) => { if (event.data && event.data.size) encoder.parts.push(event.data); };
+    encoder.done = new Promise((resolve) => {
+      recorder.onstop = () => resolve();
+      recorder.onerror = () => resolve();
+    });
+    recorder.start();
+    return encoder;
+  } catch {
+    return null;
+  }
+}
+
+// stopEncoder ends the encoder and answers its file as base64, or null. It
+// waits for the last data, which arrives after stop(), but not for ever.
+async function stopEncoder(encoder) {
+  if (!encoder) return null;
+  try {
+    if (encoder.recorder.state !== 'inactive') encoder.recorder.stop();
+    await Promise.race([encoder.done, new Promise((resolve) => setTimeout(resolve, 1500))]);
+    if (!encoder.parts.length) return null;
+    const blob = new Blob(encoder.parts, { type: encoder.recorder.mimeType || 'application/octet-stream' });
+    if (blob.size < 600) return null;
+    return { base64: toBase64(new Uint8Array(await blob.arrayBuffer())), format: encoder.format };
+  } catch {
+    return null;
+  }
+}
+
 function releaseStream(stream) {
   if (!stream) return;
   try { stream.getTracks().forEach((track) => track.stop()); } catch { /* ignore */ }
@@ -343,6 +402,7 @@ export class Recorder {
     this.node.connect(mute);
     mute.connect(this.ctx.destination);
     this.source = source;
+    this.encoder = startEncoder(this.stream);
   }
 
   get seconds() {
@@ -352,8 +412,15 @@ export class Recorder {
   // release closes the microphone and hands back what it captured. Both
   // endings share it: whether a recording is sent or thrown away is a decision
   // about the audio, not about the hardware, and the hardware goes either way.
-  async release() {
+  async release({ keep = true } = {}) {
     this.claim(false);
+    // The encoder is stopped while its track is still live, so its last
+    // second is written out rather than cut off with the microphone. A
+    // recording thrown away only has it stopped.
+    let compressed = null;
+    if (keep) compressed = await stopEncoder(this.encoder);
+    else if (this.encoder) { try { this.encoder.recorder.stop(); } catch { /* ignore */ } }
+    this.encoder = null;
     const chunks = this.chunks || [];
     const sampleRate = this.sampleRate || 48000;
     try { this.source && this.source.disconnect(); } catch { /* ignore */ }
@@ -367,18 +434,18 @@ export class Recorder {
     this.stream = null;
     this.ctx = null;
     this.node = null;
-    return { chunks, sampleRate };
+    return { chunks, sampleRate, compressed };
   }
 
   /** cancel closes the microphone and keeps nothing. Nothing is transcribed. */
   async cancel() {
     if (!this.recording) return;
-    await this.release();
+    await this.release({ keep: false });
   }
 
   async stop() {
     if (!this.recording) return null;
-    const { chunks, sampleRate } = await this.release();
+    const { chunks, sampleRate, compressed } = await this.release();
 
     let total = 0;
     for (const chunk of chunks) total += chunk.length;
@@ -389,12 +456,18 @@ export class Recorder {
       merged.set(chunk, offset);
       offset += chunk.length;
     }
-    const resampled = resample(merged, sampleRate, TARGET_RATE);
-    const wav = encodeWav(resampled, TARGET_RATE);
-    return {
-      base64: toBase64(new Uint8Array(wav)),
+    // The WAV is the fallback, written only when it is asked for.
+    const wav = () => ({
+      base64: toBase64(new Uint8Array(encodeWav(resample(merged, sampleRate, TARGET_RATE), TARGET_RATE))),
       format: 'wav',
+    });
+    const first = compressed || wav();
+    return {
+      base64: first.base64,
+      format: first.format,
       seconds: total / sampleRate,
+      // fallback is the WAV of a compressed recording, null for a WAV.
+      fallback: compressed ? wav : null,
     };
   }
 }
@@ -448,10 +521,18 @@ export async function dictateOnce({ onTime, onReady } = {}) {
   try {
     // Transcription only reads the audio back as words, so retrying it costs a
     // moment and loses nothing - which is what a bad line wants.
-    data = await request('/api/voice/transcribe', {
+    const send = (audio) => request('/api/voice/transcribe', {
       method: 'POST', attempts: 3, timeout: 60000,
-      body: { audio: result.base64, format: result.format },
+      body: { audio: audio.base64, format: audio.format },
     });
+    try {
+      data = await send(result);
+    } catch (err) {
+      // A model that refuses the compressed audio gets the WAV, once. A
+      // missing key or a missing connection would refuse it just the same.
+      if (!result.fallback || Number(err && err.status) !== 400 || noKeyRefusal(err)) throw err;
+      data = await send(result.fallback());
+    }
   } catch (err) {
     // No key is not a failure to try again: nothing will be transcribed
     // until one is added, and the caller says where.
