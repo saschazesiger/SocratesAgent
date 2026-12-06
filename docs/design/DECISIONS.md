@@ -546,3 +546,31 @@ when it would use it, and chose to build it ([MCP.md](MCP.md), "Asking for a ser
   a CLI that would not have the server until the following message. *Cost:* an answer given while the
   agent works, or while background work runs, reaches it only after that.
 - **One question per server, and a no stands** for the chat: the tool refuses to ask again.
+
+## Revision 21 — dictation in two steps, like a dictation app, 2026-12-06
+
+The owner found dictation poor and asked for it to work like a good dictation app (Wispr Flow was
+the example): the best recognition, fast, not expensive, cleaned up by an LLM, Haiku on OpenRouter for
+the cleanup, and the transcriber on OpenRouter too unless another provider is much better, faster or
+cheaper. Showing the words live while speaking is not needed: the text at the end is enough.
+
+- **Two steps on the server** (`internal/server/dictation.go`): the transcriber writes down what was
+  heard, then `openrouter.cleanup_model` (default `anthropic/claude-haiku-5.5`) rewrites it into what
+  was meant: fillers and stutters out, a self-correction ("nein, warte …") applied, punctuation set, the
+  vocabulary spelled as written. Its instruction says the transcript is a message to clean, never to
+  answer. *Cost:* about a second (measured 0.9–1.3 s) and a fraction of a cent; a transcript under four
+  words skips it, and a failed or slow (6 s) cleanup returns the raw transcript.
+- **A vocabulary** (`voice.vocabulary` in Admin, plus Socrates, the repositories of the chats and
+  Admin's Folders) goes to the transcriber as its `prompt` and to the cleanup. The cleanup is what
+  actually fixes the spelling: in the measurement gpt-transcribe ignored the prompt where
+  gpt-4o-mini-transcribe followed it, and Haiku fixed both ("Sokratis" → "Socrates").
+- **Compressed upload.** The page records Opus (WebM/Ogg) or AAC (MP4 on Safari) with `MediaRecorder`
+  beside the PCM capture: a tenth of the WAV, which was most of the wait on a phone. A 400 for the
+  compressed audio is retried once with the WAV.
+- **openai/gpt-transcribe stays the transcriber, and becomes the default.** Measured on German
+  speech with technical terms and noise through OpenRouter (23 s of audio): gpt-transcribe 1.2–1.8 s
+  with the best names, whisper-large-v3-turbo 0.3–0.6 s but weaker on names, voxtral-small-transcribe
+  0.8–1.5 s keeping the fillers, Gemini flash-lite models about 2 s. A streaming provider (ElevenLabs,
+  Deepgram) would save about a second more but needs a key of its own and live display was not wanted.
+  The old default `google/gemini-2.5-flash` is no longer served by OpenRouter; settings revision 3
+  moves a document that still names it, and turns the cleanup on.

@@ -201,7 +201,7 @@ Turn them on under **⋮ → Notifications** (on Home), or **⋮ → This device
 
 | Key (in Admin) | Unlocks |
 | --- | --- |
-| **OpenRouter** | 🎙️ Dictation, and ✔️ *Check each turn's outcome* (complete / partial / waiting / blocked) |
+| **OpenRouter** | 🎙️ Dictation (transcribed, then cleaned up by Haiku: no “ähm”, corrections applied, your words spelled right), and ✔️ *Check each turn's outcome* (complete / partial / waiting / blocked) |
 | **Google Cloud** | 🔊 Read answers aloud |
 
 ---
