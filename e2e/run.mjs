@@ -3713,6 +3713,52 @@ async function repochat() {
   } finally { await s.stop(); }
 }
 
+/* ------------------------------------------------------------ adminvoice */
+
+// adminvoice: Admin's dictation settings. A fresh server cleans up what was
+// dictated with Haiku and has the shipped transcriber; the switch, the cleanup
+// model and the person's own words are saved and shown again.
+async function adminvoice() {
+  const s = await chatServer();
+  const { page } = s;
+  try {
+    await page.goto(s.url + '/admin#voiceCard', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#orCleanupInput', { timeout: 15000 });
+    await page.waitForFunction(() => document.getElementById('orTranscribeInput').value !== '', null, { timeout: 15000 });
+    const fresh = await page.evaluate(() => ({
+      cleanup: document.getElementById('voiceCleanup').checked,
+      model: document.getElementById('orCleanupInput').value,
+      transcribe: document.getElementById('orTranscribeInput').value,
+      words: document.getElementById('vocabulary').value,
+    }));
+    ok(fresh.cleanup && fresh.model === 'anthropic/claude-haiku-5.5' && fresh.transcribe === 'openai/gpt-transcribe' && fresh.words === '',
+      'a fresh server cleans dictation up with Haiku after openai/gpt-transcribe', JSON.stringify(fresh));
+    await shot(page, 'adminvoice');
+
+    await page.fill('#vocabulary', 'Z-Dash\nworktree, Kubernetes');
+    await page.fill('#orCleanupInput', 'someone/quick');
+    await page.click('#voiceCleanup');
+    await page.click('#saveTop');
+    await page.waitForFunction(() => /Settings saved/.test(document.getElementById('toasts').textContent), null, { timeout: 15000 });
+    const saved = (await (await s.context.request.get(s.url + '/api/settings')).json()).settings;
+    ok(saved.voice.cleanup === false && saved.voice.vocabulary === 'Z-Dash\nworktree, Kubernetes' &&
+      saved.openrouter.cleanup_model === 'someone/quick',
+    'the switch, the cleanup model and the words are saved', JSON.stringify({ voice: saved.voice.cleanup, words: saved.voice.vocabulary, model: saved.openrouter.cleanup_model }));
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.getElementById('orCleanupInput').value === 'someone/quick', null, { timeout: 15000 })
+      .catch(() => {});
+    const again = await page.evaluate(() => ({
+      cleanup: document.getElementById('voiceCleanup').checked,
+      model: document.getElementById('orCleanupInput').value,
+      words: document.getElementById('vocabulary').value,
+    }));
+    ok(!again.cleanup && again.model === 'someone/quick' && again.words === 'Z-Dash\nworktree, Kubernetes',
+      'and shown again when the page is opened anew', JSON.stringify(again));
+    ok(unexpected(s.errors).length === 0, 'no console errors', JSON.stringify(unexpected(s.errors)));
+  } finally { await s.stop(); }
+}
+
 /* ---------------------------------------------------------- adminfolders */
 
 // adminfolders: Admin's Folders (REPOS.md §4.6) on a server without
@@ -17552,6 +17598,7 @@ const ALL = [
   ['sharedmcp', 'Admin\u2019s MCP servers reach every chat, and a chat switches them for itself', sharedmcp],
   ['sheetmcp', 'the new session sheet: the shell across the width, the account\u2019s limits, the MCP switches', sheetmcp],
   ['repochat', 'the new-chat sheet\u2019s repository: No repository without GitHub, and a repository, its base and branch', repochat],
+  ['adminvoice', 'Admin\u2019s dictation settings: the cleanup with Haiku on by default, the switch, the cleanup model and the person\u2019s words saved and shown again', adminvoice],
   ['adminfolders', 'Admin\u2019s Folders: added and saved in Admin, picked in the new-chat sheet, the chat made and grouped in the folder', adminfolders],
   ['repoflow', 'a chat in a GitHub repository end to end: connect, sheet, worktree, commit, push, pull request, done', repoflow],
   ['mcpcard', 'Admin\u2019s MCP card: the built-in server, the gallery, a test and its tools, a chat\u2019s test', mcpcard],

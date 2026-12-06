@@ -269,7 +269,7 @@
 
           <section class="ds-card" id="voiceCard" aria-labelledby="voiceTitle">
             <h2 class="ds-card__title" id="voiceTitle">Voice</h2>
-            <p class="ds-muted">Your recording is transcribed by an OpenRouter model. Reading an answer back is Google Cloud Text-to-Speech: one API key of its own, and the Standard voices are free for the first four million characters a month.</p>
+            <p class="ds-muted">Your recording is transcribed by an OpenRouter model and then cleaned up by a fast text model, so it reads as if you had typed it. Reading an answer back is Google Cloud Text-to-Speech: one API key of its own, and the Standard voices are free for the first four million characters a month.</p>
             <div class="ds-form">
               <div class="ds-field">
                 <label class="ds-field__label" for="orKey">OpenRouter API key</label>
@@ -279,7 +279,23 @@
               <div class="ds-field">
                 <label class="ds-field__label" for="orTranscribeInput">Transcription model</label>
                 <div id="orTranscribe"></div>
-                <small class="ds-field__hint">A dedicated transcriber such as openai/gpt-transcribe, or a chat model that accepts audio such as google/gemini-2.5-flash.</small>
+                <small class="ds-field__hint">A dedicated transcriber such as openai/gpt-transcribe (the default) or the faster openai/whisper-large-v3-turbo, or a chat model that accepts audio such as google/gemini-3.5-flash-lite.</small>
+              </div>
+              <div class="ds-field">
+                <label class="ds-check"><input type="checkbox" id="voiceCleanup" aria-describedby="voiceCleanupHint"><span>Clean up what was dictated</span></label>
+                <small class="ds-field__hint" id="voiceCleanupHint">The cleanup model removes filler words and stutters, applies a correction such as “no wait, …”, sets the punctuation and spells your words below as written. It adds about a second; when it fails or takes too long, the raw transcript is used.</small>
+              </div>
+              <div class="ds-form-grid ds-form-grid--2">
+                <div class="ds-field">
+                  <label class="ds-field__label" for="orCleanupInput">Cleanup model</label>
+                  <div id="orCleanup"></div>
+                  <small class="ds-field__hint">A fast, cheap text model: anthropic/claude-haiku-5.5 is the default.</small>
+                </div>
+                <div class="ds-field">
+                  <label class="ds-field__label" for="vocabulary">Your words</label>
+                  <textarea class="ds-input" id="vocabulary" rows="3" spellcheck="false" placeholder="Z-Dash, worktree, Kubernetes" aria-describedby="vocabularyHint"></textarea>
+                  <small class="ds-field__hint" id="vocabularyHint">Names and terms to spell exactly like this, separated by commas or one per line. Socrates, the repositories of your chats and Admin's Folders are added by themselves.</small>
+                </div>
               </div>
               <div class="ds-form-grid ds-form-grid--2">
                 <div class="ds-field">

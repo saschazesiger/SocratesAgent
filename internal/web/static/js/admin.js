@@ -58,6 +58,7 @@ let missingFolders = new Set();
 // Title models were cut to the same "google/gemini-2.5-fla…".
 const MODEL_PICKERS = [
   ['orTranscribe', 'openrouter.transcribe_model'],
+  ['orCleanup', 'openrouter.cleanup_model'],
   ['orStatus', 'openrouter.status_model'],
   ['orTitle', 'openrouter.title_model'],
   ['orHome', 'openrouter.home_model'],
@@ -83,6 +84,8 @@ const FIELDS = [
   ['webgl', 'terminal.webgl', 'bool'],
   ['voiceLanguage', 'voice.language'],
   ['sttPrompt', 'voice.stt_prompt'],
+  ['voiceCleanup', 'voice.cleanup', 'bool'],
+  ['vocabulary', 'voice.vocabulary'],
   ['googleKey', 'voice.google_api_key'],
   ['googleVoiceEn', 'voice.google_voice_en'],
   ['googleVoiceDe', 'voice.google_voice_de'],
@@ -531,7 +534,7 @@ function buildModelPickers() {
     if (!host) continue;
     const input = el('input', {
       class: 'ds-input', type: 'text', id: id + 'Input', value: getPath(settings, path) || '',
-      placeholder: path === 'openrouter.transcribe_model' ? 'google/gemini-2.5-flash' : 'anthropic/claude-haiku-5.5', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
+      placeholder: path === 'openrouter.transcribe_model' ? 'openai/gpt-transcribe' : 'anthropic/claude-haiku-5.5', spellcheck: 'false', autocomplete: 'off', autocapitalize: 'off',
       enterkeyhint: 'done',
     });
     // Read on every change, as the combobox was: dictation fills the field
