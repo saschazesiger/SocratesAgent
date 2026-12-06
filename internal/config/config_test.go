@@ -429,3 +429,35 @@ func TestCompactionThresholds(t *testing.T) {
 		t.Fatalf("normalized: %+v", s.Chats)
 	}
 }
+
+// A document from before revision 3 has the cleanup of dictation turned on
+// and the retired transcription model replaced, once; a model picked by hand
+// stays, and so does a cleanup turned off afterwards.
+func TestRevisionThreeTurnsCleanupOnAndRetiresTheOldTranscriber(t *testing.T) {
+	s := Default()
+	if err := json.Unmarshal([]byte(`{"openrouter":{"models_rev":2,"outcomes":true,`+
+		`"transcribe_model":"google/gemini-2.5-flash"},"voice":{"language":"de"}}`), &s); err != nil {
+		t.Fatal(err)
+	}
+	s.Voice.Cleanup = false // what a stored document without the field decodes to
+	s.OpenRouter.CleanupModel = ""
+	s.Normalize()
+	if !s.Voice.Cleanup || s.OpenRouter.TranscribeModel != DefaultTranscribeModel ||
+		s.OpenRouter.CleanupModel != DefaultCleanupModel {
+		t.Fatalf("revision 3 was not applied: voice %#v, openrouter %#v", s.Voice, s.OpenRouter)
+	}
+	s.Voice.Cleanup = false
+	s.Normalize()
+	if s.Voice.Cleanup {
+		t.Fatal("a cleanup turned off after the move was turned back on")
+	}
+
+	picked := Default()
+	if err := json.Unmarshal([]byte(`{"openrouter":{"models_rev":2,"transcribe_model":"openai/whisper-large-v3-turbo"}}`), &picked); err != nil {
+		t.Fatal(err)
+	}
+	picked.Normalize()
+	if picked.OpenRouter.TranscribeModel != "openai/whisper-large-v3-turbo" {
+		t.Fatalf("a transcription model picked by hand was replaced: %q", picked.OpenRouter.TranscribeModel)
+	}
+}

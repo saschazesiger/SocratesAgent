@@ -38,16 +38,22 @@ func upstreamStatus(err error) int {
 	return http.StatusBadGateway
 }
 
-// handleTranscribe converts recorded audio into text with the transcription
-// model chosen in the dashboard.
+// audioFormats are the containers the page may send. The page records Opus
+// (webm, or ogg) or AAC (mp4, Safari) where the browser can, which is a tenth
+// of the upload a WAV is, and a 16 kHz mono WAV where it cannot or where a
+// model refused the compressed one.
+var audioFormats = map[string]bool{"wav": true, "webm": true, "ogg": true, "mp4": true, "m4a": true, "mp3": true}
+
+// handleTranscribe converts recorded audio into text: the transcription model
+// chosen in the dashboard writes it down, given the vocabulary, and the
+// cleanup model (dictation.go) turns that into what was meant.
 //
-// The browser records raw PCM and sends a 16 kHz mono WAV, which both kinds of
-// model OpenRouter serves - a dedicated transcriber and an audio capable chat
-// model - accept.
+// It answers with the text to use, the raw transcript beside it and whether
+// the cleanup ran.
 func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Audio  string `json:"audio"`  // base64, no data: prefix
-		Format string `json:"format"` // wav | mp3
+		Format string `json:"format"` // see audioFormats
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -62,6 +68,10 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	format := strings.ToLower(strings.TrimSpace(body.Format))
 	if format == "" {
 		format = "wav"
+	}
+	if !audioFormats[format] {
+		writeError(w, http.StatusBadRequest, "audio in "+format+" cannot be transcribed")
+		return
 	}
 	raw, decodeErr := base64.StdEncoding.DecodeString(body.Audio)
 	if decodeErr != nil {
@@ -81,8 +91,11 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	client := openrouter.New(settings.OpenRouter.BaseURL, settings.OpenRouter.APIKey)
 	prompt := strings.TrimSpace(settings.Voice.STTPrompt) + transcriptionHint(language)
-	text, err := client.Transcribe(r.Context(), settings.OpenRouter.TranscribeModel,
-		prompt, raw, format, language)
+	words := s.vocabulary(settings)
+	text, err := client.TranscribeWith(r.Context(), openrouter.Transcription{
+		Model: settings.OpenRouter.TranscribeModel, Prompt: prompt, Audio: raw,
+		Format: format, Language: language, Vocabulary: strings.Join(words, ", "),
+	})
 	if err != nil {
 		code := upstreamStatus(err)
 		message := err.Error()
@@ -92,7 +105,9 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, message)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"text": strings.TrimSpace(text)})
+	text = strings.TrimSpace(text)
+	final, cleaned := cleanTranscript(r.Context(), client, settings, text, words)
+	writeJSON(w, http.StatusOK, map[string]any{"text": final, "raw": text, "cleaned": cleaned})
 }
 
 // handleSpeak reads an answer out loud with Google Cloud Text-to-Speech.

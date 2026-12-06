@@ -595,13 +595,32 @@ func wrongEndpoint(err error) bool {
 // transcription model is given the language instead, which is what it
 // understands.
 func (c *Client) Transcribe(ctx context.Context, model, prompt string, audio []byte, format, language string) (string, error) {
-	if strings.TrimSpace(model) == "" {
+	return c.TranscribeWith(ctx, Transcription{Model: model, Prompt: prompt, Audio: audio, Format: format, Language: language})
+}
+
+// Transcription is one recording to be written down.
+type Transcription struct {
+	Model    string
+	Prompt   string // the instruction for an audio capable chat model
+	Audio    []byte
+	Format   string // wav, webm, ogg, mp4, mp3 ...
+	Language string // ISO 639-1, or empty to have it detected
+	// Vocabulary is the words the speaker uses that a model would not guess -
+	// names, projects, terms - comma separated. A dedicated transcriber gets
+	// them as its prompt, which is what it reads one for; a chat model gets
+	// them after its instruction.
+	Vocabulary string
+}
+
+// TranscribeWith is Transcribe with every option.
+func (c *Client) TranscribeWith(ctx context.Context, t Transcription) (string, error) {
+	if strings.TrimSpace(t.Model) == "" {
 		return "", fmt.Errorf("no transcription model configured - open /admin and pick one")
 	}
-	dedicated := c.route(model)
-	text, err := c.transcribeVia(ctx, dedicated, model, prompt, audio, format, language)
+	dedicated := c.route(t.Model)
+	text, err := c.transcribeVia(ctx, dedicated, t)
 	if err == nil {
-		transcribeRoutes.Store(c.routeKey(model), dedicated)
+		transcribeRoutes.Store(c.routeKey(t.Model), dedicated)
 		return text, nil
 	}
 	if !wrongEndpoint(err) {
@@ -609,19 +628,24 @@ func (c *Client) Transcribe(ctx context.Context, model, prompt string, audio []b
 	}
 	// The gateway says the model lives at the other endpoint. Believe it, and
 	// remember it, so the next recording goes straight there.
-	text, retry := c.transcribeVia(ctx, !dedicated, model, prompt, audio, format, language)
+	text, retry := c.transcribeVia(ctx, !dedicated, t)
 	if retry != nil {
 		return "", retry
 	}
-	transcribeRoutes.Store(c.routeKey(model), !dedicated)
+	transcribeRoutes.Store(c.routeKey(t.Model), !dedicated)
 	return text, nil
 }
 
-func (c *Client) transcribeVia(ctx context.Context, dedicated bool, model, prompt string, audio []byte, format, language string) (string, error) {
+func (c *Client) transcribeVia(ctx context.Context, dedicated bool, t Transcription) (string, error) {
+	vocabulary := strings.TrimSpace(t.Vocabulary)
 	if dedicated {
-		return c.transcribeEndpoint(ctx, model, audio, "audio."+format, language)
+		return c.transcribeEndpoint(ctx, t.Model, t.Audio, "audio."+t.Format, t.Language, vocabulary)
 	}
-	return c.transcribeChat(ctx, model, prompt, base64.StdEncoding.EncodeToString(audio), format)
+	prompt := t.Prompt
+	if vocabulary != "" {
+		prompt += " Words that may occur, spelled like this: " + vocabulary + "."
+	}
+	return c.transcribeChat(ctx, t.Model, prompt, base64.StdEncoding.EncodeToString(t.Audio), t.Format)
 }
 
 // transcribeChat converts speech to text by handing the audio to a multimodal
@@ -650,7 +674,11 @@ func (c *Client) transcribeChat(ctx context.Context, model, prompt, audioB64, fo
 // ISO 639-1 code, or empty to let the endpoint detect it - naming it up front
 // is both faster and more accurate, because the model no longer has to guess
 // from the first second of audio.
-func (c *Client) transcribeEndpoint(ctx context.Context, model string, audio []byte, filename, language string) (string, error) {
+//
+// vocabulary goes in as the prompt: a transcriber reads its prompt as text
+// that came before the recording, so a list of words makes them the likely
+// spelling without being an instruction it could follow.
+func (c *Client) transcribeEndpoint(ctx context.Context, model string, audio []byte, filename, language, vocabulary string) (string, error) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	fw, err := mw.CreateFormFile("file", filename)
@@ -665,6 +693,9 @@ func (c *Client) transcribeEndpoint(ctx context.Context, model string, audio []b
 	}
 	if language = strings.TrimSpace(language); language != "" {
 		_ = mw.WriteField("language", language)
+	}
+	if vocabulary != "" {
+		_ = mw.WriteField("prompt", vocabulary)
 	}
 	_ = mw.WriteField("response_format", "json")
 	if err := mw.Close(); err != nil {

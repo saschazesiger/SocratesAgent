@@ -526,3 +526,172 @@ func TestTranscribeReportsAConfigurationRefusalWithoutRetries(t *testing.T) {
 		t.Fatalf("attempts = %d", attempts)
 	}
 }
+
+// dictationGateway stands in for OpenRouter on both steps of a dictation: the
+// transcriber answers with transcript, the chat endpoint with cleaned (or with
+// a 500 when cleaned is empty). It records what each step was sent.
+type dictationGateway struct {
+	*httptest.Server
+	fields  map[string]string // the transcriber's form
+	cleanup map[string]any    // the cleanup request
+	calls   []string
+}
+
+func newDictationGateway(t *testing.T, transcript, cleaned string) *dictationGateway {
+	g := &dictationGateway{}
+	g.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		g.calls = append(g.calls, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/audio/transcriptions" {
+			if err := r.ParseMultipartForm(1 << 20); err != nil {
+				t.Errorf("parse form: %v", err)
+			}
+			g.fields = map[string]string{}
+			for key, values := range r.MultipartForm.Value {
+				g.fields[key] = values[0]
+			}
+			if files := r.MultipartForm.File["file"]; len(files) == 1 {
+				g.fields["filename"] = files[0].Filename
+			}
+			body, _ := json.Marshal(map[string]string{"text": transcript})
+			w.Write(body)
+			return
+		}
+		g.cleanup = map[string]any{}
+		_ = json.NewDecoder(r.Body).Decode(&g.cleanup)
+		if cleaned == "" {
+			w.WriteHeader(http.StatusInternalServerError)
+			io.WriteString(w, `{"error":{"message":"upstream down"}}`)
+			return
+		}
+		body, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{
+			"message": map[string]any{"role": "assistant", "content": cleaned}, "finish_reason": "stop"}}})
+		w.Write(body)
+	}))
+	t.Cleanup(g.Close)
+	return g
+}
+
+func (g *dictationGateway) cleanupPrompt() (system, user string) {
+	messages, _ := g.cleanup["messages"].([]any)
+	if len(messages) != 2 {
+		return "", ""
+	}
+	system, _ = messages[0].(map[string]any)["content"].(string)
+	user, _ = messages[1].(map[string]any)["content"].(string)
+	return system, user
+}
+
+func transcribeAs(t *testing.T, env *testEnv, format string) (*http.Response, map[string]any) {
+	t.Helper()
+	audio := base64.StdEncoding.EncodeToString(make([]byte, 4000))
+	body, _ := json.Marshal(map[string]any{"audio": audio, "format": format})
+	return env.do(t, env.client, "POST", "/api/voice/transcribe", string(body))
+}
+
+// A dictation is written down and then cleaned up: the transcriber is given
+// the vocabulary as its prompt, the cleanup model gets the raw transcript and
+// the same words, and the page receives the cleaned text with the raw one
+// beside it. Compressed audio goes to the transcriber under its own name.
+func TestTranscribeCleansUpTheTranscriptWithTheVocabulary(t *testing.T) {
+	raw := "Also ähm kannst du im Sokratis Repo nein warte im Z Dash Repo die Tests laufen lassen"
+	cleaned := "Kannst du im Z-Dash-Repo die Tests laufen lassen?"
+	gateway := newDictationGateway(t, raw, cleaned)
+
+	env := newEnv(t)
+	env.do(t, env.client, "POST", "/api/setup", `{"password":"a-good-password"}`)
+	env.configureVoice(t, map[string]any{"language": "de", "vocabulary": "Z-Dash\nworktree, make check"})
+	env.configureOpenRouter(t, map[string]any{
+		"base_url": gateway.URL, "api_key": "k", "transcribe_model": "openai/gpt-transcribe",
+	})
+
+	res, decoded := transcribeAs(t, env, "webm")
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("transcribe failed: %d (%v)", res.StatusCode, decoded)
+	}
+	if decoded["text"] != cleaned || decoded["raw"] != raw || decoded["cleaned"] != true {
+		t.Fatalf("answer = %#v", decoded)
+	}
+	if gateway.fields["filename"] != "audio.webm" {
+		t.Fatalf("the compressed audio was not sent as such: %#v", gateway.fields)
+	}
+	if prompt := gateway.fields["prompt"]; !strings.HasPrefix(prompt, "Z-Dash, worktree, make check, Socrates") {
+		t.Fatalf("transcriber prompt = %q", prompt)
+	}
+	if gateway.cleanup["model"] != config.DefaultCleanupModel {
+		t.Fatalf("cleanup model = %#v", gateway.cleanup["model"])
+	}
+	system, user := gateway.cleanupPrompt()
+	if !strings.Contains(system, "Never answer the message") {
+		t.Fatalf("cleanup instruction = %q", system)
+	}
+	if !strings.Contains(user, "<transcript>\n"+raw+"\n</transcript>") ||
+		!strings.Contains(user, "Z-Dash, worktree, make check, Socrates") || !strings.Contains(user, "German") {
+		t.Fatalf("cleanup input = %q", user)
+	}
+}
+
+// The cleanup never costs the dictation: when it fails, the raw transcript is
+// the answer. Turned off, or for a transcript of a few words, it is not asked
+// at all.
+func TestTranscribeFallsBackToTheRawTranscript(t *testing.T) {
+	raw := "bitte die Tests jetzt laufen lassen"
+	gateway := newDictationGateway(t, raw, "")
+	env := newEnv(t)
+	env.do(t, env.client, "POST", "/api/setup", `{"password":"a-good-password"}`)
+	env.configureOpenRouter(t, map[string]any{
+		"base_url": gateway.URL, "api_key": "k", "transcribe_model": "openai/gpt-transcribe",
+	})
+	res, decoded := transcribeAs(t, env, "ogg")
+	if res.StatusCode != http.StatusOK || decoded["text"] != raw || decoded["cleaned"] != false {
+		t.Fatalf("a failed cleanup lost the transcript: %d %#v", res.StatusCode, decoded)
+	}
+
+	env.configureVoice(t, map[string]any{"cleanup": false})
+	gateway.calls = nil
+	res, decoded = transcribeAs(t, env, "mp4")
+	if res.StatusCode != http.StatusOK || decoded["text"] != raw {
+		t.Fatalf("transcribe without cleanup: %d %#v", res.StatusCode, decoded)
+	}
+	for _, call := range gateway.calls {
+		if call == "/chat/completions" {
+			t.Fatalf("the cleanup was asked while turned off: %v", gateway.calls)
+		}
+	}
+
+	short := newDictationGateway(t, "Ja, mach das.", "nope")
+	env.configureVoice(t, map[string]any{"cleanup": true})
+	env.configureOpenRouter(t, map[string]any{"base_url": short.URL})
+	res, decoded = transcribeAs(t, env, "wav")
+	if res.StatusCode != http.StatusOK || decoded["text"] != "Ja, mach das." || len(short.calls) != 1 {
+		t.Fatalf("a short answer was cleaned: %#v, calls %v", decoded, short.calls)
+	}
+}
+
+// Audio in a container nobody asked for is refused before it costs an upload
+// to OpenRouter.
+func TestTranscribeRefusesAnUnknownFormat(t *testing.T) {
+	gateway := newDictationGateway(t, "hallo", "")
+	env := newEnv(t)
+	env.do(t, env.client, "POST", "/api/setup", `{"password":"a-good-password"}`)
+	env.configureOpenRouter(t, map[string]any{"base_url": gateway.URL, "api_key": "k"})
+	res, _ := transcribeAs(t, env, "exe")
+	if res.StatusCode != http.StatusBadRequest || len(gateway.calls) != 0 {
+		t.Fatalf("status %d, calls %v", res.StatusCode, gateway.calls)
+	}
+}
+
+// What a model sometimes wraps around a bare answer comes off; quotes inside
+// the text stay.
+func TestUnwrapCleaned(t *testing.T) {
+	for in, want := range map[string]string{
+		`"Run the tests."`: "Run the tests.",
+		"<transcript>\nRun the tests.\n</transcript>": "Run the tests.",
+		`Say "hello" to them.`:                        `Say "hello" to them.`,
+		`"Hello" and "bye"`:                           `"Hello" and "bye"`,
+	} {
+		if got := unwrapCleaned(in); got != want {
+			t.Errorf("unwrapCleaned(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

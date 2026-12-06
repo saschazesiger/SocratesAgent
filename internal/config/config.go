@@ -18,7 +18,14 @@ const (
 	// it, so it is named there and only borrowed here - two copies of a URL
 	// are two things to keep in step.
 	DefaultOpenRouterBaseURL = openrouter.DefaultBaseURL
-	DefaultTranscribeModel   = "google/gemini-2.5-flash"
+	// DefaultTranscribeModel hears the recording. A dedicated transcriber is
+	// faster than an audio capable chat model and takes the compressed audio
+	// the page sends; what it writes is cleaned up by DefaultCleanupModel.
+	DefaultTranscribeModel = "openai/gpt-transcribe"
+	// retiredTranscribeModel was the shipped transcription model until
+	// OpenRouter stopped serving it; a document that still names it is moved
+	// to DefaultTranscribeModel (revision 3).
+	retiredTranscribeModel = "google/gemini-2.5-flash"
 
 	// DefaultAssistModel is the model of every call that reads text and
 	// writes text: a session's name, its Status and the verdict on a chat's
@@ -28,14 +35,19 @@ const (
 	DefaultTitleModel  = DefaultAssistModel
 	DefaultStatusModel = DefaultAssistModel
 	DefaultHomeModel   = DefaultAssistModel
+	// DefaultCleanupModel turns a raw transcript into the text that was meant:
+	// fillers out, self-corrections applied, punctuation and the words of the
+	// vocabulary spelled right. It reads text, so it is the assist model too.
+	DefaultCleanupModel = DefaultAssistModel
 
 	// AssistModelsRev is the revision of the shipped model settings. A
 	// settings document saved under an older one is brought up to it once
 	// (Normalize): revision 1 moved every text call to DefaultAssistModel,
 	// models picked by hand before that included; revision 2 turned the
-	// turn outcomes on. A fresh installation starts at the current
-	// revision, with them on by default.
-	AssistModelsRev = 2
+	// turn outcomes on; revision 3 turned the cleanup of dictation on and
+	// moved the retired transcription model to the current one. A fresh
+	// installation starts at the current revision, with all of it on.
+	AssistModelsRev = 3
 )
 
 // Settings is the full configuration document.
@@ -103,7 +115,10 @@ type OpenRouterSettings struct {
 	// carry one.
 	BaseURL         string `json:"base_url"`
 	TranscribeModel string `json:"transcribe_model"`
-	TitleModel      string `json:"title_model"`
+	// CleanupModel rewrites a transcript into the text the person meant to
+	// type, when VoiceSettings.Cleanup is on.
+	CleanupModel string `json:"cleanup_model"`
+	TitleModel   string `json:"title_model"`
 	// StatusModel says what a session is doing, from a chat's journal or a
 	// Shell's screen. Nothing in the app
 	// validates the id: there is no catalogue endpoint left, so it is free
@@ -185,6 +200,18 @@ type VoiceSettings struct {
 	// does the transcribing. A dedicated transcription model is given the
 	// language instead, which is what it understands.
 	STTPrompt string `json:"stt_prompt"`
+
+	// Cleanup has every transcript rewritten by OpenRouterSettings.CleanupModel
+	// before it reaches the page: filler words and stutters out, a
+	// self-correction ("no wait, ...") applied, punctuation fixed and the
+	// vocabulary spelled as written. On by default; when the cleanup fails or
+	// is slow, the raw transcript is used.
+	Cleanup bool `json:"cleanup"`
+
+	// Vocabulary is the person's own words - names, projects, terms - one per
+	// line or separated by commas. The transcriber is given them as a hint and
+	// the cleanup spells them exactly like this.
+	Vocabulary string `json:"vocabulary"`
 
 	// GoogleAPIKey is the credential for Google Cloud Text-to-Speech. It is
 	// stored and handed to the dashboard exactly like the OpenRouter key: the
@@ -323,6 +350,7 @@ func Default() Settings {
 			APIKey:          os.Getenv("OPENROUTER_API_KEY"),
 			BaseURL:         DefaultOpenRouterBaseURL,
 			TranscribeModel: DefaultTranscribeModel,
+			CleanupModel:    DefaultCleanupModel,
 			TitleModel:      DefaultTitleModel,
 			StatusModel:     DefaultStatusModel,
 			HomeModel:       DefaultHomeModel,
@@ -331,6 +359,7 @@ func Default() Settings {
 		Voice: VoiceSettings{
 			Language:      DefaultLanguage,
 			STTPrompt:     "Transcribe the spoken audio verbatim. Reply with the transcript only, no commentary, no quotes.",
+			Cleanup:       true,
 			GoogleAPIKey:  os.Getenv("GOOGLE_TTS_API_KEY"),
 			GoogleVoiceEN: googletts.DefaultVoiceEN,
 			GoogleVoiceDE: googletts.DefaultVoiceDE,
@@ -375,6 +404,12 @@ func (s *Settings) Normalize() {
 	if s.OpenRouter.ModelsRev < 2 {
 		s.OpenRouter.Outcomes = true
 	}
+	if s.OpenRouter.ModelsRev < 3 {
+		s.Voice.Cleanup = true
+		if strings.TrimSpace(s.OpenRouter.TranscribeModel) == retiredTranscribeModel {
+			s.OpenRouter.TranscribeModel = d.OpenRouter.TranscribeModel
+		}
+	}
 	s.OpenRouter.ModelsRev = AssistModelsRev
 	// There is no chat model left to fall back to: OpenRouter writes titles and
 	// nothing else, so an empty field takes the shipped title model.
@@ -392,6 +427,11 @@ func (s *Settings) Normalize() {
 	// key, so it may not need a model picked first.
 	if strings.TrimSpace(s.OpenRouter.HomeModel) == "" {
 		s.OpenRouter.HomeModel = d.OpenRouter.HomeModel
+	}
+	// And for the cleanup of a transcript: whether it runs is Voice.Cleanup,
+	// an empty model is a form that was never filled in.
+	if strings.TrimSpace(s.OpenRouter.CleanupModel) == "" {
+		s.OpenRouter.CleanupModel = d.OpenRouter.CleanupModel
 	}
 	if s.Chats.ParkAfterMinutes <= 0 {
 		s.Chats.ParkAfterMinutes = DefaultParkAfterMinutes

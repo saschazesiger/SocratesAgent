@@ -104,23 +104,28 @@ func TestTranscribeEndpointSendsTheLanguage(t *testing.T) {
 	defer server.Close()
 
 	client := New(server.URL, "key")
-	text, err := client.transcribeEndpoint(context.Background(), "whisper-1", []byte("audio"), "audio.wav", "de")
+	text, err := client.transcribeEndpoint(context.Background(), "whisper-1", []byte("audio"), "audio.wav", "de", "Socrates, Z-Dash")
 	if err != nil {
 		t.Fatalf("transcribe: %v", err)
 	}
 	if text != "hallo" {
 		t.Fatalf("text = %q", text)
 	}
-	if fields["language"] != "de" || fields["model"] != "whisper-1" {
+	if fields["language"] != "de" || fields["model"] != "whisper-1" || fields["prompt"] != "Socrates, Z-Dash" {
 		t.Fatalf("fields = %#v", fields)
 	}
 
 	// Automatic sends no language at all, so the endpoint detects it itself.
-	if _, err := client.transcribeEndpoint(context.Background(), "whisper-1", []byte("audio"), "audio.wav", ""); err != nil {
+	if _, err := client.transcribeEndpoint(context.Background(), "whisper-1", []byte("audio"), "audio.wav", "", ""); err != nil {
 		t.Fatalf("transcribe: %v", err)
 	}
 	if _, ok := fields["language"]; ok {
 		t.Fatalf("language was sent for automatic: %#v", fields)
+	}
+	// No vocabulary is no prompt: an empty one would still be text before the
+	// recording.
+	if _, ok := fields["prompt"]; ok {
+		t.Fatalf("a prompt was sent without a vocabulary: %#v", fields)
 	}
 }
 
