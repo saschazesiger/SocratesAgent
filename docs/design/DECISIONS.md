@@ -620,7 +620,7 @@ possible. What the tests found, and what changed:
   hostile input, every failing cleanup, a slow repository, a slow cleanup and dictations at once.
   `internal/server/dictation_live_test.go` is the live part, off without a key: a corpus of 47
   transcripts (names heard wrong, self-corrections, questions, prompt injection, English in German,
-  context that must not leak in, ordinary words that must stay; twelve held out of the prompt's
+  context that must not leak in, ordinary words that must stay; fifteen held out of the prompt's
   examples) run several times through the cleanup, and ten sentences spoken by Google TTS, encoded as
   the page encodes them, some under noise, sent through `/api/voice/transcribe`.
 - **Found and fixed by them:**
