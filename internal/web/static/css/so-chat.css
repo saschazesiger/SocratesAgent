@@ -350,10 +350,10 @@
 
 /* ── Background jobs ─────────────────────────────────────────────────── */
 
-/* At the foot of the chat, over the composer and as wide as it: the
-   subagents and workflows at work, a card each, over one line for the rest -
-   how many run and what the newest runs, one tap from the dialog that lists
-   them. */
+/* At the foot of the chat, over the composer and as wide as it: a fold
+   each for the subagents (whichever started them, a card each), the other
+   background jobs and what is scheduled, one line each until it is
+   opened. */
 .so-chat__bg {
   display: flex;
   flex-direction: column;
@@ -436,6 +436,7 @@
 
 /* What it does now lines up with the title, past the mark. */
 .so-agentcard__now,
+.so-agentcard__note,
 .so-agentcard__bar,
 .so-agentcard__runs,
 .so-agentcard__foot {
@@ -450,6 +451,20 @@
   display: block;
   color: var(--ds-text-2);
   font: var(--ds-font-body);
+}
+
+/* Why a subagent that no longer runs ended (a failure, a stop, its chat
+   gone), in place of what it does. */
+.so-agentcard__note {
+  margin-block: 0;
+  overflow-wrap: anywhere;
+  color: var(--ds-text-3);
+  font: var(--ds-font-meta);
+}
+
+/* How it ended stands where its watch stood. */
+.so-agentcard__end {
+  flex: none;
 }
 
 .so-agentcard__bar {
@@ -754,12 +769,6 @@
   color: var(--ds-text-3);
   font: var(--ds-font-meta);
   font-variant-numeric: tabular-nums;
-}
-
-/* A subagent that runs has its Stop beside the row that opens its chat. */
-.so-sub__stop {
-  flex: none;
-  padding-inline-end: var(--ds-space-3);
 }
 
 .so-job--others .so-job__icon {

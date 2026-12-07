@@ -33,7 +33,7 @@ async function until(fn, timeout = 30000) {
 }
 
 const logText = (page) => page.$eval('#chat .so-chat__log', (n) => n.innerText).catch(() => '');
-const foldText = (page) => page.$eval('#chat .so-footfold[data-kind="recurring"]', (n) => n.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
+const foldText = (page) => page.$eval('#chat .so-footfold[data-kind="scheduled"]', (n) => n.innerText.replace(/\s+/g, ' ').trim()).catch(() => '');
 
 export async function tasks() {
   const s = await start({ viewport: { width: 1280, height: 860 }, env: FAKE_AGENT });
@@ -54,7 +54,7 @@ export async function tasks() {
       null, { timeout: 20000 }).then(() => true, () => false);
     ok(made, 'the agent makes the task with its tool', (await logText(page)).slice(-200));
 
-    const fold = await page.waitForSelector('#chat .so-footfold[data-kind="recurring"]', { timeout: 15000 }).then(() => true, () => false);
+    const fold = await page.waitForSelector('#chat .so-footfold[data-kind="scheduled"]', { timeout: 15000 }).then(() => true, () => false);
     ok(fold, 'the chat shows its task in a fold over the composer', await foldText(page));
 
     // The first run starts at once; its update comes as the task's card.
@@ -106,18 +106,41 @@ export async function tasks() {
     }, chat, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
     ok(/Recurring task “Qwen watch” · next in/.test(homeCard), 'Home shows the chat with the recurring mark and its next run', homeCard);
     await shot(page, 'tasks-home');
+
+    // While its task goes on the chat always wears the task's mark: at work
+    // (the ring turns, the corner keeps the mark), and filed done.
+    const badgeOf = (id) => page.evaluate((chatId) => {
+      const mark = document.querySelector(`#sessionList .so-row[data-id="${chatId}"] .so-mark`);
+      const badge = mark && mark.querySelector('.so-mark__badge');
+      return { ring: mark ? mark.dataset.ring || '' : '', kind: badge ? badge.dataset.kind : '' };
+    }, id);
+    await tell(s, chat, '/sleep 4');
+    const busy = await until(async () => {
+      const b = await badgeOf(chat);
+      return b.ring === 'busy' ? b : null;
+    }, 15000);
+    ok(!!busy && busy.kind === 'recurring', 'at work, the chat’s row turns its ring and keeps the recurring mark', JSON.stringify(busy));
+    await until(async () => ((await badgeOf(chat)).ring === '' ? true : null), 20000);
+    const filed = await s.context.request.post(s.url + '/api/sessions/' + encodeURIComponent(chat) + '/file', { data: { status: 'done' } });
+    const doneMark = await until(async () => {
+      const b = await badgeOf(chat);
+      const status = await page.$eval(`#sessionList .so-row[data-id="${chat}"]`, (n) => n.dataset.status).catch(() => '');
+      return status === 'done' ? { ...b, status } : null;
+    }, 15000);
+    ok(filed.ok() && !!doneMark && doneMark.kind === 'recurring', 'filed done, it still wears the recurring mark', JSON.stringify(doneMark));
+    await s.context.request.post(s.url + '/api/sessions/' + encodeURIComponent(chat) + '/file', { data: { status: 'in_progress' } });
     await page.click(`#sessionList .so-row[data-id="${chat}"] .so-row__open`).catch(async () => {
       await page.evaluate((id) => { location.hash = '#' + id; }, chat);
     });
-    await page.waitForSelector('#chat:not([hidden]) .so-footfold[data-kind="recurring"]', { timeout: 15000 });
+    await page.waitForSelector('#chat:not([hidden]) .so-footfold[data-kind="scheduled"]', { timeout: 15000 });
 
     // The fold, opened, lists the task; its row opens the task.
-    await page.click('#chat .so-footfold[data-kind="recurring"] > summary');
-    await page.waitForSelector('#chat .so-footfold[data-kind="recurring"] [data-action="task"]', { timeout: 10000 });
+    await page.click('#chat .so-footfold[data-kind="scheduled"] > summary');
+    await page.waitForSelector('#chat .so-footfold[data-kind="scheduled"] [data-action="task"]', { timeout: 10000 });
     const row = await foldText(page);
-    ok(/Qwen watch/.test(row) && /Every 6 hours/.test(row) && /1 run/.test(row) && /1 update/.test(row) && /Next in/.test(row),
-      'opened, the fold says how often it runs, its runs and updates, and when it runs next', row);
-    await page.click('#chat .so-footfold[data-kind="recurring"] [data-action="task"]');
+    ok(/1 scheduled job/.test(row) && /Qwen watch/.test(row) && /Every 6 hours/.test(row) && /1 run/.test(row) && /1 update/.test(row) && /Next in/.test(row),
+      'opened, the scheduled jobs’ fold says how often it runs, its runs and updates, and when it runs next', row);
+    await page.click('#chat .so-footfold[data-kind="scheduled"] [data-action="task"]');
     await page.waitForSelector('.so-task-dialog[open] .so-task', { timeout: 10000 });
     const dialog = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ').trim());
     ok(/Description/.test(dialog) && /Check whether Qwen 4 is out/.test(dialog) && /Last updates/.test(dialog) && /Run 1/.test(dialog) && /Completed/.test(dialog) && /Ends .* in (29|30) days/.test(dialog),
@@ -196,15 +219,15 @@ export async function tasks() {
 
     // Back in the chat, Delete takes the task and its runs.
     await page.evaluate((id) => { location.hash = '#' + id; }, chat);
-    await page.waitForSelector('#chat .so-footfold[data-kind="recurring"]', { timeout: 15000 });
+    await page.waitForSelector('#chat .so-footfold[data-kind="scheduled"]', { timeout: 15000 });
     await shot(page, 'tasks-chat');
-    if (!(await page.$('#chat .so-footfold[data-kind="recurring"][open]'))) await page.click('#chat .so-footfold[data-kind="recurring"] > summary');
-    await page.click('#chat .so-footfold[data-kind="recurring"] [data-action="task"]');
+    if (!(await page.$('#chat .so-footfold[data-kind="scheduled"][open]'))) await page.click('#chat .so-footfold[data-kind="scheduled"] > summary');
+    await page.click('#chat .so-footfold[data-kind="scheduled"] [data-action="task"]');
     await page.waitForSelector('.so-task-dialog[open] .so-task', { timeout: 10000 });
     await page.click('.so-task-dialog [data-task-act="delete"]');
     await page.waitForSelector('.ds-dialog[open] [data-ds-accept], .ds-dialog[open] .ds-btn--filled', { timeout: 10000 });
     await page.click('.ds-dialog[open] [data-ds-accept], .ds-dialog[open] .ds-btn--filled');
-    const gone = await page.waitForFunction(() => !document.querySelector('#chat .so-footfold[data-kind="recurring"]'), null, { timeout: 15000 })
+    const gone = await page.waitForFunction(() => !document.querySelector('#chat .so-footfold[data-kind="scheduled"]'), null, { timeout: 15000 })
       .then(() => true, () => false);
     const left = await tasksOf(s, chat);
     const runRow = await s.context.request.get(s.url + '/api/sessions/' + encodeURIComponent(run));

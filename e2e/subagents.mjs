@@ -51,7 +51,7 @@ const textOf = (page, sel, timeout = 30000) => page.waitForFunction((q) => {
 async function openFold(page) {
   await page.waitForSelector(FOLD, { timeout: 15000 });
   if (!(await page.$(FOLD + '[open]'))) await page.click(FOLD + ' > summary');
-  await page.waitForSelector(FOLD + ' .so-job', { timeout: 10000 });
+  await page.waitForSelector(FOLD + ' .so-agentcard', { timeout: 10000 });
 }
 
 async function openChat(page, id) {
@@ -87,13 +87,19 @@ export async function subagents() {
     const shut = await page.waitForFunction((q) => {
       const n = document.querySelector(q);
       const text = n ? n.innerText.replace(/\s+/g, ' ').trim() : '';
-      return /Plan the API · Running/.test(text) ? text : null;
+      return /^Plan the API · \S/.test(text) ? text : null;
     }, FOLD, { timeout: 20000 }).then((h) => h.jsonValue(), () => '');
-    ok(!!shut, 'the chat shows its subagent in a fold over the composer, running', shut || await foldText(page));
+    ok(!!shut, 'the chat shows its subagent in a fold over the composer, with what it does', shut || await foldText(page));
     await openFold(page);
     const row = await foldText(page);
-    ok(/1 subagent/.test(row) && /Plan the API/.test(row) && /Scripted agent · Fake small/.test(row) && /Running for/.test(row) && !!(await page.$(FOLD + ' [data-action="subagent-stop"]')),
-      'opened, its row says what it is, that it runs, and offers Stop', row);
+    const card = await page.$eval(FOLD + ' .so-agentcard[data-source="socrates"]', (n) => ({
+      state: n.dataset.state, watch: (n.querySelector('.so-agentcard__state') || {}).textContent || '',
+      now: (n.querySelector('.so-agentcard__what') || {}).textContent || '', stop: !!n.querySelector('[data-action="subagent-stop"]'),
+      same: n.classList.contains('ds-card') && !!n.querySelector('.so-agentcard__kind'),
+    })).catch(() => null);
+    ok(/1 subagent/.test(row) && /Plan the API/.test(row) && /Scripted agent · Fake small/.test(row) && !!card && card.state === 'running'
+      && /\d:\d\d/.test(card.watch) && !!card.now && card.stop && card.same,
+      'opened, it is the same card as the agent’s own subagents: what it is, what it does now, its watch, and Stop', JSON.stringify({ row, card }));
 
     // It is no row in the sidebar.
     const listedChild = await page.$(`#sessionList .so-row[data-id="${first.child}"]`);
@@ -128,10 +134,10 @@ export async function subagents() {
       'the subagent’s title opens its chat, and its Markdown report is folded with Show more', JSON.stringify(shape));
     await openFold(page);
     const done = await page.waitForFunction((q) => {
-      const n = document.querySelector(q + ' .so-sub[data-state="done"]');
+      const n = document.querySelector(q + ' .so-agentcard[data-state="done"]');
       return n ? n.innerText.replace(/\s+/g, ' ').trim() : null;
     }, FOLD, { timeout: 20000 }).then((h) => h.jsonValue(), () => '');
-    ok(/Done/.test(done) && !(await page.$(FOLD + ' [data-action="subagent-stop"]')), 'its row says it is done, without Stop', done || await foldText(page));
+    ok(/Done/.test(done) && !(await page.$(FOLD + ' [data-action="subagent-stop"]')), 'its card says it is done, without Stop', done || await foldText(page));
     const answered = await page.waitForFunction(() => /you said: ## Plan for the API/.test(document.querySelector('#chat .so-chat__log')?.innerText || ''),
       null, { timeout: 30000 }).then(() => true, () => false);
     ok(answered, 'the chat’s agent takes the report up');
@@ -147,7 +153,7 @@ export async function subagents() {
     const two = await page.waitForFunction((q) => {
       const n = document.querySelector(q);
       const text = n ? n.innerText.replace(/\s+/g, ' ').trim() : '';
-      return /2 subagents/.test(text) && /Long audit/.test(text) && /Running for/.test(text) ? text : null;
+      return /2 subagents/.test(text) && /Long audit/.test(text) && !!n.querySelector('.so-agentcard[data-state="running"] .so-agentcard__state') ? text : null;
     }, FOLD, { timeout: 20000 }).then((h) => h.jsonValue(), () => '');
     ok(!!two, 'the fold lists both', two || await foldText(page));
 
@@ -185,8 +191,8 @@ export async function subagents() {
     const rowStopped = await page.waitForFunction((q) => {
       const n = document.querySelector(q);
       return n ? n.innerText.replace(/\s+/g, ' ').trim() : null;
-    }, `${FOLD} .so-sub[data-state="stopped"]`, { timeout: 20000 }).then((h) => h.jsonValue(), () => '');
-    ok(/Long audit/.test(rowStopped) && /Stopped/.test(rowStopped) && /The person stopped it/.test(rowStopped), 'its row says it was stopped, and why', rowStopped);
+    }, `${FOLD} .so-agentcard[data-state="stopped"]`, { timeout: 20000 }).then((h) => h.jsonValue(), () => '');
+    ok(/Long audit/.test(rowStopped) && /Stopped/.test(rowStopped) && /The person stopped it/.test(rowStopped), 'its card says it was stopped, and why', rowStopped);
     const word = await page.waitForFunction(() => {
       const all = [...document.querySelectorAll('#chat .so-msg[data-sub="report"]')].map((n) => n.innerText.replace(/\s+/g, ' ').trim());
       return all.find((t) => /^Subagent Long audit stopped/.test(t)) || null;

@@ -17,7 +17,7 @@ reusing as much as there is, and reliable for a long time.
 | Where it is stored | A JSON document per task in the kv table (`task:<id>`, `store.Task`), like a board: no schema version raised, so a rollback to an older build loses nothing it knew; in every backup |
 | Interval | 5 minutes to 30 days, written as "30m", "6h", "1d", "1h30m", "2 days" or minutes |
 | End date (third round) | No task runs for ever: every task ends by itself, **30 days** after it was made unless the agent gave it another end (`ends`: a span from now such as "2w", or a day, "2026-12-31", at most a year). The agent sets it when the person says how long ("for the next two weeks"). On that day the clock ends the task (`expired`, after a run going on) and tells its chat; a new end runs it again - the person's **Extend**, or the agent's `ends` when the person wants it to go on. A task of the first builds is given 30 days from when it was made, a day at least |
-| The chat's mark (third round) | A chat at rest whose task runs on is not done: in the sidebar and on Home it wears the task's mark (`repeat`, blue) instead of the done check, its line says the task and when it runs next ("Recurring task “Qwen watch” · next in 5 h", "running now"), and Home counts it under **Background tasks**. A verdict that asks something of the person (work left, a question, stuck) still wins; a paused task is no work going on |
+| The chat's mark (third round; 2026-12-07) | A chat whose task runs on (active, or a run going) always wears the task's mark (`repeat`, blue) in the sidebar and on Home, whatever else it is: at work (the ring turns beside it), at rest, filed done, or with a verdict - asked for by the owner on 2026-12-07 ("whenever a recurring job runs, the chat should always wear the recurring icon, not another one such as done"). Only the limit a chat stopped at goes before it, which the chat itself waits on. Its line says the task and when it runs next ("Recurring task “Qwen watch” · next in 5 h", "running now") while the chat neither works nor asks, and Home counts it under **Background tasks** while it is at rest. A paused task is no work going on |
 | Model (2026-11-30, second round) | The agent chooses it: the tool lists the models of the chat's agent (the person's favourites first, then what the CLI reported: id, name, what it is for, its efforts) and says to take the one the person names ("Sonnet"), else the one that suits the job best. The server takes a model by its id or its name (or a word only one model has, or a full id whose words contain exactly one listed id: `claude-haiku-5-5` is `haiku`), with an effort it offers, and refuses another with the list. A harness that lists no models (Codex) takes any id |
 | Description and the rest | The task's description is its instructions: what every run does. The agent writes it; the person edits it, the title, how often, the model and the effort in the task's dialog (**Edit**), checked as the tool's are. A run going on keeps what it started with |
 
@@ -83,10 +83,13 @@ ScheduleWakeup, /loop), which die with the CLI.
 
 ## The page
 
-- **The parent chat** shows its tasks in a fold over the composer (`chatparts.js` `recurringFold`, kind
-  `recurring`, beside the background jobs and the agent's own schedules): shut, the task and how it stands
-  ("Next in 5 h", "Running now", "Paused", "Done", "Ended"); opened, a row each that opens the task, with
-  how often, its runs and updates and the day it ends. A task that ended stays there for three days.
+- **The parent chat** shows its tasks in the fold of what is scheduled, over the composer (`chatparts.js`
+  `scheduledFold`, kind `scheduled`), in one list with what the agent scheduled itself (its wakeups and cron
+  jobs, `schedules`, AGENT-HOST.md): the person sees one kind of thing, whichever keeps it. Shut, the one and
+  how it stands ("Qwen watch · Next in 5 h", "Running now", "Paused", "Done", "Ended"), or how many and which
+  comes next; opened, a row each alike - what it is about, how often and when, how it stands - soonest first.
+  A task's row opens the task, with how often, its runs and updates and the day it ends. A task that ended
+  stays there for three days.
 - **The task, opened** (`js/tasks.js`): its facts (how it stands, how often, model and effort, runs and
   updates, the day it ends, the reason it ended or paused, its folder), its description, its last updates and
   its runs - a run whose chat is still there opens it - with **Edit**, **Run now**, **Pause** / **Resume**,

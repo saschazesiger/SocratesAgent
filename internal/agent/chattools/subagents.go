@@ -182,7 +182,9 @@ func SubagentGuidance(prefix string, harnesses []SubagentHarness) string {
 	return "Subagents on any agent: " + prefix + StartSubagent + " starts a fresh agent for one job, on any agent and " +
 		"model Socrates has (" + harnessWords(harnesses) + "), also on another agent than yours. When the person asks " +
 		"for a subagent on another agent or model (\"a Codex subagent with gpt-6.2-sol\", \"use the best Claude model " +
-		"for this\"), use it, never pretend with your own. Look a model the person names loosely up with " + prefix +
+		"for this\"), use it, never pretend with your own. Your own subagent tool, if you have one, is for quick " +
+		"work on your own agent; " + prefix + StartSubagent + " for another agent or model, and for long work that " +
+		"must outlive a restart. The person sees both alike. Look a model the person names loosely up with " + prefix +
 		ListModels + " and choose it yourself. A subagent works in your folder and knows only its prompt. Its report " +
 		"reaches you once: call " + prefix + WaitSubagents + " when you need it now; else go on or end your turn, and it " +
 		"arrives as a message - never poll with sleeps. " + prefix + MessageSub + " sends it a follow-up, " + prefix +

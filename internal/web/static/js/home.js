@@ -177,7 +177,7 @@ function restsOn(ctx, session, act) {
   if (limitOf(ctx.digestOf ? ctx.digestOf(session.id) : null)) return '';
   const kind = outcomeMark(ctx.outcomeOf ? ctx.outcomeOf(session) : null);
   if (kind && kind !== 'complete') return '';
-  return subagentsOf(session) ? 'subagents' : recurringOf(session) ? 'recurring' : '';
+  return recurringOf(session) ? 'recurring' : subagentsOf(session) ? 'subagents' : '';
 }
 
 // restLine is what a chat at rest stands for, in one line (restsOn).
@@ -683,9 +683,10 @@ export function mountHome(ctx) {
     const limit = live && !busy && !asking ? limitOf(digest) : null;
     const verdict = outcomeMark(outcome);
     // Work handed to subagents or a recurring task goes on: their mark, not
-    // the done check.
+    // the done check. A recurring task's always, as in the sidebar
+    // (session.js rowHtml): only the limit goes before it.
     const rest = live && !busy && !asking && !tasks && !judging ? restsOn(ctx, session, act) : '';
-    const badge = limit ? 'limited' : rest || (tasks || judging ? 'tasks' : verdict);
+    const badge = limit ? 'limited' : recurringOf(session) ? 'recurring' : rest || (tasks || judging ? 'tasks' : verdict);
     const ring = asking ? 'waiting' : busy ? 'busy' : '';
     let mark = agentMarkHtml(session.harness, 24);
     if (done) mark = mark.replace('class="so-agent', 'class="so-agent so-agent--quiet');

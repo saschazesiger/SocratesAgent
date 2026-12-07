@@ -31,7 +31,7 @@ import { ChatStream, POLL_EVERY } from './chatstream.js';
 import { loadChat, saveChat } from './chatcache.js';
 import {
   assistantMessage, userMessage, lineHtml, askCard, answerLine, todoList, todoItems, renewsIn, seconds, outboxState,
-  backgroundJobs, jobsList, jobDetail, agentsFold, jobsFold, schedulesFold, recurringFold, subagentsFold, clock, infoButton, tickLive,
+  backgroundJobs, jobsList, jobDetail, subagentItems, subagentsFold, jobsFold, scheduledFold, clock, infoButton, tickLive,
   peerMessage,
   socratesMessage,
 } from './chatparts.js';
@@ -1007,42 +1007,48 @@ export function mountChat(ctx) {
   }
 
   // drawJobs is what runs in the background, at the foot of the chat over
-  // the composer, where the eye is while it waits: folds built alike
-  // (chatparts.js footFold) - the workflows, the agent's own subagents, the
-  // subagents it started on any agent through Socrates (start_subagent, the
-  // row's `subagents`), and the other background jobs (a shell, a monitor,
-  // what the agent only counts) - each
-  // one quiet line of what it is doing until it is opened, then its cards
-  // or its rows - and, under them, what the agent will start a turn for by
-  // itself later (a wakeup, a cron job). Nothing while nothing runs.
+  // the composer, where the eye is while it waits: three folds built alike
+  // (chatparts.js footFold), each for one kind of work, whichever keeps it -
+  // the subagents (the agent's own, its workflows, and those it started on
+  // any agent through Socrates: one card each), the other background jobs (a
+  // shell, a monitor, what the agent only counts), and what will start work
+  // by itself later (the agent's wakeups and cron jobs, and the recurring
+  // tasks it handed to Socrates) - each one quiet line of what it is doing
+  // until it is opened, then its cards or its rows. Nothing while nothing
+  // runs.
   function drawJobs() {
     const { jobs, others } = backgroundJobs(chat);
-    const agents = jobs.filter((job) => job.kind && chat.parts.get(job.id));
-    const rest = jobs.filter((job) => !agents.includes(job));
+    const rest = jobs.filter((job) => !job.kind);
     const schedules = chat.schedules || [];
     // A task that ended stays in the fold for three days, to be read.
     const recurring = ((session && session.recurring) || []).filter((t) => t.state === 'active' || t.state === 'paused' || t.run
       || !t.ended_at || Date.now() - t.ended_at < TASK_ENDED_SHOWN);
-    // A subagent shows while it runs, and for an hour after it ended.
-    const subs = ((session && session.subagents) || []).filter((a) => a.state === 'running'
-      || !a.ended_at || Date.now() - a.ended_at < SUB_ENDED_SHOWN);
-    for (const id of stoppingSubs) if (!subs.some((a) => a.id === id && a.state === 'running')) stoppingSubs.delete(id);
-    jobsSlot.hidden = !rest.length && !others && !agents.length && !schedules.length && !recurring.length && !subs.length;
+    const items = subagentsNow();
+    for (const id of stoppingSubs) if (!items.some((item) => item.source === 'socrates' && item.id === id && item.state === 'running')) stoppingSubs.delete(id);
+    jobsSlot.hidden = !rest.length && !others && !items.length && !schedules.length && !recurring.length;
     if (jobsSlot.hidden) { morph(jobsSlot, ''); return; }
     const now = Date.now();
-    const parts = (kind) => agents.filter((job) => job.kind === kind).map((job) => chat.parts.get(job.id));
-    const fold = (kind) => {
-      const list = parts(kind);
-      const key = kind === 'workflow' ? 'workflows' : 'agents';
-      return list.length ? agentsFold(list, kind, { open: view.isOpen('foot:' + key, false), now }) : '';
-    };
+    const helpers = items.length ? subagentsFold(items, { open: view.isOpen('foot:subagents', false), now, stopping: stoppingAny() }) : '';
     const background = rest.length || others ? jobsFold(rest, others, { open: view.isOpen('foot:jobs', false), now }) : '';
-    const scheduled = schedules.length ? schedulesFold(schedules, { open: view.isOpen('foot:scheduled', false), now }) : '';
-    const tasks = recurring.length ? recurringFold(recurring, { open: view.isOpen('foot:recurring', false), now }) : '';
-    const helpers = subs.length ? subagentsFold(subs, {
-      open: view.isOpen('foot:subagents', false), now, stopping: stoppingSubs, modelName: view.modelName, harnessLabel: view.harnessLabel,
-    }) : '';
-    morph(jobsSlot, html`${fold('workflow')}${fold('agent')}${helpers}${background}${scheduled}${tasks}`, wheelHooks);
+    const scheduled = schedules.length || recurring.length
+      ? scheduledFold(schedules, recurring, { open: view.isOpen('foot:scheduled', false), now }) : '';
+    morph(jobsSlot, html`${helpers}${background}${scheduled}`, wheelHooks);
+  }
+
+  // subagentsNow is every subagent of the chat on screen, whichever started
+  // it (chatparts.js subagentItems): one that ended stays for an hour.
+  function subagentsNow() {
+    if (!chat) return [];
+    return subagentItems(chat, (session && session.subagents) || [], {
+      shownFor: SUB_ENDED_SHOWN, harness: session ? session.harness : '', digestOf: ctx.digestOf || null,
+      harnessLabel: view.harnessLabel, modelName: view.modelName,
+    });
+  }
+
+  // stoppingAny is the ids asked to stop, of the agent's own jobs and of
+  // the subagents started through Socrates.
+  function stoppingAny() {
+    return new Set([...stoppingJobs, ...stoppingSubs]);
   }
 
   // drawSchedule is the scheduled start of a chat that has not started: a
@@ -1253,7 +1259,7 @@ export function mountChat(ctx) {
       if (picked && !part) picked = '';
       morph(body, part
         ? jobDetail(part, view, { running: listed.jobs.some((job) => job.id === picked), stopping: stoppingJobs })
-        : jobsList(listed, { chat, stopping: stoppingJobs }), wheelHooks);
+        : jobsList(listed, { items: subagentsNow(), stopping: stoppingAny() }), wheelHooks);
     };
     const pick = (id) => {
       const was = picked;
@@ -1269,6 +1275,11 @@ export function mountChat(ctx) {
       if (event.target.closest('[data-job-back]')) { pick(''); return; }
       const stop = event.target.closest('[data-job-stop]');
       if (stop) { stopJob(stop, stop.dataset.jobStop); return; }
+      // A subagent started through Socrates: Stop, or its card, which
+      // opens its chat in place of the dialog.
+      const subStop = event.target.closest('[data-action="subagent-stop"]');
+      if (subStop) { stopSubagent(subStop, subStop.dataset.subagent || ''); draw(); return; }
+      if (event.target.closest('[data-sub-open]')) { DS.overlay.close(dialog); return; }
       const reveal = event.target.closest('[data-job-reveal]');
       if (reveal) {
         const id = reveal.dataset.jobReveal;
@@ -1672,6 +1683,9 @@ export function mountChat(ctx) {
         break;
       case 'subagent-stop':
         stopSubagent(target, target.dataset.subagent || '');
+        break;
+      case 'job-stop':
+        stopJob(target, target.dataset.jobStop || '');
         break;
       case 'send-now':
         sendNow();

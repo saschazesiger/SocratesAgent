@@ -1552,26 +1552,25 @@ export function backgroundJobs(chat) {
 }
 
 /**
- * jobsList is the background jobs dialog's body: the subagents and
- * workflows first, each a card of its own (agentCard), then a row a job -
- * its tool's mark, its name, what it runs, and how long it has run - each a
- * button that opens the job (jobDetail), and a quiet row for what the agent
- * counts without a part to show. `chat` has the agents' parts; `stopping`
- * the task ids asked to stop.
+ * jobsList is the background jobs dialog's body: the subagents - the
+ * agent's own and those it started through Socrates, and the workflows -
+ * first, each a card of its own (agentCard, from subagentItems), then a row
+ * a job - its tool's mark, its name, what it runs, and how long it has run -
+ * each a button that opens the job (jobDetail), and a quiet row for what the
+ * agent counts without a part to show. `stopping` is the ids asked to stop.
  */
-export function jobsList({ jobs, others }, { chat = null, stopping = null, now = Date.now() } = {}) {
-  if (!jobs.length && !others) {
+export function jobsList({ jobs, others }, { items = [], stopping = null, now = Date.now() } = {}) {
+  const rest = jobs.filter((job) => !job.kind);
+  if (!rest.length && !others && !items.length) {
     return html`<div class="ds-empty so-jobs__empty"><span class="ds-empty__disc" aria-hidden="true">${raw(icon('background', 24))}</span><p class="ds-empty__title">Nothing in the background</p><p class="ds-empty__text">What the agent sends to the background shows here while it runs.</p></div>`;
   }
-  const agents = chat ? jobs.filter((job) => job.kind && chat.parts.get(job.id)) : [];
-  const rest = jobs.filter((job) => !agents.includes(job));
-  const cards = agents.length
-    ? html`<section class="so-jobs__group" data-ds-key="agents"><h3 class="so-jobs__heading">${agents.length === 1 ? (agents[0].kind === 'workflow' ? 'Workflow' : 'Agent') : 'Agents and workflows'}</h3><div class="so-agentcards so-agentcards--list">${
-      agents.map((job) => agentCard(chat.parts.get(job.id), { full: true, stopping, now }))
+  const cards = items.length
+    ? html`<section class="so-jobs__group" data-ds-key="agents"><h3 class="so-jobs__heading">${subagentsCounted(items)}</h3><div class="so-agentcards so-agentcards--list">${
+      items.map((item) => agentCard(item, { full: true, stopping, now }))
     }</div></section>`
     : '';
   if (!rest.length && !others) return html`<div class="so-jobs__body-in">${cards}</div>`;
-  const heading = agents.length ? html`<h3 class="so-jobs__heading">${rest.length + others === 1 ? 'Other job' : 'Other jobs'}</h3>` : '';
+  const heading = items.length ? html`<h3 class="so-jobs__heading">${count(rest.length + others, 'background job', 'background jobs')}</h3>` : '';
   return html`<div class="so-jobs__body-in">${cards}<section class="so-jobs__group" data-ds-key="jobs">${heading}${jobsRows(rest, others, now)}</section></div>`;
 }
 
@@ -1592,9 +1591,8 @@ function jobsRows(jobs, others, now, { foot = false } = {}) {
 }
 
 // agentFacts is what a subagent's or a workflow's card and its opened job
-// say about it beside its call: its title (what it was sent to do), its
-// kind with its type or name, its model, what it is doing now, how far a
-// workflow has come, and what it has used.
+// say about it beside its call: its title (what it was sent to do), what it
+// is doing now, how far a workflow has come, and what it has used.
 function agentFacts(part, tool = toolOf(part)) {
   const c = tool.content;
   const a = tool.agent;
@@ -1604,12 +1602,8 @@ function agentFacts(part, tool = toolOf(part)) {
   const line = (value) => String(value || '').split('\n')[0].trim();
   const title = line((a && (a.description || a.label)) || (wf && (wf.description || wf.name)) || input.description || c.title
     || tool.summary || c.name) || tool.name;
-  const type = line(kind === 'workflow' ? wf && wf.name : (a && a.type) || input.subagent_type || (typeof c.agent === 'string' ? c.agent : '') || c.name);
-  const model = line((a && a.model) || c.model);
-  const effort = line(c.effort);
   const out = {
-    kind, title, glyph: kind === 'workflow' ? 'apps' : 'users',
-    label: [kind === 'workflow' ? 'Workflow' : 'Subagent', type !== title ? type : '', model, effort].filter(Boolean),
+    kind, title,
     doing: '', last: line(a && a.last_tool), calls: Number(a && a.tool_uses) || 0,
     tokens: Number((a && a.tokens) || (wf && wf.tokens)) || 0,
     share: -1, done: 0, total: 0, phase: '', running: [],
@@ -1673,43 +1667,60 @@ function liveWords(words, className, shimmer = true) {
 }
 
 /**
- * agentCard is a subagent or a workflow that runs beside the chat: a quiet
- * card of its own. Its head says what it was sent to do, with a small mark
- * of its kind and how long it has run (a watch tickLive moves); under it,
- * what it is doing right now, rolling to the next thing it does under the
- * white wave (as the answer's live line does); a workflow's agents done of
- * all, on a thin bar with the phase it is in; and one quiet line of what it
- * is (kind, type, model) and what it has used. The whole card opens its job
- * (data-job; at the chat's foot also data-action "job"). `full` is the
- * dialog's: a workflow's running agents by name with what each does, the
- * last tool, when it started, and Stop.
+ * agentCard is a subagent or a workflow of the chat (an item of
+ * subagentItems, whichever started it): a quiet card of its own. Its head
+ * says what it was sent to do, with a small mark of its kind, and how long
+ * it has run (a watch tickLive moves) or, once it ended, how it ended; under
+ * it, what it is doing right now, rolling to the next thing it does under
+ * the white wave (as the answer's live line does), or why it ended; a
+ * workflow's agents done of all, on a thin bar with the phase it is in; and
+ * one quiet line of what it is (its agent, model, type) and what it has
+ * used, with Stop while it runs. The whole card opens it: the agent's own
+ * opens its job (data-job; at the chat's foot also data-action "job"), one
+ * started through Socrates its chat. `full` is the dialog's: a workflow's
+ * running agents by name with what each does, the last tool and when it
+ * started.
  */
-export function agentCard(part, { full = false, foot = false, stopping = null, now = Date.now() } = {}) {
-  const tool = toolOf(part);
-  const facts = agentFacts(part, tool);
-  const c = tool.content;
-  const task = c.task && typeof c.task === 'object' ? c.task : null;
-  const taskId = (tool.workflow && tool.workflow.task_id) || (tool.agent && tool.agent.id) || (task && task.id) || '';
-  const since = part.at || 0;
+export function agentCard(item, { full = false, foot = false, stopping = null, now = Date.now() } = {}) {
+  const live = item.state === 'running';
+  const facts = item.facts;
   // A workflow's one agent at work is what it does now - unless the card
   // names its agents at work anyway (full): then it says how many.
-  const many = facts.running.length;
-  const doing = facts.doing || (full && many ? many + (many === 1 ? ' agent at work' : ' agents at work') : '')
+  const many = facts ? facts.running.length : 0;
+  const doing = item.doing || (full && many ? many + (many === 1 ? ' agent at work' : ' agents at work') : '')
     || (many === 1 ? facts.running[0].label : '') || 'Working';
-  const stats = agentStats(facts, part, { full });
-  const shown = full ? facts.running.slice(0, 4) : [];
-  const what = facts.kind === 'workflow' ? 'the workflow ' : 'the agent ';
-  return html`<div class="ds-card ds-card--interactive so-agentcard" data-ds-key="${'agent:' + part.id}" data-kind="${facts.kind}"><div class="so-agentcard__head"><span class="so-agentcard__icon" aria-hidden="true">${raw(icon(facts.glyph, 16))}</span><h3 class="ds-card__title so-agentcard__title"><button class="ds-card__action" type="button" data-job="${part.id}"${foot ? html` data-action="job"` : ''} aria-label="${'Show ' + what + facts.title}" data-tip="${facts.title}">${facts.title}</button></h3><span class="so-agentcard__state" role="timer" aria-label="Running for"${since ? html` data-since="${since}" data-format="watch"` : ''}>${since ? stopwatch(Math.max(0, now - since)) : ''}</span></div><span class="so-wheel so-agentcard__now">${liveWords(doing, 'so-agentcard__what')}</span>${
-    agentProgress(facts)
+  const stats = item.part ? agentStats(facts, item.part, { full }) : '';
+  const shown = full && live && facts ? facts.running.slice(0, 4) : [];
+  const what = item.kind === 'workflow' ? 'the workflow ' : 'the subagent ';
+  const busy = !!(stopping && stopping.has(item.stopId));
+  const [endWords, endTone] = SUB_END[item.state] || [String(item.state || ''), ''];
+  const action = item.source === 'socrates'
+    ? (item.child
+      ? html`<a class="ds-card__action" href="${'#' + item.child}" data-sub-open aria-label="${'Open the subagent ' + item.title}" data-tip="${item.title}">${item.title}</a>`
+      : html`<span>${item.title}</span>`)
+    : html`<button class="ds-card__action" type="button" data-job="${item.id}"${foot ? html` data-action="job"` : ''} aria-label="${'Show ' + what + item.title}" data-tip="${item.title}">${item.title}</button>`;
+  const state = live
+    ? html`<span class="so-agentcard__state" role="timer" aria-label="Running for"${item.since ? html` data-since="${item.since}" data-format="watch"` : ''}>${item.since ? stopwatch(Math.max(0, now - item.since)) : ''}</span>`
+    : html`<span class="${'ds-status ds-sm so-agentcard__end' + tone(endTone)}">${endWords}</span>`;
+  const stop = !live || !item.stopId ? ''
+    : item.source === 'socrates'
+      ? html`<button class="ds-btn ds-btn--text ds-sm so-agentcard__stop" type="button" data-action="subagent-stop" data-subagent="${item.stopId}" aria-label="${'Stop the subagent ' + item.title}"${busy ? html` aria-busy="true"` : ''}>${raw(icon('stop', 16))}<span>Stop</span></button>`
+      : html`<button class="ds-btn ds-btn--text ds-sm so-agentcard__stop" type="button" data-job-stop="${item.stopId}"${foot ? html` data-action="job-stop"` : ''} aria-label="${'Stop ' + what + item.title}"${busy ? html` aria-busy="true"` : ''}>${raw(icon('stop', 16))}<span>Stop</span></button>`;
+  const interactive = item.source !== 'socrates' || !!item.child;
+  return html`<div class="${'ds-card so-agentcard' + (interactive ? ' ds-card--interactive' : '')}" data-ds-key="${item.key}" data-kind="${item.kind}" data-source="${item.source}" data-state="${item.state}"${
+    item.source === 'socrates' ? html` data-sub="${item.id}"` : ''
+  }><div class="so-agentcard__head"><span class="so-agentcard__icon" aria-hidden="true">${raw(icon(item.glyph, 16))}</span><h3 class="ds-card__title so-agentcard__title">${action}</h3>${state}</div>${
+    live ? html`<span class="so-wheel so-agentcard__now">${liveWords(doing, 'so-agentcard__what')}</span>`
+      : item.note ? html`<p class="so-agentcard__note">${item.note}</p>` : ''
+  }${
+    live && facts ? agentProgress(facts) : ''
   }${
     shown.length ? html`<ul class="so-agentcard__runs">${shown.map((run) => html`<li data-ds-key="${run.id}"><span class="so-agentcard__run">${run.label}</span>${
       run.doing ? html`<span class="so-agentcard__run-doing">${run.doing}</span>` : ''
     }</li>`)}${facts.running.length > shown.length ? html`<li class="so-agentcard__more" data-ds-key="more">${'and ' + (facts.running.length - shown.length) + ' more'}</li>` : ''}</ul>` : ''
-  }<div class="so-agentcard__foot"><p class="so-agentcard__meta"><span class="so-agentcard__kind">${facts.label.join(' · ')}</span>${
+  }<div class="so-agentcard__foot"><p class="so-agentcard__meta"><span class="so-agentcard__kind">${item.label.join(' · ')}</span>${
     stats ? html`<span class="so-agentcard__stats">${stats}</span>` : ''
-  }</p>${
-    full && taskId ? html`<button class="ds-btn ds-btn--text ds-sm so-agentcard__stop" type="button" data-job-stop="${taskId}"${stopping && stopping.has(taskId) ? html` aria-busy="true"` : ''}>${raw(icon('stop', 16))}<span>Stop</span></button>` : ''
-  }</div></div>`;
+  }</p>${stop}</div></div>`;
 }
 
 // count is "1 agent at work", "3 background jobs": a number and its noun.
@@ -1732,22 +1743,124 @@ function footFold({ kind, glyph, words, counted, since, open, now, body }) {
   }${chevron()}</summary>${open ? body() : ''}</details>`;
 }
 
+// How the agent's own subagent or workflow that no longer runs ended, by
+// the state its agent (or workflow, or task) says, else its part's: the
+// words of a subagent started through Socrates (SUB_END).
+const NATIVE_END = {
+  completed: 'done', done: 'done', failed: 'failed', error: 'failed',
+  killed: 'stopped', stopped: 'stopped', interrupted: 'stopped',
+};
+
 /**
- * agentsFold is the subagents (kind "agent") or the workflows ("workflow")
- * at work, folded: shut, what the one does - or how many run and what they
- * were sent to do; opened, how many, over their cards one under the other
- * (agentCard).
+ * subagentItems is every subagent of the chat, whichever started it, as
+ * the fold over the composer and the jobs dialog show it - one list, one
+ * card each (agentCard): the agent's own (Claude Code's Agent, Codex's
+ * sub-threads, OpenCode's task; its workflows too, each a subagent at the
+ * top with its agents inside) from the chat's parts, and those it started
+ * on any agent through Socrates (start_subagent, the row's `subagents`).
+ * Each while it runs, and for `shownFor` after it ended. An item is
+ * { key, source ('native' | 'socrates'), kind ('agent' | 'workflow'), id,
+ * title, glyph, label (its agent, model, type), state ('running', 'done',
+ * 'failed', 'stopped'), since, ended, doing, note, stopId, child, part,
+ * facts }, oldest first. `harness` is the chat's own agent; `digestOf(id)`
+ * a chat's digest, whose line says what a subagent's chat does now;
+ * `harnessLabel` and `modelName` name an agent and a model.
  */
-export function agentsFold(parts, kind, { open = false, now = Date.now() } = {}) {
-  const all = parts.map((part) => ({ part, facts: agentFacts(part) }));
-  const doing = (facts) => facts.doing || (facts.running.length === 1 ? facts.running[0].label : '') || 'Working';
-  const counted = kind === 'workflow' ? count(all.length, 'workflow', 'workflows', ' at work') : count(all.length, 'agent', 'agents', ' at work');
-  const words = all.length === 1 ? all[0].facts.title + ' · ' + doing(all[0].facts) : counted + ' · ' + all.map((a) => a.facts.title).join(', ');
+export function subagentItems(chat, subs, {
+  now = Date.now(), shownFor = 3600 * 1000, harness = '', digestOf = null, harnessLabel = null, modelName = null,
+} = {}) {
+  const items = [];
+  const agentName = (id) => (id ? (harnessLabel ? harnessLabel(id) : id) : '');
+  const modelWords = (id, model) => (model ? (modelName ? modelName(id, model) : model) : '');
+  const line = (value) => String(value || '').split('\n')[0].trim();
+  // A running part is the agent process's own: with the process parked,
+  // stopped or dead nothing runs, whatever its part still says
+  // (backgroundJobs).
+  const alive = !!chat && !(chat.process === 'parked' || chat.process === 'exited' || chat.process === 'failed');
+  for (const part of chat ? chat.parts.values() : []) {
+    if (part.kind !== 'tool') continue;
+    const tool = toolOf(part);
+    const kind = agentKind(part, tool);
+    if (!kind) continue;
+    // One inside another agent or a workflow is that one's work.
+    let inside = false;
+    for (let up = part.parentId ? chat.parts.get(part.parentId) : null; up && !inside; up = up.parentId ? chat.parts.get(up.parentId) : null) {
+      inside = up.kind === 'tool' && !!agentKind(up);
+    }
+    if (inside) continue;
+    const running = part.state === 'running';
+    if (running && !alive) continue;
+    const ended = running ? 0 : Number(part.updatedAt || part.at) || 0;
+    if (!running && (!ended || now - ended > shownFor)) continue;
+    const facts = agentFacts(part, tool);
+    const c = tool.content;
+    const a = tool.agent;
+    const wf = tool.workflow;
+    const task = c.task && typeof c.task === 'object' ? c.task : null;
+    const said = (wf && wf.status) || (a && a.status) || (task && task.status) || '';
+    const state = running ? 'running' : NATIVE_END[said] || NATIVE_END[part.state] || 'done';
+    const input = tool.input && typeof tool.input === 'object' ? tool.input : {};
+    const type = line(kind === 'workflow' ? wf && wf.name : (a && a.type) || input.subagent_type || (typeof c.agent === 'string' ? c.agent : '') || c.name);
+    const label = kind === 'workflow'
+      ? ['Workflow', type !== facts.title ? type : '']
+      : [agentName(harness), modelWords(harness, line((a && a.model) || c.model || input.model)), type !== facts.title ? type : '', line(c.effort)];
+    items.push({
+      key: 'agent:' + part.id, source: 'native', kind, id: part.id, title: facts.title, glyph: kind === 'workflow' ? 'apps' : 'bot',
+      label: label.filter(Boolean), state, since: part.at || 0, ended, doing: facts.doing,
+      note: state === 'failed' ? line(c.error || (a && a.error)) : '',
+      stopId: running ? (wf && wf.task_id) || (a && a.id) || (task && task.id) || '' : '', child: '', part, facts,
+    });
+  }
+  for (const sub of subs || []) {
+    const running = sub.state === 'running';
+    const ended = Number(sub.ended_at) || 0;
+    if (!running && ended && now - ended > shownFor) continue;
+    const digest = running && digestOf && sub.child ? digestOf(sub.child) : null;
+    items.push({
+      key: 'sub:' + sub.id, source: 'socrates', kind: 'agent', id: sub.id, title: sub.title || 'Subagent', glyph: 'bot',
+      label: [agentName(sub.harness) || sub.agent, modelWords(sub.harness, sub.model) || 'its default model', sub.jobs > 1 ? sub.jobs + ' jobs' : ''].filter(Boolean),
+      state: sub.state, since: Number(sub.turn_at) || Number(sub.created_at) || 0, ended,
+      doing: digest ? line(digest.summary) : '',
+      note: !running && sub.error ? sub.error : sub.child_gone ? 'Its chat was deleted.' : '',
+      stopId: running ? sub.id : '', child: sub.child_gone ? '' : sub.child, part: null, facts: null,
+    });
+  }
+  return items.sort((x, y) => (x.since || x.ended) - (y.since || y.ended));
+}
+
+// subagentsCounted is how many subagents (and workflows) a list holds: "1
+// subagent", "2 subagents, 1 workflow".
+function subagentsCounted(items) {
+  const flows = items.filter((item) => item.kind === 'workflow').length;
+  const agents = items.length - flows;
+  return [agents ? count(agents, 'subagent', 'subagents') : '', flows ? count(flows, 'workflow', 'workflows') : ''].filter(Boolean).join(', ');
+}
+
+/**
+ * subagentsFold is every subagent of the chat (subagentItems), whichever
+ * started it, folded over the composer like the rest of what runs beside
+ * the chat: shut, the one subagent and what it does or how it ended, or how
+ * many and how they stand; opened, how many, over their cards one under the
+ * other (agentCard), each with Stop while it runs. `stopping` is the ids
+ * asked to stop.
+ */
+export function subagentsFold(items, { open = false, now = Date.now(), stopping = null } = {}) {
+  const counted = subagentsCounted(items);
+  const running = items.filter((item) => item.state === 'running');
+  const standing = (item) => (item.state === 'running'
+    ? item.doing || (item.facts && item.facts.running.length === 1 ? item.facts.running[0].label : '') || 'Running'
+    : (SUB_END[item.state] || [item.state])[0]);
+  const tally = ['running', 'done', 'failed', 'stopped'].map((state) => {
+    const n = items.filter((item) => item.state === state).length;
+    return n ? n + ' ' + state : '';
+  }).filter(Boolean).join(', ');
+  const words = items.length === 1 ? items[0].title + ' · ' + standing(items[0]) : counted + (tally ? ' · ' + tally : '');
+  const since = running.map((item) => item.since).filter(Boolean);
   return footFold({
-    kind: kind === 'workflow' ? 'workflows' : 'agents', glyph: kind === 'workflow' ? 'apps' : 'users', words, counted, open, now,
-    since: Math.min(...all.map((a) => a.part.at || now)),
-    body: () => html`<div class="so-foldbox__body so-agentcards so-agentcards--foot" role="group" aria-label="${counted}"${all.length > 1 ? html` data-many` : ''}>${
-      all.map((a) => agentCard(a.part, { foot: true, now }))
+    kind: 'subagents', glyph: items.every((item) => item.kind === 'workflow') ? 'apps' : 'bot', words, counted, open, now,
+    since: since.length ? Math.min(...since) : 0,
+    body: () => html`<div class="so-foldbox__body so-agentcards so-agentcards--foot" role="group" aria-label="${counted}"${items.length > 1 ? html` data-many` : ''}>${
+      items.map((item) => agentCard(item, { foot: true, now, stopping }))
     }</div>`,
   });
 }
@@ -1767,37 +1880,6 @@ export function jobsFold(jobs, others, { open = false, now = Date.now() } = {}) 
   return footFold({
     kind: 'jobs', glyph: 'background', words, counted, open, now, since: times.length ? Math.min(...times) : 0,
     body: () => html`<div class="so-foldbox__body so-jobs-foot">${jobsRows(jobs, others, now, { foot: true })}</div>`,
-  });
-}
-
-/**
- * schedulesFold is what the agent will start a turn for by itself later - a
- * wakeup at a time, a cron job - folded over the composer: shut, the next
- * one and what it is for; opened, a row each with what the agent will be
- * told then. It is the agent process's own, so it goes with the process.
- */
-export function schedulesFold(list, { open = false, now = Date.now() } = {}) {
-  const at = (sc) => Number(sc.at) || 0;
-  const items = [...list].sort((a, b) => (at(a) || Infinity) - (at(b) || Infinity));
-  const when = (sc) => {
-    if (sc.kind === 'wakeup') return at(sc) ? 'Wakes up at ' + clock(at(sc)) : 'Wakes up later';
-    if (!sc.recurring) return at(sc) ? 'Scheduled task at ' + clock(at(sc)) : 'Scheduled task · ' + (sc.cron || 'once');
-    return 'Scheduled task · ' + (sc.cron || 'recurring') + (at(sc) ? ', next at ' + clock(at(sc)) : '');
-  };
-  const about = (sc) => String(sc.reason || sc.prompt || '').split('\n')[0].trim();
-  const counted = count(items.length, 'scheduled wakeup', 'scheduled wakeups');
-  const first = items[0];
-  const words = items.length === 1 ? [when(first), about(first)].filter(Boolean).join(' · ') : counted + ' · next: ' + when(first);
-  return footFold({
-    kind: 'scheduled', glyph: 'clock', words, counted, open, now, since: 0,
-    body: () => html`<div class="so-foldbox__body so-jobs-foot"><ul class="so-jobs">${items.map((sc) => {
-      const left = at(sc) > now ? renewsIn(at(sc) / 1000, now) : '';
-      return html`<li class="so-job" data-ds-key="${'sc:' + sc.id}"><span class="so-job__icon" aria-hidden="true">${raw(icon('clock', 18))}</span><span class="so-job__main"><span class="so-job__name">${when(sc)}</span>${
-        sc.prompt ? html`<span class="so-job__summary" data-tip="${sc.prompt}">${sc.prompt}</span>` : ''
-      }${sc.reason && sc.reason !== sc.prompt ? html`<span class="so-job__note">${sc.reason}</span>` : ''}</span>${
-        left ? html`<span class="so-job__state">${'in ' + left}</span>` : ''
-      }</li>`;
-    })}</ul></div>`,
   });
 }
 
@@ -1832,31 +1914,63 @@ export function endDay(at, now = Date.now()) {
 }
 
 /**
- * recurringFold is the recurring tasks this chat's agent made (the row's
- * `recurring`), folded over the composer like what runs beside the chat:
- * shut, the one task and how it stands, or how many and which runs next;
- * opened, a row each - its title, how often, how many runs and updates, and
- * how it stands - that opens the task (data-action="task").
+ * scheduledFold is everything that will start work by itself later, folded
+ * over the composer in one list, whichever keeps it: what the agent itself
+ * scheduled (a wakeup at a time, a cron job - its process's own, so they go
+ * with the process) and the recurring tasks it handed to Socrates (the
+ * row's `recurring`, tasks.go). Shut, the one and how it stands, or how many
+ * and which comes next; opened, a row each alike - what it is about, how
+ * often and when, and how it stands - where a recurring task's row opens the
+ * task (data-action="task").
  */
-export function recurringFold(tasks, { open = false, now = Date.now() } = {}) {
-  const live = tasks.filter((t) => t.state === 'active' || t.state === 'paused' || t.run);
-  const counted = count(tasks.length, 'recurring task', 'recurring tasks');
-  const due = (t) => (t.run ? 0 : Number(t.next_run_at) || Number.MAX_SAFE_INTEGER);
-  const next = [...live].filter((t) => t.state === 'active').sort((a, b) => due(a) - due(b))[0];
-  const words = tasks.length === 1
-    ? tasks[0].title + ' · ' + taskStanding(tasks[0], now).words
-    : counted + (next ? ' · ' + next.title + ': ' + taskStanding(next, now).words.toLowerCase() : '');
-  const since = live.map((t) => (t.run ? t.run.started_at : 0)).filter(Boolean);
+export function scheduledFold(schedules, tasks, { open = false, now = Date.now() } = {}) {
+  const line = (value) => String(value || '').split('\n')[0].trim();
+  const rows = [];
+  for (const sc of schedules || []) {
+    const at = Number(sc.at) || 0;
+    const prompt = line(sc.prompt);
+    const reason = line(sc.reason);
+    const when = sc.kind === 'wakeup'
+      ? (at ? 'Wakes up at ' + clock(at) : 'Wakes up later')
+      : sc.recurring ? 'Cron ' + (sc.cron || 'job') + (at ? ' · next at ' + clock(at) : '')
+        : (at ? 'Once at ' + clock(at) : 'Once · ' + (sc.cron || 'later'));
+    rows.push({
+      key: 'sc:' + sc.id, glyph: sc.recurring ? 'repeat' : 'clock', recurring: !!sc.recurring,
+      name: prompt || reason || when, summary: when, note: reason && reason !== prompt ? reason : '',
+      words: at > now ? 'In ' + renewsIn(at / 1000, now) : 'Due', tone: '', due: at || Number.MAX_SAFE_INTEGER, task: '',
+      prompt: sc.prompt || '',
+    });
+  }
+  for (const t of tasks || []) {
+    const standing = taskStanding(t, now);
+    const live = t.state === 'active' || t.state === 'paused';
+    const summary = [t.every ? t.every.charAt(0).toUpperCase() + t.every.slice(1) : '', count(t.runs || 0, 'run', 'runs'),
+      count(t.posted || 0, 'update', 'updates'), live && t.ends_at ? 'until ' + endDay(t.ends_at, now) : ''].filter(Boolean).join(' · ');
+    const going = t.run || t.state === 'active';
+    rows.push({
+      key: 'task:' + t.id, glyph: 'repeat', recurring: true, name: t.title, summary,
+      note: t.end_reason && t.state !== 'active' ? t.end_reason : '', words: standing.words, tone: standing.tone,
+      due: !going ? Number.MAX_SAFE_INTEGER : t.run ? 0 : Number(t.next_run_at) || Number.MAX_SAFE_INTEGER, task: t.id, prompt: '',
+    });
+  }
+  rows.sort((a, b) => a.due - b.due);
+  const counted = count(rows.length, 'scheduled job', 'scheduled jobs');
+  const next = rows[0];
+  const words = rows.length === 1 ? next.name + ' · ' + next.words
+    : counted + (next && next.due < Number.MAX_SAFE_INTEGER ? ' · next: ' + next.name + ', ' + next.words.toLowerCase() : '');
+  const since = (tasks || []).map((t) => (t.run ? t.run.started_at : 0)).filter(Boolean);
   return footFold({
-    kind: 'recurring', glyph: 'repeat', words, counted, open, now, since: since.length ? Math.min(...since) : 0,
-    body: () => html`<div class="so-foldbox__body so-jobs-foot"><ul class="so-jobs">${tasks.map((t) => {
-      const standing = taskStanding(t, now);
-      const live = t.state === 'active' || t.state === 'paused';
-      const facts = [t.every ? t.every.charAt(0).toUpperCase() + t.every.slice(1) : '', count(t.runs || 0, 'run', 'runs'),
-        count(t.posted || 0, 'update', 'updates'), live && t.ends_at ? 'until ' + endDay(t.ends_at, now) : ''].filter(Boolean).join(' · ');
-      return html`<li class="so-job" data-ds-key="${'task:' + t.id}"><button class="ds-pressable ds-pressable--inset so-job__open" type="button" data-action="task" data-task="${t.id}" aria-label="${'Show the recurring task ' + t.title}"><span class="so-job__icon" aria-hidden="true">${raw(icon('repeat', 18))}</span><span class="so-job__main"><span class="so-job__name">${t.title}</span><span class="so-job__summary">${facts}</span>${
-        t.end_reason && t.state !== 'active' ? html`<span class="so-job__note">${t.end_reason}</span>` : ''
-      }</span><span class="so-job__state"><span class="${'ds-status ds-sm' + tone(standing.tone)}">${standing.words}</span></span>${raw(icon('chevronRight', 18, 'so-job__go'))}</button></li>`;
+    kind: 'scheduled', glyph: rows.some((row) => row.recurring) ? 'repeat' : 'clock', words, counted, open, now,
+    since: since.length ? Math.min(...since) : 0,
+    body: () => html`<div class="so-foldbox__body so-jobs-foot"><ul class="so-jobs">${rows.map((row) => {
+      const main = html`<span class="so-job__icon" aria-hidden="true">${raw(icon(row.glyph, 18))}</span><span class="so-job__main"><span class="so-job__name"${row.prompt ? html` data-tip="${row.prompt}"` : ''}>${row.name}</span><span class="so-job__summary">${row.summary}</span>${
+        row.note ? html`<span class="so-job__note">${row.note}</span>` : ''
+      }</span><span class="so-job__state"><span class="${'ds-status ds-sm' + tone(row.tone)}">${row.words}</span></span>`;
+      return html`<li class="so-job" data-ds-key="${row.key}">${
+        row.task
+          ? html`<button class="ds-pressable ds-pressable--inset so-job__open" type="button" data-action="task" data-task="${row.task}" aria-label="${'Show the recurring task ' + row.name}">${main}${raw(icon('chevronRight', 18, 'so-job__go'))}</button>`
+          : main
+      }</li>`;
     })}</ul></div>`,
   });
 }
@@ -1900,50 +2014,6 @@ export function subagentLine(s, now = Date.now()) {
 // How a subagent (the server's subagents.go) that no longer runs ended, in
 // words and a tone.
 const SUB_END = { done: ['Done', 'success'], failed: ['Failed', 'error'], stopped: ['Stopped', 'warning'] };
-
-/**
- * subagentsFold is the subagents this chat's agent started on any agent
- * (start_subagent; the row's `subagents`), folded over the composer like
- * the rest of what runs beside the chat: shut, the one subagent and how it
- * stands, or how many and how many of them run; opened, a row each - its
- * title, its agent and model, and how it stands - that opens its chat while
- * that is there, with Stop beside one that runs. `stopping` is the ids
- * asked to stop; `modelName(harness, model)` names a model and
- * `harnessLabel(harness)` an agent.
- */
-export function subagentsFold(subs, { open = false, now = Date.now(), stopping = null, modelName = null, harnessLabel = null } = {}) {
-  const running = subs.filter((a) => a.state === 'running');
-  const counted = count(subs.length, 'subagent', 'subagents');
-  const standing = (a) => (a.state === 'running' ? 'Running' : (SUB_END[a.state] || [a.state])[0]);
-  const tally = ['running', 'done', 'failed', 'stopped'].map((state) => {
-    const n = subs.filter((a) => a.state === state).length;
-    return n ? n + ' ' + state : '';
-  }).filter(Boolean).join(', ');
-  const words = subs.length === 1 ? subs[0].title + ' · ' + standing(subs[0]) : counted + (tally ? ' · ' + tally : '');
-  const since = running.map((a) => Number(a.turn_at) || 0).filter(Boolean);
-  const model = (a) => (a.model ? (modelName ? modelName(a.harness, a.model) : a.model) : 'its default model');
-  return footFold({
-    kind: 'subagents', glyph: 'bot', words, counted, open, now, since: since.length ? Math.min(...since) : 0,
-    body: () => html`<div class="so-foldbox__body so-jobs-foot"><ul class="so-jobs">${subs.map((a) => {
-      const live = a.state === 'running';
-      const [endWords, endTone] = SUB_END[a.state] || [String(a.state || ''), ''];
-      const facts = [(harnessLabel && harnessLabel(a.harness)) || a.agent || a.harness, model(a), a.jobs > 1 ? a.jobs + ' jobs' : ''].filter(Boolean).join(' · ');
-      const note = !live && a.error ? a.error : a.child_gone ? 'Its chat was deleted.' : '';
-      const state = live
-        ? html`<span class="ds-status ds-status--running ds-sm"><span class="ds-spinner ds-status__spinner" aria-hidden="true"></span><span>Running for <span data-since="${a.turn_at}" data-format="seconds">${ticking(Math.max(0, now - (Number(a.turn_at) || now)), 'seconds')}</span></span></span>`
-        : html`<span class="${'ds-status ds-sm' + tone(endTone)}">${endWords}</span>`;
-      const main = html`<span class="so-job__icon" aria-hidden="true">${raw(icon('bot', 18))}</span><span class="so-job__main"><span class="so-job__name">${a.title}</span><span class="so-job__summary">${facts}</span>${
-        note ? html`<span class="so-job__note">${note}</span>` : ''
-      }</span><span class="so-job__state">${state}</span>`;
-      const busy = !!(stopping && stopping.has(a.id));
-      return html`<li class="so-job so-sub" data-ds-key="${'sub:' + a.id}" data-state="${a.state}">${
-        a.child_gone
-          ? main
-          : html`<a class="ds-pressable ds-pressable--inset so-job__open" href="${'#' + a.child}" data-sub-open aria-label="${'Open the subagent ' + a.title}">${main}${raw(icon('chevronRight', 18, 'so-job__go'))}</a>`
-      }${live ? html`<span class="so-sub__stop"><button class="ds-btn ds-btn--tonal ds-sm" type="button" data-action="subagent-stop" data-subagent="${a.id}" aria-label="${'Stop the subagent ' + a.title}"${busy ? html` aria-busy="true"` : ''}>${raw(icon('stop', 16))}<span>Stop</span></button></span>` : ''}</li>`;
-    })}</ul></div>`,
-  });
-}
 
 // What a job that no longer runs ended as, by the state its task (or its
 // agent, or its workflow) says, else its part's.

@@ -39,7 +39,27 @@ sequenceDiagram
 | Which agents | Those with a chat adapter, switched on in Admin, installed, and with an account signed in (the chat's own agent always). One installed but signed out is named in `list_agent_models` as not available, and asking for it says so |
 | Bounds | 8 subagents running per chat, 30 in all; a prompt or follow-up at most 40 000 characters; a chat keeps its last 30 subagents, older ones that ended go with their chats |
 | When chats go | A chat deleted takes its subagents along (stopped first). A subagent's chat deleted (the Done sweep, after its day) leaves its document, listed with `child_gone`; a running one ends as stopped, and its parent is told. The Done sweep keeps a parent chat whose subagents still run or whose report is on its way |
-| The person | Sees the subagents in a fold over the parent's composer (running ones, and those that ended in the last hour): each opens its chat, a running one has **Stop** (`POST /api/subagents/{id}/stop`, the parent's agent is told by a message). A report is a quiet line in the parent ("Report from subagent …", folded to three lines), a subagent's chat says what it is above its composer with a way back to its parent. A parent at rest whose subagent still runs, or whose report is still to come, is not done: in the sidebar and on Home it wears the subagent mark (`bot`, blue) instead of the done check, its line says it ("Subagent “Plan the API” running · 3 min", "2 subagents running"), and Home counts it under **Background tasks**, as a recurring task's chat (TASKS.md; a running subagent goes before the task, a verdict that asks something of the person before both) |
+| The person | Sees the subagents in the subagents' fold over the parent's composer, together with the agent's own (next section): running ones, and those that ended in the last hour, a card each; one started here opens its chat and says what that chat does now (its digest's line), a running one has **Stop** (`POST /api/subagents/{id}/stop`, the parent's agent is told by a message). A report is a quiet line in the parent ("Report from subagent …", folded to three lines), a subagent's chat says what it is above its composer with a way back to its parent. A parent at rest whose subagent still runs, or whose report is still to come, is not done: in the sidebar and on Home it wears the subagent mark (`bot`, blue) instead of the done check, its line says it ("Subagent “Plan the API” running · 3 min", "2 subagents running"), and Home counts it under **Background tasks**, as a recurring task's chat (TASKS.md; a running subagent goes before the task, a verdict that asks something of the person before both) |
+
+## One kind for the person (2026-12-07)
+
+Asked for by the owner on 2026-12-07: there are two kinds of subagents - the harness's own (Claude Code's
+Agent tool and its workflows, Codex's sub-threads, OpenCode's task, Antigravity's `invoke_subagent`), which
+run inside the agent's process, and the ones started here, which are chats of their own on any agent - and
+"for you they should be one", both mechanisms kept: the harness's own are quick and can inherit their
+parent's context, these reach any agent and model and outlive a restart. So the page shows them as one
+kind:
+
+| Where | What |
+|---|---|
+| The fold over the composer | One fold, `subagents` (`chatparts.js` `subagentItems`, `subagentsFold`), for every subagent of the chat, whichever started it, the workflows with them: the agent's own from the chat's parts (a top-level agent or workflow part; one inside another is that one's work), these from the row's `subagents`. One card each (`agentCard`), alike: what it was sent to do, its watch while it runs or how it ended (Done, Failed, Stopped) once it did, what it does now under the wave (the agent's own: its activity; one started here: its chat's digest line) or why it ended, a workflow's bar, one line of its agent, model and type, and **Stop** while it runs (the agent's own: `stop_task` by its task id, where the adapter has it; one started here: `POST /api/subagents/{id}/stop`). Each shows while it runs and for an hour after it ended. The agent's own card opens its job in the jobs dialog, one started here its chat. Shut, the fold says the one and what it does, or "2 subagents, 1 workflow · 2 running, 1 done" |
+| The jobs dialog | The same cards under "2 subagents", over the other background jobs |
+| The other folds | The background jobs that are no agent (a shell, a monitor), and one fold of what is scheduled: the agent's own wakeups and cron jobs and the recurring tasks it handed to Socrates in one list, rows alike (`scheduledFold`, TASKS.md). Three folds at most, each one kind of work |
+| The agent | Its instructions (`SubagentGuidance`) say which to take: its own subagent tool for quick work on its own agent, `start_subagent` for another agent or model and for long work that must outlive a restart; the person sees both alike |
+
+What stays apart: the sidebar's ring turns while the agent's own subagent works (the CLI calls it at work,
+AGENT-HOST.md), where a chat at rest whose subagent started here works wears the subagent mark; and
+`list_subagents` lists the ones started here (the agent knows its own).
 
 ## The subagent clock (`internal/server/subagents.go`)
 
@@ -88,7 +108,8 @@ with your own -, look a model named loosely up and choose it yourself, and never
   Further: a restart while a subagent works, a report claimed but not sent before a restart (it goes once), a
   wait the person stops (the report goes as a message), the bound per chat and the parent's repository for a
   subagent's git.
-- `e2e/subagents.mjs` (`node e2e/run.mjs chat-subagents`): the same in the browser.
+- `e2e/subagents.mjs` (`node e2e/run.mjs chat-subagents`): the same in the browser, the subagent a card in the
+  subagents' fold like the agent's own (`chat-agents` in `e2e/run.mjs`).
 - `e2e/livesubagents.mjs` (`node e2e/run.mjs livesubagents`, `SOCRATES_LIVE_AGENTS=1`): the real CLIs end to
   end - Claude Code starting Codex by a model's name and "the best Codex model", Codex starting Claude Code,
   OpenCode starting Claude Code, Claude Code starting OpenCode, two subagents at once, a follow-up, long jobs

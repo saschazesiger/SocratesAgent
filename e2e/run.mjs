@@ -14365,9 +14365,11 @@ const subLine = (page) => page.evaluate(() => {
 });
 
 // agentCards is what the foot of the chat shows of the subagents and
-// workflows at work: a card each, with what it says.
+// workflows: a card each, with what it says.
 const agentCards = (page) => page.evaluate(() => [...document.querySelectorAll('#chat .so-chat__bg:not([hidden]) .so-agentcard')].map((n) => ({
-  kind: n.dataset.kind,
+  kind: n.dataset.kind, source: n.dataset.source, state: n.dataset.state,
+  end: (n.querySelector('.so-agentcard__end') || {}).textContent || '',
+  stop: !!n.querySelector('[data-job-stop], [data-action="subagent-stop"]'),
   title: (n.querySelector('.so-agentcard__title') || {}).textContent || '',
   label: (n.querySelector('.so-agentcard__kind') || {}).textContent || '',
   now: (n.querySelector('.so-agentcard__what') || {}).textContent || '',
@@ -14381,32 +14383,35 @@ const agentCards = (page) => page.evaluate(() => [...document.querySelectorAll('
   pill: !!document.querySelector('#chat .so-chat__bg .so-footfold[data-kind="jobs"]'),
 })));
 
-// chat-agents: a subagent or a workflow at work beside the chat is not one
-// more background job but a card of its own at the foot of the chat - what
-// it was sent to do, its kind and model, its watch, what it does now, a
-// workflow's agents done and its phase - and the card opens its job in the
-// dialog, where the agents stand as cards over the other jobs.
+// chat-agents: a subagent or a workflow of the agent's own is not one more
+// background job but a card of its own in the subagents' fold at the foot of
+// the chat - the same fold and the same card as a subagent started through
+// Socrates (chat-subagents): what it was sent to do, its agent and type, its
+// watch, what it does now, a workflow's agents done and its phase, and Stop -
+// and the card opens its job in the dialog, where the subagents stand as
+// cards over the other jobs. One that ended stays for an hour, saying so.
 async function chatagents() {
   const { s, id } = await claudeChat();
   const { page } = s;
   try {
     await say(page, '/subagent bg 8');
     await awaitLog(page, 'The subagent works on.', 20000);
-    const shut = await page.waitForSelector('#chat .so-chat__bg:not([hidden]) .so-footfold[data-kind="agents"]', { timeout: 15000 })
-      .then(() => page.$eval('#chat .so-footfold[data-kind="agents"]', (n) => ({
+    const shut = await page.waitForSelector('#chat .so-chat__bg:not([hidden]) .so-footfold[data-kind="subagents"]', { timeout: 15000 })
+      .then(() => page.$eval('#chat .so-footfold[data-kind="subagents"]', (n) => ({
         open: n.open, cards: n.querySelectorAll('.so-agentcard').length,
         words: (n.querySelector('summary .so-foldbox__words') || {}).textContent || '', watch: (n.querySelector('summary .so-foldbox__meta') || {}).textContent || '',
       })), () => null);
     ok(!!shut && !shut.open && shut.cards === 0 && /^A subagent · /.test(shut.words) && /\d:\d\d/.test(shut.watch),
-      'the agents at work are one folded line at the foot until it is opened: what the agent does, and its watch', JSON.stringify(shut));
-    await page.click('#chat .so-footfold[data-kind="agents"] > summary');
+      'the subagents are one folded line at the foot until it is opened: what the agent does, and its watch', JSON.stringify(shut));
+    await page.click('#chat .so-footfold[data-kind="subagents"] > summary');
     await page.waitForSelector('#chat .so-chat__bg:not([hidden]) .so-agentcard[data-kind="agent"]', { timeout: 15000 }).catch(() => {});
-    const opened = await page.$eval('#chat .so-footfold[data-kind="agents"] summary .so-foldbox__words', (n) => n.textContent).catch(() => '');
-    ok(opened === '1 agent at work', 'opened, its line only counts them', JSON.stringify(opened));
+    const opened = await page.$eval('#chat .so-footfold[data-kind="subagents"] summary .so-foldbox__words', (n) => n.textContent).catch(() => '');
+    ok(opened === '1 subagent', 'opened, its line only counts them', JSON.stringify(opened));
     let cards = await agentCards(page);
     const sub = cards.find((c) => c.kind === 'agent');
-    ok(!!sub && sub.title === 'A subagent' && /^Subagent · general-purpose/.test(sub.label) && /\d:\d\d/.test(sub.watch) && !sub.pill,
-      'a subagent at work in the background is a card at the foot: what it was sent to do, its kind and type, its watch - and no "background job" line',
+    ok(!!sub && sub.title === 'A subagent' && sub.source === 'native' && /^Claude Code · /.test(sub.label) && /general-purpose/.test(sub.label)
+      && /\d:\d\d/.test(sub.watch) && !sub.pill && sub.stop,
+      'a subagent at work in the background is a card at the foot: what it was sent to do, its agent and type, its watch, Stop - and no "background job" line',
       JSON.stringify(cards));
     const look = await page.evaluate(() => {
       const card = document.querySelector('#chat .so-chat__bg .so-agentcard[data-kind="agent"]');
@@ -14422,7 +14427,7 @@ async function chatagents() {
       'the card is quiet: no spinner and no chip, what it does under the white wave in the text font; code is set in the bundled font, never the device\u2019s monospace',
       JSON.stringify(look));
     const composer = await page.$eval('#chat .so-composer__input', (n) => Math.round(n.getBoundingClientRect().width));
-    const fold = await page.$eval('#chat .so-footfold[data-kind="agents"]', (n) => Math.round(n.getBoundingClientRect().width));
+    const fold = await page.$eval('#chat .so-footfold[data-kind="subagents"]', (n) => Math.round(n.getBoundingClientRect().width));
     ok(!!sub && sub.height >= 56 && Math.abs(fold - composer) <= 2 && sub.width <= fold && sub.width >= fold - 24,
       'opened, the card is taller than a line, and fills the fold, as wide as the field under it',
       JSON.stringify({ height: sub && sub.height, width: sub && sub.width, fold, composer }));
@@ -14447,13 +14452,17 @@ async function chatagents() {
         cards: n.querySelectorAll('.so-agentcard').length, rows: n.querySelectorAll('.so-job').length,
         stop: !!n.querySelector('.so-agentcard [data-job-stop]'),
       })), () => null);
-    ok(!!list && list.cards === 1 && list.rows === 0 && list.heading.join() === 'Agent' && list.stop,
-      'All jobs lists it as a card under "Agent", with its own Stop, not as a row', JSON.stringify(list));
+    ok(!!list && list.cards === 1 && list.rows === 0 && list.heading.join() === '1 subagent' && list.stop,
+      'All jobs lists it as a card under "1 subagent", with its own Stop, not as a row', JSON.stringify(list));
     await shot(page, 'chat-agents-dialog');
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'detached', timeout: 5000 }).catch(() => {});
-    const ended = await page.waitForSelector('#chat .so-chat__bg[hidden]', { state: 'attached', timeout: 20000 }).then(() => true, () => false);
-    ok(ended, 'when the subagent is done its card leaves the foot', String(ended));
+    const ended = await page.waitForFunction(() => {
+      const n = document.querySelector('#chat .so-chat__bg:not([hidden]) .so-agentcard[data-kind="agent"][data-state="done"]');
+      return n ? { end: (n.querySelector('.so-agentcard__end') || {}).textContent || '', stop: !!n.querySelector('[data-job-stop]'), watch: !!n.querySelector('.so-agentcard__state') } : null;
+    }, null, { timeout: 20000 }).then((h) => h.jsonValue(), () => null);
+    ok(!!ended && ended.end === 'Done' && !ended.stop && !ended.watch,
+      'when the subagent is done its card stays in the fold, saying so, without Stop', JSON.stringify(ended));
     await awaitChat(s, id, idle, 20000);
 
     // A workflow: its agents done of all, the phase it is in, and its agents
@@ -14462,14 +14471,13 @@ async function chatagents() {
     // for a real one) it is already the workflow beside the chat, saying so.
     await say(page, '/workflow 9 3');
     const writing = await page.waitForFunction(() => {
-      const fold = document.querySelector('#chat .so-chat__bg:not([hidden]) .so-footfold[data-kind="workflows"]');
+      const fold = document.querySelector('#chat .so-chat__bg:not([hidden]) .so-footfold[data-kind="subagents"]');
       const words = fold && fold.querySelector('summary .so-foldbox__words');
       return !!words && /Writing the workflow script/.test(fold.textContent) ? words.textContent : '';
     }, null, { timeout: 2500 }).then((h) => h.jsonValue(), () => '');
     ok(!!writing, 'a workflow whose script is still being written is already a workflow beside the chat', JSON.stringify(writing));
     await awaitLog(page, 'The workflow is running in the background.', 20000);
-    await page.waitForSelector('#chat .so-chat__bg:not([hidden]) .so-footfold[data-kind="workflows"]:not([open])', { timeout: 15000 }).catch(() => {});
-    await page.click('#chat .so-footfold[data-kind="workflows"] > summary');
+    if (!(await page.$('#chat .so-footfold[data-kind="subagents"][open]'))) await page.click('#chat .so-footfold[data-kind="subagents"] > summary');
     const flow = await page.waitForFunction(() => {
       const n = document.querySelector('#chat .so-chat__bg:not([hidden]) .so-agentcard[data-kind="workflow"]');
       const label = n && n.querySelector('.so-agentcard__bar .ds-progress__label');
@@ -14497,32 +14505,31 @@ async function chatagents() {
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog[open]', { state: 'detached', timeout: 5000 }).catch(() => {});
     await wait(400);
-    const phone = await agentCards(page);
+    const phone = (await agentCards(page)).filter((c) => c.kind === 'workflow');
     const viewport = await page.evaluate(() => document.documentElement.clientWidth);
     ok(phone.length === 1 && phone[0].width <= viewport && phone[0].height <= 200, 'on a phone the card fits the width and stays low over the composer',
       JSON.stringify({ phone, viewport }));
     await shot(page, 'chat-agents-foot-phone');
     await page.setViewportSize({ width: 1280, height: 860 });
-    const done = await page.waitForSelector('#chat .so-chat__bg[hidden]', { state: 'attached', timeout: 30000 }).then(() => true, () => false);
-    ok(done, 'and once the workflow is through, its card leaves too', String(done));
+    const done = await page.waitForSelector('#chat .so-chat__bg:not([hidden]) .so-agentcard[data-kind="workflow"][data-state="done"]', { timeout: 30000 }).then(() => true, () => false);
+    ok(done, 'and once the workflow is through, its card says so too', String(done));
     await awaitChat(s, id, idle, 20000);
 
-    // Two at once: a fold for the workflows and one for the agents, one
-    // under the other, as wide as the foot, each counting its own.
+    // Two at once: one fold for them all, the subagents and the workflows,
+    // a card each, the ones that ended this hour with them.
     await say(page, '/subagent bg 10');
     await awaitLog(page, 'The subagent works on.', 20000);
     await awaitChat(s, id, idle, 20000);
     await say(page, '/workflow 8');
-    const two = await page.waitForFunction(() => document.querySelectorAll('#chat .so-chat__bg:not([hidden]) .so-footfold .so-agentcard').length === 2,
+    const two = await page.waitForFunction(() => document.querySelectorAll('#chat .so-chat__bg:not([hidden]) .so-footfold .so-agentcard[data-state="running"]').length === 2,
       null, { timeout: 15000 }).then(() => agentCards(page), () => agentCards(page));
     const folds = await page.$$eval('#chat .so-chat__bg .so-footfold', (n) => n.map((f) => ({
       kind: f.dataset.kind, open: f.open, line: (f.querySelector('summary .so-foldbox__words') || {}).textContent || '',
-      top: Math.round(f.getBoundingClientRect().top), width: Math.round(f.getBoundingClientRect().width),
     })));
-    ok(two.length === 2 && two.map((c) => c.kind).join() === 'workflow,agent' && folds.map((f) => f.kind).join() === 'workflows,agents'
-      && folds.every((f) => f.open) && folds[1].top > folds[0].top && folds[0].width === folds[1].width
-      && folds[0].line === '1 workflow at work' && folds[1].line === '1 agent at work',
-      'a subagent and a workflow at once are two folds alike, the workflows over the agents, each counting its own', JSON.stringify({ two: two.map((c) => [c.kind, c.width]), folds }));
+    const running = two.filter((c) => c.state === 'running');
+    ok(running.length === 2 && running.map((c) => c.kind).sort().join() === 'agent,workflow' && running.every((c) => c.stop)
+      && folds.map((f) => f.kind).join() === 'subagents' && folds[0].open && folds[0].line === '2 subagents, 2 workflows',
+      'a subagent and a workflow at once are cards alike in the one fold, which counts them all', JSON.stringify({ two: two.map((c) => [c.kind, c.state]), folds }));
     await shot(page, 'chat-agents-two');
     ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');
   } finally { await s.stop(); }
@@ -14544,8 +14551,8 @@ async function chatwakeups() {
     await awaitLog(page, 'I will look again later.', 20000);
     const pending = await page.waitForSelector('#chat .so-chat__bg:not([hidden]) .so-footfold[data-kind="scheduled"]', { timeout: 15000 })
       .then((n) => n.$eval('summary .so-foldbox__words', (w) => w.textContent.trim()), () => '');
-    ok(/^Wakes up at \d{1,2}:\d{2}.* · the build takes a while$/.test(pending),
-      'a wakeup the agent scheduled is a line at the foot of the chat: when, and why', JSON.stringify(pending));
+    ok(/^Check on the build · In \d+/.test(pending),
+      'a wakeup the agent scheduled is a line at the foot of the chat: what for, and when', JSON.stringify(pending));
     const chat = await chatOf(s, id);
     ok(chat.chat && chat.chat.schedules === 1 && chat.chat.wakes_at > Date.now() && chat.chat.activity === 'idle',
       'the server says the chat rests with one wakeup pending, and when it is due', JSON.stringify(chat.chat));
@@ -14557,8 +14564,8 @@ async function chatwakeups() {
         note: (r.querySelector('.so-job__note') || {}).textContent || '',
         left: (r.querySelector('.so-job__state') || {}).textContent || '',
       })), () => null);
-    ok(!!row && /^Wakes up at/.test(row.name) && row.prompt === 'Check on the build' && row.note === 'the build takes a while' && /^in \d+/.test(row.left),
-      'opened, its row says what the agent will be told then, why, and in how long', JSON.stringify(row));
+    ok(!!row && row.name === 'Check on the build' && /^Wakes up at \d{1,2}:\d{2}/.test(row.prompt) && row.note === 'the build takes a while' && /^In \d+/.test(row.left),
+      'opened, its row says what the agent will be told then, when, why, and in how long - as a recurring task’s row does', JSON.stringify(row));
     await shot(page, 'chat-wakeup-pending');
 
     const woke = await awaitLog(page, 'Woke up for: Check on the build', 30000);
@@ -17674,7 +17681,7 @@ const ALL = [
   ['chat-watch', 'nothing hangs unseen: work after a question in its answer\u2019s fold and the answer a line after it, times by the clock, a job stopped, a quiet turn said and a Stop it ignores ending it', chatwatch],
   ['chat-sub', 'the line under a chat\u2019s bar: its account and its limit windows; its background jobs at its foot, with their dialog', chatsub],
   ['chat-wakeups', 'what the agent starts by itself: a wakeup pending at the foot of the chat, and the turns it and a Monitor start saying why', chatwakeups],
-  ['chat-agents', 'a subagent or a workflow at work beside the chat is a card of its own at its foot, not one more background job, and opens its job', chatagents],
+  ['chat-agents', 'a subagent or a workflow of the agent\u2019s own is a card in the subagents\u2019 fold at its foot, as one started through Socrates is, not one more background job, and opens its job', chatagents],
   ['chat-kept', 'a chat opened again is drawn at once from what the device kept, marked as such until its stream is through', chatkept],
   ['chat-poll', 'a chat whose stream never gets through is polled, says so, and shows what is answered; the stream back, the polling stops', chatpoll],
   ['chat-send-now', 'a message waiting behind a turn, sent now: the turn interrupted, the message answered next', chatsendnow],
@@ -17729,8 +17736,8 @@ const ALL = [
   ['home-devices', 'two devices on one chat\u2019s question: the second follows the first\u2019s answer, is told when its Send crossed it, and a second tab is the same device', homedevices],
   ['home-followup', 'a follow-up asked right after the answer, slower to read than "Answered" lasts', homefollowup],
   ['ask-withdrawn', 'questions counted on the top bar\u2019s Questions as they come and go, one with what waits for it withdrawn by the agent while the dialog shows it: the dialog says why, and nothing offers an answer', askwithdrawn],
-  ['chat-tasks', 'a recurring task: made by the agent\u2019s tool, its run\u2019s update a line in the chat, the fold and the task opened, Pause, Resume, a run opened, Delete', chatTasks],
-  ['chat-subagents', 'subagents: started by the agent\u2019s tool, the fold over the composer, a subagent\u2019s chat and its job, the report a line in the chat, Stop from the fold', chatSubagents],
+  ['chat-tasks', 'a recurring task: made by the agent\u2019s tool, its run\u2019s update a line in the chat, the scheduled jobs\u2019 fold and the task opened, its mark at work and filed done, Pause, Resume, a run opened, Delete', chatTasks],
+  ['chat-subagents', 'subagents: started by the agent\u2019s tool, a card in the subagents\u2019 fold over the composer, a subagent\u2019s chat and its job, the report a line in the chat, Stop from the fold', chatSubagents],
   ['livesession', 'one real chat against the real Claude Code CLI, with no model turn', livesession, { live: true }],
   ['livechats', 'two real Claude Code chats on haiku: the chat tools, a recurring task, the chat view', livechats, { live: true }],
   ['livesubagents', 'subagents on any agent with the real CLIs: Claude, Codex and OpenCode starting each other', livesubagents, { live: true }],

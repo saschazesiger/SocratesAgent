@@ -1474,19 +1474,23 @@ function rowHtml(session) {
   const limit = live && !busy && !waiting ? limitOf(state.digests.get(id)) : null;
   if (limit) word = limitLine(limit);
   const ring = busy ? 'busy' : waiting ? 'waiting' : '';
-  // A chat at rest whose subagents or recurring task work on wears their
-  // mark, not the done check: work it handed over goes on. A running
-  // subagent is the more immediate of the two. A verdict that asks
-  // something of the person (work left, a question, stuck) still wins.
+  // A chat whose recurring task goes on (active, or a run going) always
+  // wears its mark, whatever else it is - at work, at rest, filed done or
+  // judged: the work it handed over goes on by itself. Only the limit a
+  // chat stopped at goes before it, which the chat itself waits on; the
+  // ring still says it is at work or asks. A chat at rest whose subagents
+  // work on wears theirs, not the done check, unless a verdict asks
+  // something of the person (work left, a question, stuck).
+  const recurring = recurringOf(session);
   const resting = live && !busy && !waiting && !limit && !judging && !tasks && status !== 'done'
     && (!kind || kind === 'complete');
-  const subagents = resting ? subagentsOf(session) : null;
-  const recurring = resting && !subagents ? recurringOf(session) : null;
-  if (subagents) word = subagentLine(subagents);
-  else if (recurring) word = recurringLine(recurring);
-  // The corner: the limit a chat stopped at, else the verdict once it is in,
-  // else the hourglass of background work or of a verdict being read.
-  const badge = limit ? 'limited' : subagents ? 'subagents' : recurring ? 'recurring' : kind || (judging ? 'checking' : tasks ? 'tasks' : '');
+  const subagents = resting && !recurring ? subagentsOf(session) : null;
+  if (recurring && !busy && !waiting && !limit) word = recurringLine(recurring);
+  else if (subagents) word = subagentLine(subagents);
+  // The corner: the limit a chat stopped at, else a recurring task's mark,
+  // else the subagents', else the verdict once it is in, else the hourglass
+  // of background work or of a verdict being read.
+  const badge = limit ? 'limited' : recurring ? 'recurring' : subagents ? 'subagents' : kind || (judging ? 'checking' : tasks ? 'tasks' : '');
   const badgeIcon = limit || kind || recurring || subagents ? outcomeIconHtml(badge, 16) : badge ? TASKS_SVG : '';
   const unread = !!act && !!act.unread && !attached;
 
@@ -1943,6 +1947,9 @@ function replaceDigests(entries, rows) {
 function digestFrame(id, digest) {
   if (digest) state.digests.set(id, carriedOver(state.digests.get(id), digest)); else state.digests.delete(id);
   renderListSoon();
+  // The chat on screen whose subagent this is shows what it does now.
+  const shown = state.current ? sessionOf(state.current.id) : null;
+  if (state.chat && shown && (shown.subagents || []).some((sub) => sub.child === id && sub.state === 'running')) state.chat.redraw();
 }
 
 // outcomeFrame is a verdict that changed, or went (null). Every outcome frame
@@ -4742,6 +4749,9 @@ async function boot() {
     host: dom.chat,
     sessionOf: (id) => sessionOf(id),
     sessions: () => state.sessions,
+    // A chat's digest: its line says what a subagent's chat does now, on
+    // its card at the foot of the chat that started it.
+    digestOf: (id) => state.digests.get(id) || null,
     status: () => updateStale(),
     openAsk: (chatId, askId) => showChatQuestions(chatId, { askId, only: true }),
     questions: (chatId, count) => drawQuestionsBtn(chatId, count),
