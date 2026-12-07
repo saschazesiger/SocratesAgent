@@ -61,7 +61,19 @@ type ChatRequest struct {
 	Temperature *float64  `json:"temperature,omitempty"`
 	MaxTokens   int       `json:"max_tokens,omitempty"`
 	Stream      bool      `json:"stream,omitempty"`
+	// Reasoning sets the model's thinking, where it has any; nil leaves it at
+	// the model's default, which for some (Claude Haiku 5.5) is to think.
+	Reasoning *Reasoning `json:"reasoning,omitempty"`
 }
+
+// Reasoning is OpenRouter's reasoning parameter.
+type Reasoning struct {
+	Enabled bool `json:"enabled"`
+}
+
+// NoReasoning turns the thinking off: for a task with a short answer and a
+// person waiting for it, where thinking first only takes time and tokens.
+func NoReasoning() *Reasoning { return &Reasoning{Enabled: false} }
 
 // Result is the outcome of a (streamed) completion.
 type Result struct {

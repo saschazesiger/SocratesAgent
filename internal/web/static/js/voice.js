@@ -95,6 +95,32 @@ export async function ttsMissing() {
   return ttsKeyState === false;
 }
 
+// What the page is showing while a dictation is made, by whoever knows it:
+// the open chat (session.js) and its agent's last answer (chatview.js). The
+// server reads the chat's repository for the words it is talked about in and
+// hands the answer to the cleanup as context (internal/server/dictation.go).
+const dictationSources = new Map();
+
+/**
+ * setDictationSource registers `fn` under `name`: it is asked, when a
+ * recording is sent, for the fields it knows - `{ chat }`, `{ recent }` - and
+ * answers what is true at that moment.
+ */
+export function setDictationSource(name, fn) {
+  dictationSources.set(name, fn);
+}
+
+function dictationContext() {
+  const out = {};
+  for (const fn of dictationSources.values()) {
+    try { Object.assign(out, fn() || {}); } catch { /* a source that fails adds nothing */ }
+  }
+  return {
+    chat: typeof out.chat === 'string' ? out.chat : '',
+    recent: typeof out.recent === 'string' ? out.recent.slice(-4000) : '',
+  };
+}
+
 /**
  * noKeyRefusal says whether a failed request was the server saying it has
  * no OpenRouter key: Status's 400 and the transcriber's both say so.
@@ -521,9 +547,10 @@ export async function dictateOnce({ onTime, onReady } = {}) {
   try {
     // Transcription only reads the audio back as words, so retrying it costs a
     // moment and loses nothing - which is what a bad line wants.
+    const context = dictationContext();
     const send = (audio) => request('/api/voice/transcribe', {
       method: 'POST', attempts: 3, timeout: 60000,
-      body: { audio: audio.base64, format: audio.format },
+      body: { audio: audio.base64, format: audio.format, chat: context.chat, recent: context.recent },
     });
     try {
       data = await send(result);

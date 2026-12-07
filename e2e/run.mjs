@@ -7433,9 +7433,13 @@ async function dictate() {
     ok(saved.ok(), 'the gateway is pointed at the stub', saved.status() + ' ' + stub.url);
     const transcribes = [];
     const formats = [];
+    const sent = [];
     await s.page.route('**/api/voice/transcribe', async (route) => {
       transcribes.push(route.request().method());
-      try { formats.push(JSON.parse(route.request().postData() || '{}').format); } catch { formats.push('?'); }
+      let body = {};
+      try { body = JSON.parse(route.request().postData() || '{}'); } catch { /* recorded as '?' */ }
+      formats.push(body.format || '?');
+      sent.push({ chat: body.chat, recent: body.recent });
       await route.fallback();
     });
 
@@ -7547,6 +7551,11 @@ async function dictate() {
     ok(toGateway.includes('/audio/transcriptions') && cleanup && cleanup.json.model === 'anthropic/claude-haiku-5.5' &&
       String(cleanup.json.messages[1].content).includes(stub.text),
     'the transcript was cleaned up by Haiku before it came back', JSON.stringify(toGateway));
+    // It is told where it is spoken: the chat, whose repository's words the
+    // server adds, with Socrates' own names, to what the cleanup knows.
+    ok(sent[0].chat === id && String(cleanup.json.messages[1].content).includes('They dictate into the chat') &&
+      /<glossary>[^<]*Antigravity/.test(String(cleanup.json.messages[1].content)),
+    'the dictation names its chat, and the cleanup gets the chat and the glossary', JSON.stringify(sent[0]));
 
     // And it stops there. The words are in the composer, not sent: the agent
     // has been told nothing, because nothing pressed Send for it.
@@ -7560,6 +7569,24 @@ async function dictate() {
     const ran = await awaitLog(s.page, 'you said: ' + stub.text, 30000);
     ok(ran && userTexts(await historyOf(s, id)).join('|') === stub.text,
       'and pressing it sends what was dictated, once, and the agent answers', oneLine(await lastAnswer(s.page)));
+
+    // The next dictation in the chat carries that answer: what is said now
+    // is most likely said about it, and its words are the ones to expect.
+    const cleanups = () => stub.calls.filter((c) => c.json && Array.isArray(c.json.messages) &&
+      String(c.json.messages[0].content || '').includes('raw speech-to-text transcript'));
+    const before = cleanups().length;
+    await s.page.click('#micBtn');
+    await s.page.waitForSelector('#recSheet[open]', { timeout: 15000 });
+    await wait(1300);
+    await s.page.click('#recSend');
+    for (let waited = 0; cleanups().length <= before && waited < 60000; waited += 250) await wait(250);
+    const again = cleanups().length > before;
+    const context = again ? String(cleanups()[before].json.messages[1].content) : '';
+    ok(again && sent[1] && sent[1].chat === id && /you said/.test(sent[1].recent) &&
+      /<context>[\s\S]*you said[\s\S]*<\/context>/.test(context),
+    'a dictation after an answer hands that answer to the cleanup as context', JSON.stringify(sent[1] || null));
+    await s.page.waitForFunction(() => /dictated tests/.test(document.querySelector('#chat .so-composer__input').value),
+      null, { timeout: 30000 }).catch(() => {});
 
     await shot(s.page, 'dictate');
     ok(unexpected(s.errors).length === 0, 'no console errors',

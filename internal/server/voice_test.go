@@ -6,11 +6,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/saschazesiger/SocratesAgent/internal/config"
 	"github.com/saschazesiger/SocratesAgent/internal/googletts"
+	"github.com/saschazesiger/SocratesAgent/internal/store"
 )
 
 /* ------------------------------------------------------ a fake Google API */
@@ -628,6 +630,71 @@ func TestTranscribeCleansUpTheTranscriptWithTheVocabulary(t *testing.T) {
 	if !strings.Contains(user, "<transcript>\n"+raw+"\n</transcript>") ||
 		!strings.Contains(user, "Z-Dash, worktree, make check, Socrates") || !strings.Contains(user, "German") {
 		t.Fatalf("cleanup input = %q", user)
+	}
+}
+
+// A dictation in a chat is told about the chat: the words of its repository
+// go to the transcriber and the cleanup, with Socrates' own names, and the
+// cleanup learns the chat's title, its repository and the agent's last
+// message - the end of it, where the question is.
+func TestTranscribeInAChatKnowsItsRepository(t *testing.T) {
+	raw := "Ja ähm dann bau das bitte in den Chat View ein und teste es mit Anti Gravity"
+	gateway := newDictationGateway(t, raw, "Ja, dann bau das bitte in chatview ein und teste es mit Antigravity.")
+	env := newEnv(t)
+	env.do(t, env.client, "POST", "/api/setup", `{"password":"a-good-password"}`)
+	env.configureOpenRouter(t, map[string]any{
+		"base_url": gateway.URL, "api_key": "k", "transcribe_model": "openai/gpt-transcribe",
+	})
+	work := filepath.Join(t.TempDir(), "SocratesAgent-1")
+	writeTree(t, work, map[string]string{
+		"README.md":                "# Socrates\n\nDrawn with `Z-Dash`; the `chatview` module renders chats.\n",
+		"internal/web/chatview.js": "",
+		"internal/web/flarbnik.go": "",
+	})
+	if err := env.store.CreateSession(&store.Session{ID: "c1", Title: "Better dictation", Harness: "claude",
+		Workdir: work, WorkdirMode: store.WorkdirRepo, Repo: "someone/SocratesAgent"}); err != nil {
+		t.Fatal(err)
+	}
+	recent := strings.Repeat("Ein langer Anfang. ", 200) + "Soll ich es in chatview einbauen?"
+	body, _ := json.Marshal(map[string]any{
+		"audio": base64.StdEncoding.EncodeToString(make([]byte, 4000)), "format": "webm",
+		"chat": "c1", "recent": recent,
+	})
+	res, decoded := env.do(t, env.client, "POST", "/api/voice/transcribe", string(body))
+	if res.StatusCode != http.StatusOK || decoded["cleaned"] != true {
+		t.Fatalf("transcribe: %d %#v", res.StatusCode, decoded)
+	}
+	// The repository is read while the first recording is transcribed: that
+	// one's transcriber knows the repository's name and Socrates' words.
+	prompt := gateway.fields["prompt"]
+	for _, want := range []string{"SocratesAgent", "Z-Dash", "Antigravity", "Claude Code"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the transcriber was not told %q: %q", want, prompt)
+		}
+	}
+	_, user := gateway.cleanupPrompt()
+	for _, want := range []string{`the chat "Better dictation", which works in someone/SocratesAgent`,
+		"<glossary>", "chatview", "Antigravity", "Claude Code", "Soll ich es in chatview einbauen?\n</context>"} {
+		if !strings.Contains(user, want) {
+			t.Errorf("the cleanup was not told %q:\n%s", want, user)
+		}
+	}
+	if strings.Count(user, "Ein langer Anfang.") > maxRecent/len("Ein langer Anfang. ")+1 {
+		t.Errorf("the agent's last message was not cut to its end")
+	}
+	if !strings.Contains(user, "flarbnik") {
+		t.Errorf("the cleanup was not told the repository's file names:\n%s", user)
+	}
+
+	// From the next one on, the transcriber knows the repository's words too.
+	res, decoded = env.do(t, env.client, "POST", "/api/voice/transcribe", string(body))
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("transcribe again: %d %#v", res.StatusCode, decoded)
+	}
+	for _, want := range []string{"chatview", "flarbnik"} {
+		if prompt := gateway.fields["prompt"]; !strings.Contains(prompt, want) {
+			t.Errorf("the second transcriber was not told %q: %q", want, prompt)
+		}
 	}
 }
 

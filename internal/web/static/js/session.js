@@ -50,7 +50,7 @@ import {
 } from './ui.js';
 import { mountBackupNotice } from './backup.js';
 import { mountDrawerWidth } from './drawerwidth.js';
-import { setVoiceKey, voiceKey, onVoiceKey, keyMissing, setTtsKey } from './voice.js';
+import { setVoiceKey, voiceKey, onVoiceKey, keyMissing, setTtsKey, setDictationSource } from './voice.js';
 import { explainNoKey } from './dictate.js';
 import { mountChat } from './chatview.js';
 import { recurringOf, recurringLine } from './tasks.js';
@@ -4682,6 +4682,9 @@ async function boot() {
     drawer: dom.sidebar,
     onChange: () => requestAnimationFrame(() => { if (state.term) state.term.refit(); }),
   });
+  // A dictation is told which chat it is made in: its repository's words
+  // are the ones it is likely to contain.
+  setDictationSource('session', () => ({ chat: state.current ? state.current.id : '' }));
   // Status and the microphone, mounted before anything is measured so that
   // the bar is its final height before the pane is fitted into what is left.
   state.assist = mountAssist({

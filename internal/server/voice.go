@@ -54,6 +54,10 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Audio  string `json:"audio"`  // base64, no data: prefix
 		Format string `json:"format"` // see audioFormats
+		// Chat is the chat open on the page, and Recent the last message
+		// its agent wrote there: where the words come from (dictation.go).
+		Chat   string `json:"chat"`
+		Recent string `json:"recent"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -93,10 +97,15 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	client := openrouter.New(settings.OpenRouter.BaseURL, settings.OpenRouter.APIKey)
 	prompt := strings.TrimSpace(settings.Voice.STTPrompt) + transcriptionHint(language)
-	words := s.vocabulary(settings)
+	// The repository's terms are read while the audio is transcribed: the
+	// transcriber gets what is known of them already, the cleanup all of it.
+	chat := strings.TrimSpace(body.Chat)
+	full := make(chan dictation, 1)
+	go func() { full <- s.dictationFor(settings, chat, body.Recent, true) }()
+	quick := s.dictationFor(settings, chat, body.Recent, false)
 	text, err := client.TranscribeWith(r.Context(), openrouter.Transcription{
 		Model: settings.OpenRouter.TranscribeModel, Prompt: prompt, Audio: raw,
-		Format: format, Language: language, Vocabulary: strings.Join(words, ", "),
+		Format: format, Language: language, Vocabulary: strings.Join(quick.Words, ", "),
 	})
 	if err != nil {
 		code := upstreamStatus(err)
@@ -108,7 +117,7 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text = strings.TrimSpace(text)
-	final, cleaned := cleanTranscript(r.Context(), client, settings, text, words)
+	final, cleaned := cleanTranscript(r.Context(), client, settings, text, <-full)
 	writeJSON(w, http.StatusOK, map[string]any{"text": final, "raw": text, "cleaned": cleaned})
 }
 

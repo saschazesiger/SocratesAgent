@@ -574,3 +574,38 @@ cheaper. Showing the words live while speaking is not needed: the text at the en
   Deepgram) would save about a second more but needs a key of its own and live display was not wanted.
   The old default `google/gemini-2.5-flash` is no longer served by OpenRouter; settings revision 3
   moves a document that still names it, and turns the cleanup on.
+
+## Revision 22 — dictation knows the chat it is spoken into, 2026-12-07
+
+After revision 21 the owner found that the words still came out wrong: Socrates' own names
+(Antigravity, the models) were not corrected, and a chat's repository gave the transcriber and the
+cleanup only its name. They asked for more of each repository's words, for the cleanup above all, and
+for the context to recognise what was misheard.
+
+- **The page says where it is spoken.** `voice.js` sends the open chat (`session.js`) and the last
+  answer of its agent (`chatview.js`) with the recording; the server reads the chat's title, its
+  repository and its folder from the store.
+- **A glossary read from the repository** (`internal/glossary`): the names its Markdown writes in
+  code style or spells its own way (inner capitals, hyphens between capitals, letters with digits,
+  acronyms), its module and package names, its folder names and its file names, the big files first.
+  Values in code style ("done"), section numbers (WP3), environment variables and folders of other
+  people's code stay out; a term counts once per document. 350 terms, cached per folder for ten
+  minutes; the first read (about 0.2–0.4 s on Socrates' own repository) runs while the audio is
+  transcribed, so the transcriber of the first dictation in a chat gets only what is already known.
+- **Socrates' own words**: its agents and their models from the catalogue (only the person's picks,
+  recent and default ones of an agent that lists a whole provider, OpenCode), its MCP servers and a
+  fixed list of its names (Claude Code, Codex, OpenCode, Antigravity, Z-Dash ...).
+- **Two lengths.** The transcriber's prompt gets the first 60 (the person's words, the repository's name
+  and its top 25, Socrates' names); the cleanup gets up to 500 in a `<glossary>`, with the chat, its
+  repository and the end (2000 characters) of the agent's last message in a `<context>`. The
+  instruction tells it to put a glossary or context word where the transcript has something that
+  sounds like it and makes less sense, and never to take anything else from the context.
+- **The cleanup does not think.** Haiku 5.5 on OpenRouter reasons by default: the reasoning used the
+  whole token budget, so the cleanup was cut off and the raw transcript came back, after 2–2.7 s.
+  `reasoning: {enabled: false}` (`openrouter.NoReasoning`) brings it back to 0.8–1.4 s with the
+  glossary and context included (about 5000 characters).
+
+Measured with the real Haiku and Socrates' own repository: "Anti Gravity" → Antigravity, "GPT 6.2
+Soul" → GPT-6.2-Sol, "Gemini vier Neon" → Gemini 4 Neon, "Chat View" → chatview, "Make DS Check" →
+make ds-check, "Sett Dash" → Z-Dash, "Eifon" → iPhone, "Dictation Go" → dictation.go; a question in
+the transcript stays a question.

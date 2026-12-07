@@ -42,7 +42,7 @@ import { chatOutbox, pendingFor, pendingAnswer, pendingModel, failedItem, queueA
 import { forgetAskDraft } from './askdialog.js';
 import { record, recPhase } from './dictate.js';
 import { typeHere } from './keyboard.js';
-import { speak, stopSpeaking } from './voice.js';
+import { speak, stopSpeaking, setDictationSource } from './voice.js';
 import { lightbox } from './lightbox.js';
 import { chatImages } from './md.js';
 
@@ -2000,6 +2000,21 @@ export function mountChat(ctx) {
     if (todoWatched) { todoWatch.unobserve(todoWatched); todoWatched = null; }
     todoInView = false;
   }
+
+  // lastAnswer is the newest answer of the chat on the stage that has text:
+  // what a dictation into it is most likely answering.
+  function lastAnswer() {
+    if (!session || !chat) return '';
+    for (let i = chat.timeline.length - 1; i >= 0; i -= 1) {
+      const entry = chat.timeline[i];
+      const message = entry.type === 'message' ? chat.messages.get(entry.id) : null;
+      if (!message || message.role !== 'assistant') continue;
+      const text = answerText(message);
+      if (text) return text;
+    }
+    return '';
+  }
+  setDictationSource('chat', () => ({ recent: lastAnswer() }));
 
   return {
     /** show puts a chat on the stage. */
