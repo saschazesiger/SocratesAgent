@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Limits on what is read. A glossary is a hint, so it is better small and
@@ -54,32 +55,59 @@ type entry struct {
 var (
 	mu    sync.Mutex
 	cache = map[string]entry{}
+	// reading is the folders being read now, each with the channel that is
+	// closed when its read is done: a second dictation in the same chat
+	// waits for the first read rather than starting another.
+	reading = map[string]chan struct{}{}
+	// now and read are the clock and the reader, for the tests.
+	now  = time.Now
+	read = Read
 )
 
 // Terms is the vocabulary of the folder dir, most telling first, at most
 // maxTerms of them. It never fails: a folder that cannot be read has no words.
-// The answer is cached per folder for cacheTTL.
+// The answer is cached per folder for cacheTTL, and a folder is read by one
+// caller at a time. The slice is shared: callers do not change it.
 func Terms(dir string) []string {
 	if dir == "" {
 		return nil
 	}
-	mu.Lock()
-	if e, ok := cache[dir]; ok && time.Since(e.at) < cacheTTL {
+	for {
+		mu.Lock()
+		if e, ok := cache[dir]; ok && now().Sub(e.at) < cacheTTL {
+			mu.Unlock()
+			return e.terms
+		}
+		wait, busy := reading[dir]
+		if !busy {
+			done := make(chan struct{})
+			reading[dir] = done
+			mu.Unlock()
+			terms := read(dir)
+			mu.Lock()
+			if len(cache) >= cacheSize {
+				evictLocked()
+			}
+			cache[dir] = entry{at: now(), terms: terms}
+			delete(reading, dir)
+			close(done)
+			mu.Unlock()
+			return terms
+		}
 		mu.Unlock()
-		return e.terms
+		<-wait
 	}
-	mu.Unlock()
-	terms := Read(dir)
-	mu.Lock()
-	if len(cache) >= cacheSize {
-		for key := range cache {
-			delete(cache, key)
-			break
+}
+
+// evictLocked makes room for one folder: the stalest goes.
+func evictLocked() {
+	oldest, at := "", time.Time{}
+	for key, e := range cache {
+		if oldest == "" || e.at.Before(at) {
+			oldest, at = key, e.at
 		}
 	}
-	cache[dir] = entry{at: time.Now(), terms: terms}
-	mu.Unlock()
-	return terms
+	delete(cache, oldest)
 }
 
 // Cached is Terms without the reading: the folder's terms when they are
@@ -87,7 +115,7 @@ func Terms(dir string) []string {
 func Cached(dir string) []string {
 	mu.Lock()
 	defer mu.Unlock()
-	if e, ok := cache[dir]; ok && time.Since(e.at) < cacheTTL {
+	if e, ok := cache[dir]; ok && now().Sub(e.at) < cacheTTL {
 		return e.terms
 	}
 	return nil
@@ -421,6 +449,9 @@ func (t *tally) prose(text string) {
 // codeTerm is a code span that is a name, not a snippet: up to three words
 // without the punctuation of an expression.
 func codeTerm(span string) bool {
+	if span == "" {
+		return false
+	}
 	if strings.Count(span, " ") > 2 || strings.ContainsAny(span, "=(){}<>|;$\\\"'*,") {
 		return false
 	}
@@ -471,17 +502,23 @@ var commonAcronym = map[string]bool{"OK": true, "TODO": true, "NOTE": true, "TIP
 	"SSH": true, "TLS": true, "DNS": true, "PATH": true, "HOME": true, "MIT": true, "README": true,
 	"ENV": true, "SQL": true, "USB": true, "PDF": true, "PNG": true, "AI": true, "LLM": true, "FAQ": true}
 
-// worthKeeping is the last filter: lengths, and what is not a word at all.
+// worthKeeping is the last filter: lengths, what is not a word at all, and
+// what could not be a name. A term goes into a model's prompt in a list
+// between tags, so a file called "a, b</glossary>..." must not get there:
+// only letters, digits, single spaces and the punctuation of names pass.
 func worthKeeping(term string) bool {
 	n := len([]rune(term))
-	if n < 3 || n > 40 {
+	if n < 3 || n > 40 || !utf8.ValidString(term) || strings.Contains(term, "  ") {
 		return false
 	}
 	hasLetter := false
 	for _, r := range term {
-		if unicode.IsLetter(r) {
+		switch {
+		case unicode.IsLetter(r):
 			hasLetter = true
-			break
+		case unicode.IsDigit(r), strings.ContainsRune(nameMarks, r):
+		default:
+			return false
 		}
 	}
 	if !hasLetter {
@@ -492,6 +529,9 @@ func worthKeeping(term string) bool {
 	}
 	return !stopword[strings.ToLower(term)] && !commonAcronym[strings.ToUpper(term)]
 }
+
+// nameMarks are the characters besides letters and digits a name may have.
+const nameMarks = " ._-+/:@#&"
 
 // stopword are code spans that are values, not names.
 var stopword = map[string]bool{"true": true, "false": true, "null": true, "nil": true, "none": true,

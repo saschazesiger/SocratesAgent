@@ -2,13 +2,16 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
 
+	"github.com/saschazesiger/SocratesAgent/internal/catalog"
 	"github.com/saschazesiger/SocratesAgent/internal/config"
 	"github.com/saschazesiger/SocratesAgent/internal/glossary"
 	"github.com/saschazesiger/SocratesAgent/internal/harnesses"
@@ -24,7 +27,7 @@ import (
 // cleanupTimeout bounds the second step. Past it the raw transcript is good
 // enough: a cleanup that makes the person wait longer than the recording took
 // to transcribe costs more than it brings.
-const cleanupTimeout = 6 * time.Second
+var cleanupTimeout = 6 * time.Second
 
 // cleanupMinWords is the shortest transcript worth cleaning. "Ja." or "Run the
 // tests" has nothing to clean, and the round trip would only make it later.
@@ -62,6 +65,9 @@ Rules:
 
 Reply with the cleaned text only: no quotes, no preamble, no tags.`
 
+// repoTerms reads a chat's folder for its words; a test slows it down.
+var repoTerms = glossary.Terms
+
 // socratesWords are the names Socrates itself is talked about in, beyond
 // what its catalogue lists: the agents, the providers and its own parts.
 var socratesWords = []string{"Socrates", "Claude Code", "Codex", "OpenCode", "Antigravity",
@@ -96,7 +102,7 @@ func (s *Server) dictationFor(settings config.Settings, chatID, recent string, r
 	var d dictation
 	seen := map[string]bool{}
 	add := func(word string) {
-		word = strings.TrimSpace(word)
+		word = fitWord(word)
 		key := strings.ToLower(word)
 		if word == "" || seen[key] || len(d.Glossary) >= maxGlossary {
 			return
@@ -110,7 +116,7 @@ func (s *Server) dictationFor(settings config.Settings, chatID, recent string, r
 	var terms []string
 	if chatID != "" && s.store != nil {
 		if row, err := s.store.GetSession(chatID); err == nil && row != nil {
-			d.Chat = strings.TrimSpace(row.Title)
+			d.Chat = oneLine(defuse(strings.ToValidUTF8(row.Title, "")), 200)
 			d.Repo = row.Repo
 			if d.Repo == "" && row.Workdir != "" {
 				d.Repo = filepath.Base(row.Workdir)
@@ -119,7 +125,7 @@ func (s *Server) dictationFor(settings config.Settings, chatID, recent string, r
 				add(path.Base(d.Repo))
 			}
 			if read {
-				terms = glossary.Terms(row.Workdir)
+				terms = repoTerms(row.Workdir)
 			} else {
 				terms = glossary.Cached(row.Workdir)
 			}
@@ -133,7 +139,11 @@ func (s *Server) dictationFor(settings config.Settings, chatID, recent string, r
 	for _, word := range socratesWords {
 		add(word)
 	}
-	s.catalogWords(add)
+	if s.catalog != nil {
+		if snap, ok := s.catalog.Cached(); ok {
+			catalogWords(snap, add)
+		}
+	}
 	d.Words = append([]string(nil), d.Glossary[:min(len(d.Glossary), maxTranscriberWords)]...)
 
 	for _, term := range terms {
@@ -157,7 +167,7 @@ func (s *Server) dictationFor(settings config.Settings, chatID, recent string, r
 		add(preset.Label)
 	}
 
-	recent = strings.TrimSpace(recent)
+	recent = strings.TrimSpace(defuse(strings.ToValidUTF8(recent, "")))
 	if runes := []rune(recent); len(runes) > maxRecent {
 		recent = "…" + string(runes[len(runes)-maxRecent:])
 	}
@@ -165,18 +175,46 @@ func (s *Server) dictationFor(settings config.Settings, chatID, recent string, r
 	return d
 }
 
+// maxWordRunes is the longest entry of the glossary: a name, not a sentence.
+const maxWordRunes = 60
+
+// fitWord makes one entry of the glossary out of a word from anywhere - the
+// person's list, a model's label, a repository's name: on one line, without
+// what could close the tags it is listed between or end the list early, and
+// not too long. What is left of a word that was none is the empty string.
+func fitWord(word string) string {
+	word = strings.Map(func(r rune) rune {
+		switch {
+		case r == '<' || r == '>' || r == ',' || r == '\uFFFD':
+			return -1
+		case unicode.IsControl(r) || unicode.IsSpace(r):
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(word, ""))
+	word = strings.Join(strings.Fields(word), " ")
+	word = strings.Trim(word, "\"'()[]{} ")
+	if len([]rune(word)) > maxWordRunes {
+		return ""
+	}
+	return word
+}
+
+// promptTags are the tags the cleanup's message is built of.
+var promptTags = regexp.MustCompile(`(?i)<\s*/?\s*(glossary|context|transcript)\b[^>]*>`)
+
+// defuse takes the prompt's own tags out of a text that goes between them -
+// an agent's answer quoting a prompt, a transcript of somebody reading one
+// out - so that the text cannot end its part early and start another.
+func defuse(text string) string {
+	return promptTags.ReplaceAllString(text, "($1)")
+}
+
 // catalogWords adds what the agent picker offers: each agent's name and the
 // names of its models. An agent that lists a whole provider's catalogue
 // (OpenCode) adds only the models the person uses - the favourites, the
 // recent ones and its default - since a thousand names are no hint.
-func (s *Server) catalogWords(add func(string)) {
-	if s.catalog == nil {
-		return
-	}
-	snap, ok := s.catalog.Cached()
-	if !ok {
-		return
-	}
+func catalogWords(snap catalog.Snapshot, add func(string)) {
 	for _, a := range snap.Agents {
 		if !a.Enabled {
 			continue
@@ -232,7 +270,7 @@ func cleanTranscript(ctx context.Context, client *openrouter.Client, settings co
 	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
 	defer cancel()
 	zero := 0.0
-	res, err := client.Chat(ctx, openrouter.ChatRequest{
+	req := openrouter.ChatRequest{
 		Model:       model,
 		Temperature: &zero,
 		// A cleaned text is about as long as the transcript; the headroom is
@@ -245,7 +283,15 @@ func cleanTranscript(ctx context.Context, client *openrouter.Client, settings co
 			{Role: "system", Content: cleanupInstruction},
 			{Role: "user", Content: user},
 		},
-	}, nil)
+	}
+	res, err := client.Chat(ctx, req, nil)
+	if refusesNoReasoning(err) {
+		// A model that cannot work without thinking says so with a 400; it
+		// is asked again the way it works, with room for the thinking.
+		req.Reasoning = nil
+		req.MaxTokens += reasoningHeadroom
+		res, err = client.Chat(ctx, req, nil)
+	}
 	if err != nil {
 		log.Printf("dictation: cleanup with %s skipped: %v", model, err)
 		return raw, false
@@ -256,6 +302,17 @@ func cleanTranscript(ctx context.Context, client *openrouter.Client, settings co
 		return raw, false
 	}
 	return out, true
+}
+
+// reasoningHeadroom is what a model that must think is given on top.
+const reasoningHeadroom = 2000
+
+// refusesNoReasoning says whether a failed cleanup was the model refusing to
+// work with its thinking turned off.
+func refusesNoReasoning(err error) bool {
+	var routed *openrouter.StatusError
+	return errors.As(err, &routed) && routed.Status == 400 &&
+		strings.Contains(strings.ToLower(routed.Error()), "reason")
 }
 
 // cleanupMessage is the cleanup model's user message: what it knows about
@@ -276,7 +333,7 @@ func cleanupMessage(settings config.Settings, raw string, d dictation) string {
 		b.WriteString("\n<context>\nThe agent's last message in this chat, which the speaker may be answering:\n" +
 			d.Recent + "\n</context>\n")
 	}
-	b.WriteString("\n<transcript>\n" + raw + "\n</transcript>")
+	b.WriteString("\n<transcript>\n" + defuse(raw) + "\n</transcript>")
 	return b.String()
 }
 

@@ -3,8 +3,10 @@ package server
 import (
 	"encoding/base64"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/saschazesiger/SocratesAgent/internal/config"
 	"github.com/saschazesiger/SocratesAgent/internal/googletts"
@@ -37,6 +39,10 @@ func upstreamStatus(err error) int {
 	}
 	return http.StatusBadGateway
 }
+
+// glossaryWait is how long a finished transcript waits for the words of its
+// chat's repository, once they are being read (dictation.go).
+var glossaryWait = 1500 * time.Millisecond
 
 // audioFormats are the containers the page may send. The page records Opus
 // (webm, or ogg) or AAC (mp4, Safari) where the browser can, which is a tenth
@@ -117,7 +123,16 @@ func (s *Server) handleTranscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text = strings.TrimSpace(text)
-	final, cleaned := cleanTranscript(r.Context(), client, settings, text, <-full)
+	// The read is bounded: a repository on a slow disk costs the cleanup its
+	// repository's words, never the person their wait.
+	var d dictation
+	select {
+	case d = <-full:
+	case <-time.After(glossaryWait):
+		log.Printf("dictation: the words of chat %s were not read in time; the cleanup goes without them", chat)
+		d = quick
+	}
+	final, cleaned := cleanTranscript(r.Context(), client, settings, text, d)
 	writeJSON(w, http.StatusOK, map[string]any{"text": final, "raw": text, "cleaned": cleaned})
 }
 
