@@ -1762,7 +1762,7 @@ const NATIVE_END = {
  * { key, source ('native' | 'socrates'), kind ('agent' | 'workflow'), id,
  * title, glyph, label (its agent, model, type), state ('running', 'done',
  * 'failed', 'stopped'), since, ended, doing, note, stopId, child, part,
- * facts }, oldest first. `harness` is the chat's own agent; `digestOf(id)`
+ * facts }: the ones at work first. `harness` is the chat's own agent; `digestOf(id)`
  * a chat's digest, whose line says what a subagent's chat does now;
  * `harnessLabel` and `modelName` name an agent and a model.
  */
@@ -1779,6 +1779,11 @@ export function subagentItems(chat, subs, {
   const alive = !!chat && !(chat.process === 'parked' || chat.process === 'exited' || chat.process === 'failed');
   for (const part of chat ? chat.parts.values() : []) {
     if (part.kind !== 'tool') continue;
+    // The cheap tests first: a long chat has thousands of calls.
+    const running = part.state === 'running';
+    if (running && !alive) continue;
+    const ended = running ? 0 : Number(part.updatedAt || part.at) || 0;
+    if (!running && (!ended || now - ended > shownFor)) continue;
     const tool = toolOf(part);
     const kind = agentKind(part, tool);
     if (!kind) continue;
@@ -1788,10 +1793,6 @@ export function subagentItems(chat, subs, {
       inside = up.kind === 'tool' && !!agentKind(up);
     }
     if (inside) continue;
-    const running = part.state === 'running';
-    if (running && !alive) continue;
-    const ended = running ? 0 : Number(part.updatedAt || part.at) || 0;
-    if (!running && (!ended || now - ended > shownFor)) continue;
     const facts = agentFacts(part, tool);
     const c = tool.content;
     const a = tool.agent;
@@ -1825,7 +1826,11 @@ export function subagentItems(chat, subs, {
       stopId: running ? sub.id : '', child: sub.child_gone ? '' : sub.child, part: null, facts: null,
     });
   }
-  return items.sort((x, y) => (x.since || x.ended) - (y.since || y.ended));
+  // The ones at work first, oldest first, where the fold opens; then the
+  // ones that ended, the latest first.
+  const live = items.filter((item) => item.state === 'running').sort((x, y) => x.since - y.since);
+  const ended = items.filter((item) => item.state !== 'running').sort((x, y) => (y.ended || y.since) - (x.ended || x.since));
+  return [...live, ...ended];
 }
 
 // subagentsCounted is how many subagents (and workflows) a list holds: "1
