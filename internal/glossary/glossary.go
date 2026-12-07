@@ -35,7 +35,8 @@ const (
 	maxDocs      = 60       // Markdown files read
 	maxDocBytes  = 96 << 10 // per Markdown file
 	maxDocsTotal = 2 << 20  // all Markdown together
-	maxTerms     = 350      // terms kept per folder
+	maxTerms     = 350      // terms a prompt gets (Vocabulary.Top)
+	maxIndex     = 5000     // terms a transcript is matched against
 	listTimeout  = 3 * time.Second
 )
 
@@ -49,7 +50,7 @@ const cacheSize = 32
 
 type entry struct {
 	at    time.Time
-	terms []string
+	vocab *Vocabulary
 }
 
 var (
@@ -64,11 +65,11 @@ var (
 	read = Read
 )
 
-// Terms is the vocabulary of the folder dir, most telling first, at most
-// maxTerms of them. It never fails: a folder that cannot be read has no words.
-// The answer is cached per folder for cacheTTL, and a folder is read by one
-// caller at a time. The slice is shared: callers do not change it.
-func Terms(dir string) []string {
+// Terms is the vocabulary of the folder dir. It never fails: a folder that
+// cannot be read has no words. The answer is cached per folder for cacheTTL,
+// and a folder is read by one caller at a time. It is shared: callers do not
+// change it.
+func Terms(dir string) *Vocabulary {
 	if dir == "" {
 		return nil
 	}
@@ -76,23 +77,23 @@ func Terms(dir string) []string {
 		mu.Lock()
 		if e, ok := cache[dir]; ok && now().Sub(e.at) < cacheTTL {
 			mu.Unlock()
-			return e.terms
+			return e.vocab
 		}
 		wait, busy := reading[dir]
 		if !busy {
 			done := make(chan struct{})
 			reading[dir] = done
 			mu.Unlock()
-			terms := read(dir)
+			vocab := read(dir)
 			mu.Lock()
 			if len(cache) >= cacheSize {
 				evictLocked()
 			}
-			cache[dir] = entry{at: now(), terms: terms}
+			cache[dir] = entry{at: now(), vocab: vocab}
 			delete(reading, dir)
 			close(done)
 			mu.Unlock()
-			return terms
+			return vocab
 		}
 		mu.Unlock()
 		<-wait
@@ -110,19 +111,19 @@ func evictLocked() {
 	delete(cache, oldest)
 }
 
-// Cached is Terms without the reading: the folder's terms when they are
+// Cached is Terms without the reading: the folder's vocabulary when it is
 // known and fresh, and nil otherwise.
-func Cached(dir string) []string {
+func Cached(dir string) *Vocabulary {
 	mu.Lock()
 	defer mu.Unlock()
 	if e, ok := cache[dir]; ok && now().Sub(e.at) < cacheTTL {
-		return e.terms
+		return e.vocab
 	}
 	return nil
 }
 
 // Read is Terms without the cache.
-func Read(dir string) []string {
+func Read(dir string) *Vocabulary {
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return nil
 	}
@@ -133,7 +134,8 @@ func Read(dir string) []string {
 	}
 	t.paths(dir, files)
 	t.docs(dir, files)
-	return t.ranked(maxTerms)
+	all := t.ranked(maxIndex)
+	return NewVocabulary(all[:min(len(all), maxTerms)], all)
 }
 
 // listFiles is the folder's tracked files, or where it is not a repository,
@@ -404,6 +406,10 @@ var (
 	// envName an environment variable: names, but not ones anybody says.
 	reference = regexp.MustCompile(`^[A-Z]{1,3}\.?\d+[a-z]?$`)
 	envName   = regexp.MustCompile(`^[A-Z0-9]+(_[A-Z0-9]+)+$`)
+	// hash is a commit or a checksum, and media a picture or a recording:
+	// written in a project, never said.
+	hash  = regexp.MustCompile(`^[0-9a-f]{7,}$`)
+	media = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|webp|svg|ico|mp4|webm|mp3|wav|pdf|zip|gz)$`)
 )
 
 // prose scores one document. Code spans are what a project names, and they
@@ -428,8 +434,12 @@ func (t *tally) prose(text string) {
 		// ("text", "done"): it is an ordinary word to a transcriber.
 		if codeTerm(span) && !plainWord.MatchString(span) {
 			note(span, 2)
-			// A file is said by its name: `js/chatview.js` is "chatview".
-			if base := path.Base(span); sourceLike(base) {
+		}
+		// A file is said by its name, however deep its path:
+		// `internal/web/chatview.js` is "chatview.js" and "chatview".
+		if base := path.Base(span); strings.Contains(span, "/") || sourceLike(span) {
+			if sourceLike(base) && !strings.ContainsAny(span, " ") {
+				note(base, 2)
 				note(strings.TrimSuffix(base, path.Ext(base)), 2)
 			}
 		}
@@ -524,7 +534,7 @@ func worthKeeping(term string) bool {
 	if !hasLetter {
 		return false
 	}
-	if reference.MatchString(term) || envName.MatchString(term) {
+	if reference.MatchString(term) || envName.MatchString(term) || (hash.MatchString(term) && strings.ContainsAny(term, "0123456789")) || media.MatchString(term) {
 		return false
 	}
 	return !stopword[strings.ToLower(term)] && !commonAcronym[strings.ToUpper(term)]

@@ -609,3 +609,43 @@ Measured with the real Haiku and Socrates' own repository: "Anti Gravity" → An
 Soul" → GPT-6.2-Sol, "Gemini vier Neon" → Gemini 4 Neon, "Chat View" → chatview, "Make DS Check" →
 make ds-check, "Sett Dash" → Z-Dash, "Eifon" → iPhone, "Dictation Go" → dictation.go; a question in
 the transcript stays a question.
+
+## Revision 23 — dictation tested hard, and hardened, 2026-12-07
+
+The owner asked for dictation to be tested much more thoroughly, to make it as durable and good as
+possible. What the tests found, and what changed:
+
+- **Tests.** `internal/glossary` has table, edge-case, cache, race and fuzz tests (`FuzzProse`,
+  `FuzzMatch`); `internal/server/dictation_test.go` covers the dictation's words and context, the caps,
+  hostile input, every failing cleanup, a slow repository, a slow cleanup and dictations at once.
+  `internal/server/dictation_live_test.go` is the live part, off without a key: a corpus of 47
+  transcripts (names heard wrong, self-corrections, questions, prompt injection, English in German,
+  context that must not leak in, ordinary words that must stay; twelve held out of the prompt's
+  examples) run several times through the cleanup, and ten sentences spoken by Google TTS, encoded as
+  the page encodes them, some under noise, sent through `/api/voice/transcribe`.
+- **Found and fixed by them:**
+  - An empty code span (`` `  ` ``) in a document crashed the repository reader (fuzzing).
+  - File names and titles could carry the prompt's own tags; terms now pass only as names (letters,
+    digits, `._-+/:@#&`), and the prompt's tags are taken out of every text that goes between them.
+  - A name too far down a large repository's list (`dictation.go` was term 1627 of Socrates) never
+    reached the cleanup. `glossary.Vocabulary.Match` now finds the terms a transcript contains as they
+    were heard ("Chat View", "make DS check", "dictation Punkt go") among up to 5000 terms, and the
+    cleanup gets them as `<hints>`; words already written as one of the terms get none.
+  - Haiku sometimes wrote its thinking into the answer ("Wait, I should only output …"). The answer
+    now comes in `<cleaned>` tags and the last pair is taken; an answer half again as long as the
+    transcript, or in the other language (German/English by their common words), is refused and the
+    transcript used.
+  - Haiku translated English dictation into German when told the speaker usually speaks German; the
+    message now says to keep every sentence in its language. It changed a version number to match
+    the only version the glossary knew (GPT-6.2 → 6.1); a rule forbids changing numbers.
+  - Path code spans (`internal/server/dictation.go`) now give the file name and its stem.
+  - A finished transcript waits at most 1.5 s for its repository's words; a repository is read once
+    for many dictations at once, and the cache drops the stalest folder.
+  - A cleanup model that refuses to work without thinking is asked again with it (none of those tried
+    did: Gemini 4 Hydrogen ignored the setting and timed out).
+- **Measured** after the changes, with Socrates' repository and live catalogue: the corpus 183 of 188
+  right (97 %), cleanup latency p50 0.92 s, p90 1.26 s; the spoken sentences 10 of 10, twice, 1.9 s
+  mean from upload to text. The misses left: "ähm lieber" read as content rather than a correction,
+  and "force with lease" without its dashes. Compared as cleanup models on the corpus: GPT-6.1-Terra
+  98 % but 1.6 s and about ten times the price, MiniMax M3.1 Flash 94 %, Gemini 4 Hydrogen too slow.
+  Haiku stays.

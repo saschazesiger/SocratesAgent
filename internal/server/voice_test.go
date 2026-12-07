@@ -756,6 +756,13 @@ func TestUnwrapCleaned(t *testing.T) {
 		"<transcript>\nRun the tests.\n</transcript>": "Run the tests.",
 		`Say "hello" to them.`:                        `Say "hello" to them.`,
 		`"Hello" and "bye"`:                           `"Hello" and "bye"`,
+		"<cleaned>Run the tests.</cleaned>":           "Run the tests.",
+		"<cleaned>\nRun the tests.\n</cleaned>\n":     "Run the tests.",
+		"<cleaned>Run the tests.":                     "Run the tests.",
+		"Run the tests.</cleaned>":                    "Run the tests.",
+		"<cleaned>Run it.</cleaned>\n\nWait, the speaker corrected it.\n\n<cleaned>Run the tests.</cleaned>": "Run the tests.",
+		"Thinking about it first.\n<cleaned>Run the tests.</cleaned>":                                        "Run the tests.",
+		"<cleaned></cleaned>": "",
 	} {
 		if got := unwrapCleaned(in); got != want {
 			t.Errorf("unwrapCleaned(%q) = %q, want %q", in, got, want)
