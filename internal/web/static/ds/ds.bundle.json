@@ -453,7 +453,7 @@
     },
     {
       "name": "chevronLeft",
-      "reason": "static/js/chatparts.js:2070"
+      "reason": "static/js/chatparts.js:2076"
     },
     {
       "name": "chevronFirst",
@@ -609,7 +609,7 @@
     },
     {
       "name": "volume",
-      "reason": "static/js/chatparts.js:2370"
+      "reason": "static/js/chatparts.js:2376"
     },
     {
       "name": "mail",
@@ -769,7 +769,7 @@
     },
     {
       "name": "user",
-      "reason": "static/js/chatparts.js:2462"
+      "reason": "static/js/chatparts.js:2468"
     },
     {
       "name": "users",
@@ -1596,7 +1596,7 @@
     "ds-content": "static/admin.html:93",
     "ds-density-tight": "static/admin.html:471",
     "ds-dialog": "static/index.html:211",
-    "ds-dialog--bottom": "static/js/session.js:2761",
+    "ds-dialog--bottom": "static/js/session.js:2763",
     "ds-dialog--contained": "static/index.html:211",
     "ds-dialog--full": "static/js/askdialog.js:473",
     "ds-dialog--full-narrow": "static/js/boards.js:392",
@@ -1606,7 +1606,7 @@
     "ds-dialog__body": "static/js/adminmcp.js:858",
     "ds-dialog__box": "static/index.html:213",
     "ds-dialog__head": "static/js/chattests.js:527",
-    "ds-dialog__list": "static/js/session.js:2761",
+    "ds-dialog__list": "static/js/session.js:2763",
     "ds-dialog__text": "static/index.html:338",
     "ds-dialog__title": "static/index.html:262",
     "ds-disclosure": "static/admin.html:361",
@@ -1691,10 +1691,10 @@
     "ds-menu": "static/index.html:257",
     "ds-menu__check": "static/js/accountpicker.js:230",
     "ds-menu__divider": "static/js/accountpicker.js:188",
-    "ds-menu__heading": "static/js/session.js:2835",
+    "ds-menu__heading": "static/js/session.js:2837",
     "ds-menu__item": "static/js/accountpicker.js:188",
     "ds-menu__label": "static/js/accountpicker.js:188",
-    "ds-menu__meta": "static/js/session.js:2717",
+    "ds-menu__meta": "static/js/session.js:2719",
     "ds-meta": "static/admin.html:109",
     "ds-meter": "static/js/costs.js:650",
     "ds-mono": "static/js/admingithub.js:336",
@@ -1784,7 +1784,7 @@
     "ds-timeline__meta": "static/js/chattests.js:599",
     "ds-timeline__text": "static/js/chattests.js:599",
     "ds-timeline__title": "static/js/chattests.js:599",
-    "ds-toast": "static/js/session.js:3820",
+    "ds-toast": "static/js/session.js:3822",
     "ds-toasts": "static/admin.html:645",
     "ds-tone-error": "static/js/accounts.js:119",
     "ds-tone-neutral": "static/js/admingithub.js:195",
