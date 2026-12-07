@@ -1485,7 +1485,7 @@ function rowHtml(session) {
   const resting = live && !busy && !waiting && !limit && !judging && !tasks && status !== 'done'
     && (!kind || kind === 'complete');
   const subagents = resting && !recurring ? subagentsOf(session) : null;
-  if (recurring && !busy && !waiting && !limit) word = recurringLine(recurring);
+  if (recurring && live && !busy && !waiting && !limit) word = recurringLine(recurring);
   else if (subagents) word = subagentLine(subagents);
   // The corner: the limit a chat stopped at, else a recurring task's mark,
   // else the subagents', else the verdict once it is in, else the hourglass
@@ -1931,6 +1931,8 @@ function replaceDigests(entries, rows) {
   const held = new Map(state.digests);
   const listed = Array.isArray(rows) ? new Map(rows.filter(Boolean).map((row) => [row.id, row])) : null;
   replaceMap(state.digests, entries);
+  // The chat on screen draws what its subagents' chats do now again.
+  if (state.chat) state.chat.redraw();
   for (const [id, digest] of held) {
     const now = state.digests.get(id);
     if (now) {

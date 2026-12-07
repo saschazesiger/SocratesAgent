@@ -1942,7 +1942,8 @@ export function scheduledFold(schedules, tasks, { open = false, now = Date.now()
     rows.push({
       key: 'sc:' + sc.id, glyph: sc.recurring ? 'repeat' : 'clock', recurring: !!sc.recurring,
       name: prompt || reason || when, summary: when, note: reason && reason !== prompt ? reason : '',
-      words: at > now ? 'In ' + renewsIn(at / 1000, now) : 'Due', tone: '', due: at || Number.MAX_SAFE_INTEGER, task: '',
+      // A cron job between its runs has no next time of its own to say.
+      words: at > now ? 'In ' + renewsIn(at / 1000, now) : at ? 'Due' : 'Later', tone: '', due: at || Number.MAX_SAFE_INTEGER, task: '',
       prompt: sc.prompt || '',
     });
   }

@@ -1258,7 +1258,12 @@ export function mountChat(ctx) {
       const part = picked ? chat.parts.get(picked) : null;
       if (picked && !part) picked = '';
       morph(body, part
-        ? jobDetail(part, view, { running: listed.jobs.some((job) => job.id === picked), stopping: stoppingJobs })
+        // A subagent at work inside the turn is no background job, and
+        // still runs: its card in the fold says so too.
+        ? jobDetail(part, view, {
+          running: listed.jobs.some((job) => job.id === picked) || subagentsNow().some((item) => item.id === picked && item.state === 'running'),
+          stopping: stoppingJobs,
+        })
         : jobsList(listed, { items: subagentsNow(), stopping: stoppingAny() }), wheelHooks);
     };
     const pick = (id) => {
