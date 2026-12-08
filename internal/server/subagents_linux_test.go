@@ -600,3 +600,61 @@ func TestSubagentBoundsAndTheParentsRepository(t *testing.T) {
 		t.Fatal("a parent that is gone, or in a folder, has a repository")
 	}
 }
+
+// A subagent whose turn ends with a wakeup of its own due (Claude Code's
+// ScheduleWakeup) is not done yet: its answer now is no report. Once
+// nothing is scheduled any more, it is.
+func TestASubagentWithAWakeupDueRunsOn(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	c.withAgents(t)
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	if res := ep.Call(context.Background(), chattools.StartSubagent,
+		json.RawMessage(`{"prompt":"Look again later.\n/do /schedule 4","title":"Later"}`)); res.Error {
+		t.Fatalf("start: %+v", res)
+	}
+	sub := c.onlySubagent(t, parent)
+	c.waitJournal(t, sub.Child, 30*time.Second, "its turn ended with a wakeup", func(evs []agent.Event) bool {
+		return count(evs, func(ev agent.Event) bool { return ev.Type == agent.TypeTurnEnded }) > 0 &&
+			count(evs, func(ev agent.Event) bool { return ev.Type == agent.TypeSchedules }) > 0
+	})
+	for i := 0; i < 5; i++ {
+		c.srv.subs.pass(context.Background())
+		time.Sleep(100 * time.Millisecond)
+	}
+	if got, _ := c.srv.store.GetSubagent(sub.ID); !got.Running() {
+		t.Fatalf("ended while its wakeup was due: %+v", got)
+	}
+	got := c.subPassed(t, sub.ID, "done once the wakeup is gone", func(s store.Subagent) bool { return !s.Running() })
+	if got.State != store.SubagentDone {
+		t.Fatalf("after the wakeup: %+v", got)
+	}
+}
+
+// A job that fails or is stopped by the clock takes its message out of the
+// chat's outbox if its agent never took it up: no later host runs a job
+// that says it ended. A follow-up's message, the next job's, stays.
+func TestAnEndedJobLeavesNoMessageToRunLater(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	c.withAgents(t)
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	if res := ep.Call(context.Background(), chattools.StartSubagent,
+		json.RawMessage(`{"prompt":"Slow.\n/do /sleep 20","title":"Unsent"}`)); res.Error {
+		t.Fatalf("start: %+v", res)
+	}
+	sub := c.onlySubagent(t, parent)
+	// As a host that never acknowledged the job left it, and the next job's.
+	for _, key := range []string{"subagent-" + sub.ID + "-job-1", "subagent-" + sub.ID + "-job-2"} {
+		if _, err := c.srv.store.PutOutbox(sub.Child, key, json.RawMessage(`{"op":"send","text":"x"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.srv.endJob(context.Background(), sub.ID, 1, store.SubagentFailed, "", "Its agent did not take up the job.")
+	pending, err := c.srv.store.Outbox(sub.Child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].ClientID != "subagent-"+sub.ID+"-job-2" {
+		t.Fatalf("the outbox after the job failed: %+v", pending)
+	}
+	_ = c.srv.store.ClearOutbox(sub.Child)
+}

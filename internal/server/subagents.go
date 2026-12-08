@@ -819,7 +819,7 @@ func (s *Server) waitSubagents(ctx context.Context, row *store.Session, a subArg
 			return chattools.Response{Text: err.Error(), Error: true}
 		}
 		for _, sub := range subs {
-			if sub.Chat == row.ID && (sub.Running() || sub.Undelivered()) {
+			if sub.Chat == row.ID && (sub.Running() || sub.Undelivered() || sending(&sub)) {
 				ids = append(ids, sub.ID)
 			}
 		}
@@ -1072,6 +1072,8 @@ func (s *Server) listSubagents(row *store.Session) chattools.Response {
 			fmt.Fprintf(&b, "running for %s", spanWords(int64(now.Sub(time.UnixMilli(sub.TurnAt))/time.Second), false))
 		case sub.Delivered == store.DeliveredTool:
 			b.WriteString(sub.State + "; its report reached you as a wait's answer")
+		case sending(&sub):
+			b.WriteString(sub.State + "; its report is on its way to you as a message")
 		case sub.Delivered == store.DeliveredMessage:
 			b.WriteString(sub.State + "; its report reached you as a message")
 		case sub.Delivered == store.DeliveredNobody:
@@ -1175,6 +1177,14 @@ func (sc *subClock) look(ctx context.Context, id string) {
 	if sum.LastOutcome == agent.OutcomeCompleted && (sum.Tasks > 0 || sum.Agents > 0) {
 		return
 	}
+	// So may a turn it scheduled for itself (Claude Code's ScheduleWakeup,
+	// "I'll look again in 5 minutes") that is due within its time: its
+	// answer now is no report yet. A cron job with no next time says
+	// nothing of when, and holds nothing.
+	if sum.LastOutcome == agent.OutcomeCompleted && sum.Schedules > 0 && sum.WakesAt > 0 &&
+		sum.WakesAt <= sub.TurnAt+sc.jobLimit.Milliseconds() {
+		return
+	}
 	if pending, err := srv.store.Outbox(row.ID); err != nil || len(pending) > 0 {
 		return
 	}
@@ -1239,6 +1249,15 @@ func (s *Server) endJob(ctx context.Context, id string, job int, state, report, 
 		return
 	}
 	log.Printf("subagents: %s ended job %d: %s %s", id, sub.Jobs, state, why)
+	if state != store.SubagentDone {
+		// A job that failed or stopped before its agent took it up stays
+		// unsent: a later host would run it while the job says it ended,
+		// and its report would reach nobody. Only this job's message goes;
+		// a follow-up sent meanwhile is the next job's.
+		if err := s.store.DeleteOutbox(sub.Child, fmt.Sprintf("subagent-%s-job-%d", sub.ID, job)); err != nil {
+			log.Printf("subagents: chat %s: could not drop the job's message: %v", sub.Child, err)
+		}
+	}
 	if row, err := s.store.GetSession(sub.Child); err == nil {
 		if row.Status != store.StatusDone {
 			if err := s.store.SetSessionStatus(sub.Child, store.StatusDone); err != nil {
