@@ -419,7 +419,7 @@ func TestToolShapes(t *testing.T) {
 		ask, ok = r.rec.first(agent.TypeAsk, nil)
 		return ok
 	})
-	r.rec.view(func(p *agent.Projection, _ []agent.Event) {
+	r.rec.view(func(p *agent.Projection, evs []agent.Event) {
 		read := findPart(p, func(part *agent.Part) bool { return strings.Contains(string(part.Content), `"agy_tool":"read_file"`) })
 		if read == nil {
 			t.Fatal("no read")
@@ -443,8 +443,19 @@ func TestToolShapes(t *testing.T) {
 		if sc["tool"] != "Agent" || sc["summary"] != "Line Counter" {
 			t.Fatalf("subagent %v", sc)
 		}
-		if ag, _ := sc["agent"].(map[string]any); ag["description"] != "Count the lines of notes.txt." {
-			t.Fatalf("subagent agent %v", sc["agent"])
+		if ag, _ := sc["agent"].(map[string]any); ag["description"] != "Count the lines of notes.txt." || ag["status"] != "completed" || sub.State != agent.PartDone {
+			t.Fatalf("subagent %q, agent %v", sub.State, sc["agent"])
+		}
+		// agy says the call completed once the subagent is made; it works
+		// on while the turn waits for it, so the part runs until then.
+		running := 0
+		for _, ev := range evs {
+			if ev.Type == agent.TypePart && ev.PartID == sub.ID && ev.State == agent.PartRunning {
+				running++
+			}
+		}
+		if running < 2 {
+			t.Fatalf("the subagent's part ran in %d events: done when it was made", running)
 		}
 		plan := findPart(p, func(part *agent.Part) bool { return part.Kind == agent.PartPlan })
 		if plan == nil || !strings.Contains(plan.Text, "# Add a README") || !strings.Contains(string(plan.Content), `"ask_id":"`+ask.AskID+`"`) {

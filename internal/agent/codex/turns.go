@@ -395,7 +395,13 @@ type tokens struct {
 
 func (a *adapter) turnStarted(p notification) {
 	if p.ThreadID != a.thread {
-		if ag := a.agents[p.ThreadID]; ag != nil {
+		ag := a.agents[p.ThreadID]
+		if ag == nil && a.active != nil {
+			// A subagent's turn that comes before the item announcing it:
+			// it is at work from here, not only "started".
+			ag = a.newAgentLocked(p.ThreadID, "", "", "", a.active, "")
+		}
+		if ag != nil {
 			a.agentBusy(ag, true)
 		}
 		return
@@ -515,7 +521,9 @@ func (a *adapter) turnFor(threadID, turnID string) (*turn, *subagent) {
 		if a.active == nil {
 			return nil, nil
 		}
+		// Its items say it is at work.
 		ag = a.newAgentLocked(threadID, "", "", "", a.active, "")
+		a.agentBusy(ag, true)
 	}
 	return ag.turn, ag
 }
@@ -622,7 +630,12 @@ func (a *adapter) asyncQuestions(t *turn, pt *part, questions json.RawMessage) {
 func (a *adapter) subAgentActivity(t *turn, parent *subagent, it item) {
 	switch it.Kind {
 	case "started":
-		if a.agents[it.AgentThreadID] != nil {
+		if ag := a.agents[it.AgentThreadID]; ag != nil {
+			// Known from its own turn or items already: what it is.
+			if ag.path == "" && ag.model == "" {
+				ag.path, ag.model, ag.effort = it.AgentPath, it.Model, it.ReasoningEffort
+				a.emitAgent(ag)
+			}
 			return
 		}
 		var parentGroup string

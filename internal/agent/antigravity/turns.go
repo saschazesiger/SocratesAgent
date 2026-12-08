@@ -329,6 +329,11 @@ func (a *Adapter) endTurnLocked(reason string) {
 			continue
 		}
 		tp.state = agent.PartInterrupted
+		if tp.launched && outcome == agent.OutcomeCompleted {
+			// A subagent the turn waited for has reported: it is done with
+			// the turn.
+			tp.state = agent.PartDone
+		}
 		events = append(events, tp.event(t.answer))
 	}
 	state := agent.MessageDone

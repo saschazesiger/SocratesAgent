@@ -362,9 +362,14 @@ type toolPart struct {
 	// it is answered by.
 	plan    bool
 	planAsk string
-	started time.Time
-	ended   time.Time
-	meta    json.RawMessage
+	// launched is an invoke_subagent agy said completed: the call answers
+	// once the subagent is made ("Created the following subagent"), and the
+	// subagent works on in its own conversation while the turn waits for
+	// its message. Its part runs until the turn ends.
+	launched bool
+	started  time.Time
+	ended    time.Time
+	meta     json.RawMessage
 }
 
 // fileDiff is one file an edit changed, as the chat's diff part draws it.
@@ -420,7 +425,16 @@ func (tp *toolPart) event(msg string) agent.Event {
 		if role == "" {
 			role = inputString(tp.input, "TypeName")
 		}
-		c["agent"] = map[string]string{"label": role, "description": firstLine(prompt)}
+		status := "running"
+		switch {
+		case tp.state == agent.PartDone:
+			status = "completed"
+		case tp.state == agent.PartError:
+			status = "failed"
+		case tp.state == agent.PartInterrupted:
+			status = "stopped"
+		}
+		c["agent"] = map[string]string{"label": role, "description": firstLine(prompt), "status": status}
 		if tp.summary == "" {
 			tp.summary = role
 		}
@@ -766,6 +780,9 @@ func (a *Adapter) toolLocked(t *turnState, u update) {
 	switch u.Status {
 	case "completed":
 		tp.state, tp.ended = agent.PartDone, time.Now()
+		if tp.name == "invoke_subagent" && !t.cancelled {
+			tp.state, tp.launched = agent.PartRunning, true
+		}
 	case "failed":
 		tp.state, tp.ended = agent.PartError, time.Now()
 		if t.cancelled {

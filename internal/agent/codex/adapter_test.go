@@ -995,3 +995,44 @@ func TestTheWorkingDirectoryIsTrustedOnTheCommandLine(t *testing.T) {
 		t.Fatalf("DEL is not escaped as TOML wants it: %s", got)
 	}
 }
+
+// A subagent whose turn comes before the item that announces it is at work
+// from its turn on: its group runs while its turn does - past the root
+// turn's end, which leaves it open - and ends with its own turn, never
+// "done" while it works.
+func TestASubagentsEarlyTurnKeepsItRunning(t *testing.T) {
+	a := newAdapter()
+	r := newRecorder()
+	a.out, a.thread = r, "root"
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	root := a.openTurnLocked("t1", "", turnNormal)
+	a.turnStarted(notification{ThreadID: "sub1", Turn: struct {
+		ID         string     `json:"id"`
+		RootTurnID string     `json:"rootTurnId"`
+		Status     string     `json:"status"`
+		Error      *turnError `json:"error"`
+	}{ID: "st1"}})
+	ag := a.agents["sub1"]
+	if ag == nil || !ag.busy {
+		t.Fatalf("the subagent after its turn started: %+v", ag)
+	}
+	group := func() *agent.Part {
+		for _, pt := range partsOf(r.projection()) {
+			if c := contentOf(pt); c["thread_id"] == "sub1" {
+				return pt
+			}
+		}
+		return nil
+	}
+	// What the root turn's end leaves open (closeTurnLocked).
+	if g := group(); g == nil || g.State != agent.PartRunning || !a.agentRunningLocked(ag.thread) || root.parts["agent/sub1"] == nil {
+		t.Fatalf("while it works: %+v", g)
+	}
+	var done notification
+	done.ThreadID, done.Turn.ID, done.Turn.Status = "sub1", "st1", "completed"
+	a.turnCompleted(done)
+	if g := group(); g == nil || g.State != agent.PartDone {
+		t.Fatalf("after its own turn: %+v", g)
+	}
+}
