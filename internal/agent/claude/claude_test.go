@@ -1296,3 +1296,61 @@ func TestCommandsChangedReachThePicker(t *testing.T) {
 		t.Fatalf("agent.info events: %d", count(r.events, agent.TypeAgentInfo))
 	}
 }
+
+// A SendMessage that resumes a subagent which had ended answers at once,
+// while the agent works on in the background: the call is that agent's
+// group, running until its task reports back - not done at its answer
+// (seen on 2026-12-08: the card said Done while the agent still worked).
+// Its task may also start only after the answer.
+func TestASubagentResumedBySendMessageRunsUntilItReportsBack(t *testing.T) {
+	for _, order := range []string{"task first", "answer first"} {
+		t.Run(order, func(t *testing.T) {
+			s := newState(agent.StartSpec{}, "")
+			s.a = &Adapter{out: newRec()}
+			system := func(js string) {
+				var f frame
+				if err := json.Unmarshal([]byte(js), &f); err != nil {
+					t.Fatal(err)
+				}
+				s.frame(&f)
+			}
+			p := s.toolUse(block{Type: "tool_use", ID: "toolu_send", Name: "SendMessage",
+				Input: json.RawMessage(`{"to":"a5d6210","summary":"Follow-up","message":"Go on"}`)}, "")
+			started := `{"type":"system","subtype":"task_started","task_id":"a5d6210","tool_use_id":"toolu_send","task_type":"local_agent","description":"Ops stages","subagent_type":"general-purpose"}`
+			if order == "task first" {
+				system(started)
+			}
+			s.toolResult(block{Type: "tool_result", ToolUseID: "toolu_send",
+				Content: json.RawMessage(`"{\"success\":true,\"message\":\"Resuming agent a5d6210\",\"resumedAgentId\":\"a5d6210\"}"`)}, nil, "")
+			if order == "answer first" {
+				system(started)
+			}
+			if p.state != agent.PartRunning || p.tool.Agent == nil || p.tool.Agent.Status != "running" || !p.live() {
+				t.Fatalf("after the answer: state %q, agent %+v", p.state, p.tool.Agent)
+			}
+			if p.tool.Agent.ID != "a5d6210" || (order == "task first" && p.tool.Agent.Description != "Ops stages") {
+				t.Fatalf("agent = %+v", p.tool.Agent)
+			}
+			system(`{"type":"system","subtype":"task_progress","task_id":"a5d6210","tool_use_id":"toolu_send","description":"Reading the tests"}`)
+			if p.tool.Agent.Activity != "Reading the tests" {
+				t.Fatalf("progress lost: %+v", p.tool.Agent)
+			}
+			system(`{"type":"system","subtype":"task_notification","task_id":"a5d6210","status":"completed","summary":"All fixed"}`)
+			if p.state != agent.PartDone || p.tool.Agent.Status != "completed" || p.tool.Agent.Summary != "All fixed" {
+				t.Fatalf("after its report: state %q, agent %+v", p.state, p.tool.Agent)
+			}
+			if _, held := s.parts["toolu_send"]; held {
+				t.Fatal("the group stayed open after its report")
+			}
+		})
+	}
+	// A message queued for an agent still at work resumes nothing.
+	s := newState(agent.StartSpec{}, "")
+	s.a = &Adapter{out: newRec()}
+	p := s.toolUse(block{Type: "tool_use", ID: "toolu_q", Name: "SendMessage", Input: json.RawMessage(`{"to":"a39b","message":"x"}`)}, "")
+	s.toolResult(block{Type: "tool_result", ToolUseID: "toolu_q",
+		Content: json.RawMessage(`"{\"success\":true,\"message\":\"Message queued for delivery to a39b at its next tool round.\"}"`)}, nil, "")
+	if p.state != agent.PartDone || p.tool.Agent != nil {
+		t.Fatalf("a queued message: state %q, agent %+v", p.state, p.tool.Agent)
+	}
+}

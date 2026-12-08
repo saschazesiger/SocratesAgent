@@ -393,6 +393,32 @@ func (s *state) toolResult(b block, structured json.RawMessage, parent string) {
 			// background ran to its end.
 			w.Status = "completed"
 		}
+	case c.Tool == "SendMessage":
+		// A message to a subagent that had ended resumes it: the call
+		// answers at once ("Resuming agent …") while the agent works on in
+		// the background as a task of this call (task_started names it), so
+		// the call is that agent's group until its task reports back, as a
+		// background Agent call is. A message queued for an agent still at
+		// work resumes nothing: its own call still runs.
+		var r struct {
+			Resumed string `json:"resumedAgentId"`
+		}
+		if json.Unmarshal(structured, &r) != nil || r.Resumed == "" {
+			_ = json.Unmarshal([]byte(strings.TrimSpace(text)), &r)
+		}
+		if r.Resumed != "" && p.state == agent.PartDone {
+			if c.Agent == nil {
+				c.Agent = &subagentInfo{}
+			}
+			c.Agent.ID = pick(c.Agent.ID, r.Resumed)
+			if !finalStatus(c.Agent.Status) {
+				c.Agent.Background, c.Agent.Status, p.state, p.group = true, "running", agent.PartRunning, true
+				if _, ok := s.tasks[r.Resumed]; !ok {
+					s.tasks[r.Resumed] = p.id
+					started = r.Resumed
+				}
+			}
+		}
 	case c.Tool == "ExitPlanMode":
 		if c.Plan == nil {
 			c.Plan = &planInfo{}
