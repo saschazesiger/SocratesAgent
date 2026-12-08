@@ -1777,6 +1777,7 @@ export function subagentItems(chat, subs, {
   // stopped or dead nothing runs, whatever its part still says
   // (backgroundJobs).
   const alive = !!chat && !(chat.process === 'parked' || chat.process === 'exited' || chat.process === 'failed');
+  const byAgent = new Map();
   for (const part of chat ? chat.parts.values() : []) {
     if (part.kind !== 'tool') continue;
     // The cheap tests first: a long chat has thousands of calls.
@@ -1805,12 +1806,21 @@ export function subagentItems(chat, subs, {
     const label = kind === 'workflow'
       ? ['Workflow', type !== facts.title ? type : '']
       : [agentName(harness), modelWords(harness, line((a && a.model) || c.model || input.model)), type !== facts.title ? type : '', line(c.effort)];
-    items.push({
+    const item = {
       key: 'agent:' + part.id, source: 'native', kind, id: part.id, title: facts.title, glyph: kind === 'workflow' ? 'apps' : 'bot',
       label: label.filter(Boolean), state, since: part.at || 0, ended, doing: facts.doing,
       note: state === 'failed' ? line(c.error || (a && a.error)) : '',
       stopId: running ? (wf && wf.task_id) || (a && a.id) || (task && task.id) || '' : '', child: '', part, facts,
-    });
+    };
+    // An agent resumed (Claude Code's SendMessage to one that had ended)
+    // is the same subagent: one card, how its latest run stands, under the
+    // name its first run had.
+    const earlier = a && a.id ? byAgent.get(a.id) : null;
+    if (earlier && (earlier.part.at || 0) <= (part.at || 0)) {
+      if (!a.description && !a.label) item.title = earlier.title;
+      items[items.indexOf(earlier)] = item;
+    } else if (!earlier) items.push(item);
+    if (a && a.id && (!earlier || items.includes(item))) byAgent.set(a.id, item);
   }
   for (const sub of subs || []) {
     const running = sub.state === 'running';

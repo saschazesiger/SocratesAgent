@@ -14465,6 +14465,23 @@ async function chatagents() {
       'when the subagent is done its card stays in the fold, saying so, without Stop', JSON.stringify(ended));
     await awaitChat(s, id, idle, 20000);
 
+    // A subagent that ended and is resumed (Claude Code's SendMessage) works
+    // on although the call answered at once: one card for it, running until
+    // it reports back - never Done while it still works.
+    await say(page, '/subagent resume 6');
+    await awaitLog(page, 'The resumed subagent works on.', 20000);
+    await wait(1500);
+    if (!(await page.$('#chat .so-footfold[data-kind="subagents"][open]'))) await page.click('#chat .so-footfold[data-kind="subagents"] > summary');
+    const resumed = (await agentCards(page)).filter((c) => c.kind === 'agent');
+    ok(resumed.length === 2 && resumed[0].state === 'running' && resumed[0].title === 'A subagent' && resumed[0].stop
+      && resumed[1].state === 'done',
+      'a resumed subagent is one card, running, with Stop, until it reports back', JSON.stringify(resumed.map((c) => [c.title, c.state, c.stop])));
+    const back = await page.waitForFunction(() => document.querySelectorAll('#chat .so-chat__bg:not([hidden]) .so-agentcard[data-kind="agent"][data-state="running"]').length === 0,
+      null, { timeout: 20000 }).then(() => agentCards(page), () => agentCards(page));
+    ok(back.filter((c) => c.kind === 'agent').length === 2 && back.every((c) => c.state === 'done'), 'once it reported back, its one card says Done',
+      JSON.stringify(back.map((c) => [c.title, c.state])));
+    await awaitChat(s, id, idle, 20000);
+
     // A workflow: its agents done of all, the phase it is in, and its agents
     // at work by name in the dialog.
     // While the model still writes its script (3 s here, a minute and more
@@ -14528,7 +14545,7 @@ async function chatagents() {
     })));
     const running = two.filter((c) => c.state === 'running');
     ok(running.length === 2 && running.map((c) => c.kind).sort().join() === 'agent,workflow' && running.every((c) => c.stop)
-      && folds.map((f) => f.kind).join() === 'subagents' && folds[0].open && folds[0].line === '2 subagents, 2 workflows',
+      && folds.map((f) => f.kind).join() === 'subagents' && folds[0].open && folds[0].line === '3 subagents, 2 workflows',
       'a subagent and a workflow at once are cards alike in the one fold, which counts them all', JSON.stringify({ two: two.map((c) => [c.kind, c.state]), folds }));
     await shot(page, 'chat-agents-two');
     ok(unexpected(s.errors).length === 0, 'no console errors', unexpected(s.errors).join(' | ') || '0');

@@ -33,6 +33,8 @@
 //	/subagent        a background Agent call with a Bash call inside it
 //	/subagent bg S   one whose Bash call still runs when the turn ends (S s)
 //	/subagent fail   a foreground one that fails before its call returns
+//	/subagent resume S one that ends, then a SendMessage that resumes it: it
+//	                 works on in the background for S seconds and reports back
 //	/workflow [S] [W] a Workflow run of two phases and three agents (S seconds),
 //	                 which reports back with a turn of the CLI's own; the
 //	                 model takes W seconds to write its script
@@ -692,6 +694,8 @@ func (t *turnRun) script() {
 			t.subagentOutliving(floatArg(fields, 1, 1))
 		case len(fields) > 0 && fields[0] == "fail":
 			t.subagentFailing()
+		case len(fields) > 0 && fields[0] == "resume":
+			t.subagentResumed(floatArg(fields, 1, 1))
 		default:
 			t.subagent()
 		}
@@ -1196,6 +1200,39 @@ func (t *turnRun) subagentOutliving(seconds float64) {
 		bt.assistant(map[string]any{"type": "text", "text": "late"}, id)
 		bt.system(map[string]any{"subtype": "task_updated", "task_id": agentID, "patch": map[string]any{"status": "completed"}})
 		bt.system(map[string]any{"subtype": "task_notification", "task_id": agentID, "tool_use_id": id, "status": "completed", "summary": "late"})
+		f.mu.Lock()
+		delete(f.bg, agentID)
+		f.queue = append(f.queue, job{uuid: newUUID(), text: "<task-notification>\n<task-id>" + agentID + "</task-id>\n</task-notification>", origin: "task-notification"})
+		f.mu.Unlock()
+		bt.tasksChanged()
+		f.poke()
+	}()
+}
+
+// subagentResumed is a foreground subagent that ends, then a SendMessage
+// that resumes it, as Claude Code's does: the call answers at once
+// ("Resuming agent …") and the agent, a task of that call now, works on in
+// the background and reports back after seconds.
+func (t *turnRun) subagentResumed(seconds float64) {
+	f := t.f
+	id, agentID := t.agentCall(false)
+	t.system(map[string]any{"subtype": "task_notification", "task_id": agentID, "tool_use_id": id, "status": "completed", "summary": "first"})
+	t.setBG(agentID, "")
+	t.result(id, "[Subagent hand-back] first", map[string]any{"status": "completed", "agentId": agentID}, false, "")
+	send := "toolu_fake_" + randHex(10)
+	t.assistant(map[string]any{"type": "tool_use", "id": send, "name": "SendMessage",
+		"input": map[string]any{"to": agentID, "summary": "Go on", "message": "Go on with it"}}, "")
+	t.index++
+	t.setBG(agentID, "local_agent")
+	t.system(map[string]any{"subtype": "task_started", "task_id": agentID, "tool_use_id": send, "description": "A subagent",
+		"subagent_type": "general-purpose", "is_backgrounded": true, "task_type": "local_agent", "prompt": "Go on with it"})
+	t.result(send, `{"success":true,"message":"Resuming agent `+agentID+`","resumedAgentId":"`+agentID+`"}`,
+		map[string]any{"success": true, "message": "Resuming agent " + agentID, "resumedAgentId": agentID}, false, "")
+	t.say("The resumed subagent works on.")
+	go func() {
+		time.Sleep(time.Duration(seconds * float64(time.Second)))
+		bt := &turnRun{f: f, ctx: context.Background(), apiMsg: "msg_fake_" + randHex(8)}
+		bt.system(map[string]any{"subtype": "task_notification", "task_id": agentID, "tool_use_id": send, "status": "completed", "summary": "again"})
 		f.mu.Lock()
 		delete(f.bg, agentID)
 		f.queue = append(f.queue, job{uuid: newUUID(), text: "<task-notification>\n<task-id>" + agentID + "</task-id>\n</task-notification>", origin: "task-notification"})
