@@ -20,7 +20,7 @@ import { agentMarkHtml } from './logos.js';
 /* ------------------------------------------------------------- the basics */
 
 const STATE_WORDS = {
-  running: 'Running', streaming: 'Writing', done: 'Done', error: 'Failed', interrupted: 'Interrupted',
+  running: 'Running', streaming: 'Writing', done: 'Done', error: 'Failed', interrupted: 'Stopped',
 };
 
 /** statusMark is a part's state as an icon (or the turning arc) and a word. */
@@ -655,7 +655,8 @@ function toolHtml(part, view, { diff = false } = {}) {
   // open; an agent, wherever it stands (the chat, a workflow's phase, a
   // background job), is one line until it is asked for, as a plain call is.
   const open = view.isOpen(key, !!tool.workflow || (diff && files.length > 0));
-  const state = tool.failed && part.state !== 'running' ? 'error' : part.state;
+  const state = part.state === 'running' && view && processGone(view.chat) ? 'interrupted'
+    : tool.failed && part.state !== 'running' ? 'error' : part.state;
   const added = files.reduce((n, f) => n + f.added, 0);
   const removed = files.reduce((n, f) => n + f.removed, 0);
   let progress = '';
@@ -853,7 +854,7 @@ function inputMore(part, tool, view) {
   return moreHtml('in:' + part.id, 'Input', view, () => fieldsHtml(entries));
 }
 
-const PHASE_WORDS = { done: 'Done', running: 'Running', pending: 'Waiting', error: 'Failed' };
+const PHASE_WORDS = { done: 'Done', running: 'Running', pending: 'Waiting', error: 'Failed', interrupted: 'Stopped' };
 
 // workflowBody is a workflow's phases, each with its agents and their live
 // state, the way /workflows shows them.
@@ -871,6 +872,8 @@ function workflowBody(part, tool, view) {
     if (members.some((child) => child.state === 'running')) state = 'running';
     else if (members.length && members.every((child) => child.state === 'done')) state = 'done';
     else if (members.some((child) => child.state === 'error')) state = 'error';
+    // Its agents ended and some were stopped: the phase did not run through.
+    else if (members.some((child) => child.state === 'interrupted')) state = 'interrupted';
     if (phases[i].state) state = phases[i].state;
     return html`<li class="so-phase" data-ds-key="${'ph' + i}" data-state="${state}"><div class="so-phase__head"><span class="so-phase__no">${i + 1}</span><span class="so-phase__title">${title}</span><span class="so-phase__state">${statusMark(state === 'pending' ? '' : state)}<span>${PHASE_WORDS[state] || ''}</span></span></div>${
       members.length ? html`<div class="so-group">${members.map((child) => partHtml(child, view))}</div>` : ''
@@ -1498,6 +1501,15 @@ function pieces(message) {
 
 /* ------------------------------------------------------ background jobs */
 
+// processGone is whether the chat's agent process is parked, stopped or
+// dead. Background work is the process's own: with it gone nothing runs,
+// whatever a journal written before the host closed what it left says (the
+// next host closes it, agenthost recover), so a part still running is
+// shown stopped.
+export function processGone(chat) {
+  return !!chat && (chat.process === 'parked' || chat.process === 'exited' || chat.process === 'failed');
+}
+
 /**
  * backgroundJobs is what the chat has running beside its turn: the agents
  * and workflows still at work, and the calls left running in the
@@ -1508,10 +1520,7 @@ function pieces(message) {
  */
 export function backgroundJobs(chat) {
   const jobs = [];
-  // Background work is the agent process's own: with the process parked,
-  // stopped or dead nothing runs, whatever a journal written before the host
-  // closed what it left says (the next host closes it, agenthost recover).
-  if (chat.process === 'parked' || chat.process === 'exited' || chat.process === 'failed') return { jobs, others: 0 };
+  if (processGone(chat)) return { jobs, others: 0 };
   const turnMessage = chat.turn && chat.turn.messageId ? chat.turn.messageId : '';
   const inTurn = (part) => !!chat.turn && !!part.messageId && (part.messageId === turnMessage
     || [...chat.messages.values()].some((m) => m.id === part.messageId && m.turnId && m.turnId === chat.turn.id));
@@ -1538,6 +1547,9 @@ export function backgroundJobs(chat) {
   if (others) {
     const started = [...chat.parts.values()].filter((part) => {
       if (part.kind !== 'tool' || part.state === 'running' || jobs.some((job) => job.id === part.id)) return false;
+      // An agent whose call ended is no shell left running: its card in
+      // the subagents' fold says how it stands.
+      if (agentKind(part)) return false;
       const c = (part.content && typeof part.content === 'object') ? part.content : {};
       const input = c.input && typeof c.input === 'object' ? c.input : {};
       return input.run_in_background === true;
@@ -1774,15 +1786,15 @@ export function subagentItems(chat, subs, {
   const modelWords = (id, model) => (model ? (modelName ? modelName(id, model) : model) : '');
   const line = (value) => String(value || '').split('\n')[0].trim();
   // A running part is the agent process's own: with the process parked,
-  // stopped or dead nothing runs, whatever its part still says
-  // (backgroundJobs).
-  const alive = !!chat && !(chat.process === 'parked' || chat.process === 'exited' || chat.process === 'failed');
+  // stopped or dead nothing runs, whatever its part still says - it was
+  // stopped with its process (processGone).
+  const gone = processGone(chat);
   const byAgent = new Map();
   for (const part of chat ? chat.parts.values() : []) {
     if (part.kind !== 'tool') continue;
     // The cheap tests first: a long chat has thousands of calls.
-    const running = part.state === 'running';
-    if (running && !alive) continue;
+    const cut = part.state === 'running' && gone;
+    const running = part.state === 'running' && !gone;
     const ended = running ? 0 : Number(part.updatedAt || part.at) || 0;
     if (!running && (!ended || now - ended > shownFor)) continue;
     const tool = toolOf(part);
@@ -1800,7 +1812,7 @@ export function subagentItems(chat, subs, {
     const wf = tool.workflow;
     const task = c.task && typeof c.task === 'object' ? c.task : null;
     const said = (wf && wf.status) || (a && a.status) || (task && task.status) || '';
-    const state = running ? 'running' : NATIVE_END[said] || NATIVE_END[part.state] || 'done';
+    const state = running ? 'running' : cut ? 'stopped' : NATIVE_END[said] || NATIVE_END[part.state] || 'done';
     const input = tool.input && typeof tool.input === 'object' ? tool.input : {};
     const type = line(kind === 'workflow' ? wf && wf.name : (a && a.type) || input.subagent_type || (typeof c.agent === 'string' ? c.agent : '') || c.name);
     const label = kind === 'workflow'
@@ -2029,12 +2041,13 @@ export function subagentLine(s, now = Date.now()) {
 
 // How a subagent (the server's subagents.go) that no longer runs ended, in
 // words and a tone.
-const SUB_END = { done: ['Done', 'success'], failed: ['Failed', 'error'], stopped: ['Stopped', 'warning'] };
+// A stop is asked for (the person's, the agent's): no warning.
+const SUB_END = { done: ['Done', 'success'], failed: ['Failed', 'error'], stopped: ['Stopped', ''] };
 
 // What a job that no longer runs ended as, by the state its task (or its
 // agent, or its workflow) says, else its part's.
 const JOB_END = {
-  completed: ['done', 'Finished'], done: ['done', 'Finished'], failed: ['error', 'Failed'], error: ['error', 'Failed'],
+  completed: ['done', 'Done'], done: ['done', 'Done'], failed: ['error', 'Failed'], error: ['error', 'Failed'],
   killed: ['interrupted', 'Stopped'], stopped: ['interrupted', 'Stopped'], interrupted: ['interrupted', 'Stopped'],
 };
 
@@ -2054,7 +2067,7 @@ export function jobDetail(part, view, { running = false, stopping = null, now = 
   const task = c.task && typeof c.task === 'object' ? c.task : null;
   const input = tool.input && typeof tool.input === 'object' ? tool.input : {};
   const said = (wf && wf.status) || (agent && agent.status) || (task && task.status) || part.state;
-  const [endState, endWord] = JOB_END[said] || JOB_END[part.state] || ['done', 'Finished'];
+  const [endState, endWord] = JOB_END[said] || JOB_END[part.state] || ['done', 'Done'];
   const ran = Math.max(0, (running ? now : (part.updatedAt || now)) - (part.at || now));
   const kind = wf ? 'Workflow' : agentKind(part, tool) ? 'Agent' : tool.command ? 'Command' : 'Call';
   const time = (at) => clock(at, true);
@@ -2214,15 +2227,24 @@ export function workSummary(parts, message, { whole = false, usage = false } = {
 function workHtml(key, parts, message, view, { live = false, ...options } = {}) {
   const open = view.isOpen(key, false);
   const sum = workSummary(parts, message, options);
-  const failed = parts.some((part) => part.state === 'error');
+  const failed = parts.some((part) => part.state === 'error' || (part.kind === 'tool' && part.state !== 'running' && toolOf(part).failed));
   const did = sum.did ? sum.did.charAt(0).toUpperCase() + sum.did.slice(1) : '';
+  // What the turn left at work beside it (a subagent, a workflow sent to
+  // the background) still runs: the fold says so rather than done.
+  const going = live || processGone(view && view.chat) ? []
+    : parts.filter((part) => part.kind === 'tool' && part.state === 'running');
+  const agents = going.filter((part) => agentKind(part)).length;
+  const still = !going.length ? ''
+    : agents === going.length ? count(agents, 'subagent', 'subagents') + ' still at work'
+      : count(going.length, 'call', 'calls') + ' still running';
   let title;
   if (live) title = 'Working' + (did ? ' · ' + did : '');
   else title = (sum.took ? 'Worked for ' + sum.took : 'Worked') + (did ? ' · ' + did : '');
-  const meta = live ? [] : sum.meta;
+  const meta = live ? [] : still ? [still, ...sum.meta] : sum.meta;
+  const state = live || still ? 'running' : failed ? 'error' : 'done';
   const label = [title, ...meta].join(' · ');
-  return html`<details class="ds-collapsible so-part so-work" data-ds-key="${key}" data-open-key="${key}" data-kind="work" data-state="${live ? 'running' : failed ? 'error' : 'done'}"${open ? html` open` : ''}><summary class="ds-pressable so-work__head" aria-label="${label}"><span class="so-work__icon" aria-hidden="true">${
-    raw(icon(live ? 'activity' : failed ? 'alertCircle' : 'checkCircle', 16))
+  return html`<details class="ds-collapsible so-part so-work" data-ds-key="${key}" data-open-key="${key}" data-kind="work" data-state="${state}"${open ? html` open` : ''}><summary class="ds-pressable so-work__head" aria-label="${label}"><span class="so-work__icon" aria-hidden="true">${
+    raw(icon(state === 'running' ? 'activity' : failed ? 'alertCircle' : 'checkCircle', 16))
   }</span><span class="so-work__title so-ellipsis">${title}</span>${
     meta.length ? html`<span class="so-work__meta">${meta.join(' · ')}</span>` : ''
   }${chevron()}</summary>${

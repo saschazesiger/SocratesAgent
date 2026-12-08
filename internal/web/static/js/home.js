@@ -166,18 +166,23 @@ export function cardsOf(ctx, session) {
 }
 
 // restsOn is what a chat at rest stands for while work it handed over goes
-// on: its subagents ('subagents': one runs, or a report is still to come -
-// the more immediate) or its recurring task ('recurring'), else ''. At rest
-// is idle, filed anything but done, no verdict being read, no limit, and a
-// verdict that asks nothing of the person (none, or done). The card, its
-// mark and its words all go by it.
+// on: its recurring task ('recurring') or its subagents ('subagents': one
+// runs, or a report is still to come), else ''. At rest is no verdict being
+// read, no limit, a verdict that asks nothing of the person (none, or done),
+// and, while its agent runs, idle. A recurring task counts while the chat
+// runs and is not filed done (its mark is the card's anyway); subagents
+// started here count filed done or with the agent ended too - each is a
+// chat of its own that goes on, and its report picks the chat up again.
+// The card, its mark and its words all go by it.
 function restsOn(ctx, session, act) {
-  if (!act || act.state !== 'idle' || ctx.statusOf(session) === 'done') return '';
+  const live = LIVE_STATES.has(session.state);
+  if (live && (!act || act.state !== 'idle')) return '';
   if (ctx.checking && ctx.checking(session)) return '';
   if (limitOf(ctx.digestOf ? ctx.digestOf(session.id) : null)) return '';
   const kind = outcomeMark(ctx.outcomeOf ? ctx.outcomeOf(session) : null);
   if (kind && kind !== 'complete') return '';
-  return recurringOf(session) ? 'recurring' : subagentsOf(session) ? 'subagents' : '';
+  if (live && ctx.statusOf(session) !== 'done' && recurringOf(session)) return 'recurring';
+  return subagentsOf(session) ? 'subagents' : '';
 }
 
 // restLine is what a chat at rest stands for, in one line (restsOn).
@@ -685,7 +690,7 @@ export function mountHome(ctx) {
     // Work handed to subagents or a recurring task goes on: their mark, not
     // the done check. A recurring task's always, as in the sidebar
     // (session.js rowHtml): only the limit goes before it.
-    const rest = live && !busy && !asking && !tasks && !judging ? restsOn(ctx, session, act) : '';
+    const rest = !busy && !asking && !tasks && !judging ? restsOn(ctx, session, act) : '';
     const badge = limit ? 'limited' : recurringOf(session) ? 'recurring' : rest || (tasks || judging ? 'tasks' : verdict);
     const ring = asking ? 'waiting' : busy ? 'busy' : '';
     let mark = agentMarkHtml(session.harness, 24);
@@ -742,8 +747,7 @@ export function mountHome(ctx) {
     // A session counted in none of the cards below is one that is there,
     // running and quiet - a Shell, mostly: its own mark, not "info".
     let glyph = session.harness === 'shell' ? 'shell' : 'activity';
-    if (cards.includes('done')) glyph = 'archive';
-    else if (cards.includes('questions')) {
+    if (cards.includes('questions')) {
       tone = 'warning';
       glyph = 'waiting';
     } else if (restShown(session, cards, act, judging)) {
@@ -751,7 +755,8 @@ export function mountHome(ctx) {
       const running = rest === 'subagents' ? subagentsOf(session).running.length : recurringOf(session).running;
       tone = running ? 'running' : '';
       glyph = rest === 'subagents' ? SUBAGENTS_ICON : RECURRING_ICON;
-    } else if (cards.includes('running') || cards.includes('tasks') || judging) tone = 'running';
+    } else if (cards.includes('done')) glyph = 'archive';
+    else if (cards.includes('running') || cards.includes('tasks') || judging) tone = 'running';
     else if (outcome && outcome.phase === 'ready' && OUTCOME_ICON[outcome.kind]
       && (cards.includes('finished') || cards.includes('ready'))) {
       tone = OUTCOME_TONE[outcome.kind] || '';
@@ -780,7 +785,8 @@ export function mountHome(ctx) {
   // ordinary.
   function stateWords(session, cards, act, now) {
     const words = ctx.words;
-    if (cards.includes('done')) return 'Done';
+    // Filed done while a subagent of its works on: both.
+    if (cards.includes('done')) return restShown(session, cards, act, false) ? 'Done · ' + restLine(restsOn(ctx, session, act), session, now) : 'Done';
     let said = '';
     if (cards.includes('stopped')) {
       // Not running, and what it finished before it stopped is unread.
@@ -791,8 +797,9 @@ export function mountHome(ctx) {
     else if (restShown(session, cards, act, false)) {
       said = (cards.includes('finished') ? 'Finished · ' : '') + restLine(restsOn(ctx, session, act), session, now);
     } else if (cards.includes('tasks')) {
-      said = act && act.state === 'idle' ? (act.unread ? 'Finished · ' : '') + 'Checking how it went…'
-        : 'A background task is running';
+      // The sidebar's words for the same.
+      said = act && act.state === 'idle' ? (act.unread ? 'Finished · ' : '') + CHECKING_WORDS
+        : words.activity.tasks;
     } else if (cards.includes('finished')) said = 'Finished';
     else if (cards.includes('ready')) said = words.activity.idle;
     else if (cards.includes('unstarted')) {

@@ -39,7 +39,7 @@ export function recurringLine(r, now = Date.now()) {
 // How a run ended, in words and a tone.
 const RUN_END = {
   completed: ['Completed', ''], finished: ['Finished the task', 'success'], failed: ['Failed', 'error'],
-  timed_out: ['Timed out', 'error'], not_started: ['Did not start', 'error'], stopped: ['Stopped', 'warning'],
+  timed_out: ['Timed out', 'error'], not_started: ['Did not start', 'error'], stopped: ['Stopped', ''],
 };
 
 // day is a moment as a date and a time.

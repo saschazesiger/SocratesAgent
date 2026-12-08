@@ -1466,6 +1466,8 @@ function rowHtml(session) {
   const judging = !!outcome && outcome.phase === 'pending';
   const kind = outcomeMark(outcome);
   let word = STATE_WORDS[session.state] || session.state;
+  // A chat that runs and does nothing is not "Running": it waits.
+  if (live && act && act.state === 'idle') word = ACTIVITY_WORDS.idle;
   if (busy) word = ACTIVITY_WORDS.busy;
   if (waiting) word = ACTIVITY_WORDS.waiting;
   if (tasks) word = ACTIVITY_WORDS.tasks;
@@ -1480,10 +1482,11 @@ function rowHtml(session) {
   // chat stopped at goes before it, which the chat itself waits on; the
   // ring still says it is at work or asks. A chat at rest whose subagents
   // work on wears theirs, not the done check, unless a verdict asks
-  // something of the person (work left, a question, stuck).
+  // something of the person (work left, a question, stuck) - filed done or
+  // with its agent ended too: a subagent started here is a chat of its own
+  // that goes on, and its report picks the chat up again.
   const recurring = recurringOf(session);
-  const resting = live && !busy && !waiting && !limit && !judging && !tasks && status !== 'done'
-    && (!kind || kind === 'complete');
+  const resting = !busy && !waiting && !limit && !judging && !tasks && (!kind || kind === 'complete');
   const subagents = resting && !recurring ? subagentsOf(session) : null;
   if (recurring && live && !busy && !waiting && !limit) word = recurringLine(recurring);
   else if (subagents) word = subagentLine(subagents);
