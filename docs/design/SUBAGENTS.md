@@ -70,11 +70,12 @@ nothing: the document says what runs and what was delivered, the chat's journal 
 
 - **A running job ends** when its chat's turn ended *after the job was sent* (`LastTurn.EndedAt ≥ TurnAt`: a
   follow-up is not ended by the turn before it), nothing waits behind it (no queued message, outbox empty)
-  and no background work of its agent's runs (a shell, its own subagent): `done` with its report.
+  and no background work of its agent's runs (a shell, its own subagent) and no wakeup it scheduled for itself is due within its time (2026-12-08): `done` with its report.
   Interrupted is `stopped`; failed is `failed` unless the retry clock (retry.go) is going to try again; a
   limit is given 2 minutes for the automatic switch before it fails.
 - **Not started**: the agent did not take the job up in 10 minutes, or 2 minutes when its host could not be
   started (an account that cannot sign in): `failed`, with why.
+- **Its message**: a job ended failed or stopped drops its own message from its chat's outbox, if its agent never took it up, so that no later host runs a job that says it ended (2026-12-08; a follow-up's message is the next job's and stays).
 - **Past its time**: a job still going after 3 hours is stopped and `failed`.
 - **Ended**: its chat is filed done and its host parked, so nothing continues it until a follow-up.
 - **Delivery**: a report that has reached nobody and that no call waits for goes to the parent as a message
