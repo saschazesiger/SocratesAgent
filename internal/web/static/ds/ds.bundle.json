@@ -227,7 +227,7 @@
     },
     {
       "name": "link",
-      "reason": "static/js/harnesses.js:1009 ds-link",
+      "reason": "static/js/harnesses.js:1011 ds-link",
       "bytes": 1699,
       "gzip": 567
     },
@@ -257,7 +257,7 @@
     },
     {
       "name": "expandable",
-      "reason": "static/js/chatparts.js:1244 ds-expandable",
+      "reason": "static/js/chatparts.js:1247 ds-expandable",
       "bytes": 495,
       "gzip": 280
     },
@@ -433,7 +433,7 @@
     },
     {
       "name": "arrowUp",
-      "reason": "static/js/chatparts.js:1154"
+      "reason": "static/js/chatparts.js:1157"
     },
     {
       "name": "arrowDown",
@@ -453,7 +453,7 @@
     },
     {
       "name": "chevronLeft",
-      "reason": "static/js/chatparts.js:2076"
+      "reason": "static/js/chatparts.js:2099"
     },
     {
       "name": "chevronFirst",
@@ -609,7 +609,7 @@
     },
     {
       "name": "volume",
-      "reason": "static/js/chatparts.js:2376"
+      "reason": "static/js/chatparts.js:2408"
     },
     {
       "name": "mail",
@@ -629,7 +629,7 @@
     },
     {
       "name": "flag",
-      "reason": "static/js/chatparts.js:950"
+      "reason": "static/js/chatparts.js:953"
     },
     {
       "name": "thumbUp",
@@ -769,7 +769,7 @@
     },
     {
       "name": "user",
-      "reason": "static/js/chatparts.js:2468"
+      "reason": "static/js/chatparts.js:2500"
     },
     {
       "name": "users",
@@ -1297,7 +1297,7 @@
     },
     {
       "name": "repeat",
-      "reason": "static/js/chatparts.js:1310"
+      "reason": "static/js/chatparts.js:1313"
     },
     {
       "name": "arrowUpRight",
@@ -1349,7 +1349,7 @@
     },
     {
       "name": "bot",
-      "reason": "static/js/chatparts.js:1342"
+      "reason": "static/js/chatparts.js:1345"
     },
     {
       "name": "chatText",
@@ -1558,7 +1558,7 @@
     "ds-card": "static/admin.html:105",
     "ds-card--elevated": "static/login.html:31",
     "ds-card--interactive": "static/js/askdialog.js:964",
-    "ds-card__action": "static/js/chatparts.js:1699",
+    "ds-card__action": "static/js/chatparts.js:1711",
     "ds-card__more": "static/js/admingithub.js:229",
     "ds-card__row": "static/admin.html:141",
     "ds-card__section": "static/admin.html:317",
@@ -1580,23 +1580,24 @@
     "ds-col--secondary": "static/admin.html:511",
     "ds-col--text": "static/js/admin.js:936",
     "ds-collapsible": "static/admin.html:361",
-    "ds-combo": "static/js/combobox.js:115",
-    "ds-combo--select": "static/js/combobox.js:415",
-    "ds-combo__group": "static/js/combobox.js:59",
-    "ds-combo__heading": "static/js/combobox.js:199",
-    "ds-combo__input": "static/js/combobox.js:98",
-    "ds-combo__list": "static/js/combobox.js:112",
+    "ds-combo": "static/js/combobox.js:121",
+    "ds-combo--select": "static/js/combobox.js:439",
+    "ds-combo__clear": "static/js/combobox.js:54",
+    "ds-combo__group": "static/js/combobox.js:64",
+    "ds-combo__heading": "static/js/combobox.js:223",
+    "ds-combo__input": "static/js/combobox.js:104",
+    "ds-combo__list": "static/js/combobox.js:118",
     "ds-combo__meta": "static/js/accounts.js:241",
     "ds-combo__name": "static/js/accounts.js:241",
-    "ds-combo__option": "static/js/combobox.js:185",
-    "ds-combo__popup": "static/js/combobox.js:114",
-    "ds-combo__status": "static/js/combobox.js:113",
-    "ds-combo__toggle": "static/js/combobox.js:110",
-    "ds-combo__value": "static/js/combobox.js:380",
+    "ds-combo__option": "static/js/combobox.js:209",
+    "ds-combo__popup": "static/js/combobox.js:120",
+    "ds-combo__status": "static/js/combobox.js:119",
+    "ds-combo__toggle": "static/js/combobox.js:116",
+    "ds-combo__value": "static/js/combobox.js:404",
     "ds-content": "static/admin.html:93",
     "ds-density-tight": "static/admin.html:471",
     "ds-dialog": "static/index.html:211",
-    "ds-dialog--bottom": "static/js/session.js:2763",
+    "ds-dialog--bottom": "static/js/session.js:2766",
     "ds-dialog--contained": "static/index.html:211",
     "ds-dialog--full": "static/js/askdialog.js:473",
     "ds-dialog--full-narrow": "static/js/boards.js:392",
@@ -1606,15 +1607,15 @@
     "ds-dialog__body": "static/js/adminmcp.js:858",
     "ds-dialog__box": "static/index.html:213",
     "ds-dialog__head": "static/js/chattests.js:527",
-    "ds-dialog__list": "static/js/session.js:2763",
+    "ds-dialog__list": "static/js/session.js:2766",
     "ds-dialog__text": "static/index.html:338",
     "ds-dialog__title": "static/index.html:262",
     "ds-disclosure": "static/admin.html:361",
     "ds-disclosure__body": "static/admin.html:363",
-    "ds-divider": "static/js/chatparts.js:1018",
-    "ds-divider--label": "static/js/chatparts.js:1018",
+    "ds-divider": "static/js/chatparts.js:1021",
+    "ds-divider--label": "static/js/chatparts.js:1021",
     "ds-drawer": "static/admin.html:54",
-    "ds-drawer__action": "static/js/session.js:1505",
+    "ds-drawer__action": "static/js/session.js:1508",
     "ds-drawer__actions": "static/index.html:165",
     "ds-drawer__foot": "static/index.html:179",
     "ds-drawer__foot--rail": "static/index.html:181",
@@ -1626,7 +1627,7 @@
     "ds-drawer__label": "static/admin.html:57",
     "ds-drawer__list": "static/admin.html:56",
     "ds-drawer__list--overflow": "static/js/admin.js:444",
-    "ds-drawer__row": "static/js/session.js:1497",
+    "ds-drawer__row": "static/js/session.js:1500",
     "ds-empty": "static/costs.html:61",
     "ds-empty--error": "static/js/fileview.js:144",
     "ds-empty--section": "static/js/fileview.js:131",
@@ -1634,11 +1635,11 @@
     "ds-empty__disc": "static/costs.html:62",
     "ds-empty__text": "static/costs.html:64",
     "ds-empty__title": "static/costs.html:63",
-    "ds-expandable": "static/js/chatparts.js:1244",
-    "ds-expandable__text": "static/js/chatparts.js:1244",
+    "ds-expandable": "static/js/chatparts.js:1247",
+    "ds-expandable__text": "static/js/chatparts.js:1247",
     "ds-facts": "static/js/adminmcp.js:544",
     "ds-facts--rows": "static/js/adminmcp.js:544",
-    "ds-facts--stacked": "static/js/chatparts.js:710",
+    "ds-facts--stacked": "static/js/chatparts.js:711",
     "ds-field": "static/admin.html:174",
     "ds-field--full": "static/js/boards.js:416",
     "ds-field__hint": "static/admin.html:132",
@@ -1661,7 +1662,7 @@
     "ds-form-grid--3": "static/admin.html:325",
     "ds-grid-2": "static/costs.html:123",
     "ds-grip": "static/js/admin.js:625",
-    "ds-hover-actions": "static/js/session.js:1505",
+    "ds-hover-actions": "static/js/session.js:1508",
     "ds-icon-swap": "static/index.html:131",
     "ds-icon-swap__a": "static/index.html:131",
     "ds-icon-swap__b": "static/index.html:131",
@@ -1673,7 +1674,7 @@
     "ds-legend__key--s2": "static/js/costs.js:435",
     "ds-legend__key--s3": "static/js/costs.js:435",
     "ds-legend__key--s4": "static/js/costs.js:435",
-    "ds-link": "static/js/harnesses.js:1009",
+    "ds-link": "static/js/harnesses.js:1011",
     "ds-link-btn": "static/js/accountpicker.js:64",
     "ds-link-btn--quiet": "static/js/accountpicker.js:64",
     "ds-list": "static/js/adminmcp.js:482",
@@ -1691,10 +1692,10 @@
     "ds-menu": "static/index.html:257",
     "ds-menu__check": "static/js/accountpicker.js:230",
     "ds-menu__divider": "static/js/accountpicker.js:188",
-    "ds-menu__heading": "static/js/session.js:2837",
+    "ds-menu__heading": "static/js/session.js:2840",
     "ds-menu__item": "static/js/accountpicker.js:188",
     "ds-menu__label": "static/js/accountpicker.js:188",
-    "ds-menu__meta": "static/js/session.js:2719",
+    "ds-menu__meta": "static/js/session.js:2722",
     "ds-meta": "static/admin.html:109",
     "ds-meter": "static/js/costs.js:650",
     "ds-mono": "static/js/admingithub.js:336",
@@ -1706,7 +1707,7 @@
     "ds-page-head__actions": "static/costs.html:47",
     "ds-page-head__lead": "static/admin.html:97",
     "ds-page-head__row": "static/costs.html:42",
-    "ds-page-head__status": "static/js/home.js:347",
+    "ds-page-head__status": "static/js/home.js:352",
     "ds-page-head__text": "static/costs.html:43",
     "ds-page-head__title": "static/admin.html:96",
     "ds-panel": "static/admin.html:91",
@@ -1718,11 +1719,11 @@
     "ds-pressable--inset": "static/js/boards.js:177",
     "ds-pressable--lg": "static/js/session.js:1328",
     "ds-progress": "static/admin.html:465",
-    "ds-progress--flat": "static/js/chatparts.js:1655",
+    "ds-progress--flat": "static/js/chatparts.js:1667",
     "ds-progress--indeterminate": "static/admin.html:465",
     "ds-progress__bar": "static/admin.html:467",
     "ds-progress__detail": "static/js/statusmodal.js:154",
-    "ds-progress__label": "static/js/chatparts.js:1655",
+    "ds-progress__label": "static/js/chatparts.js:1667",
     "ds-progress__track": "static/admin.html:466",
     "ds-prose": "static/js/mcpview.js:138",
     "ds-prose--dense": "static/js/mcpview.js:138",
@@ -1748,13 +1749,13 @@
     "ds-spinner--ink": "static/admin.html:44",
     "ds-sr": "static/admin.html:472",
     "ds-stack": "static/js/cloudflare.js:167",
-    "ds-stale": "static/js/home.js:626",
+    "ds-stale": "static/js/home.js:631",
     "ds-status": "static/admin.html:152",
     "ds-status--running": "static/js/admin.js:181",
     "ds-status__spinner": "static/admin.html:152",
     "ds-switch": "static/index.html:265",
     "ds-switch-list": "static/js/harnesses.js:668",
-    "ds-switch__hint": "static/js/harnesses.js:1155",
+    "ds-switch__hint": "static/js/harnesses.js:1157",
     "ds-switch__label": "static/index.html:266",
     "ds-switch__off": "static/index.html:267",
     "ds-switch__on": "static/index.html:267",
@@ -1784,7 +1785,7 @@
     "ds-timeline__meta": "static/js/chattests.js:599",
     "ds-timeline__text": "static/js/chattests.js:599",
     "ds-timeline__title": "static/js/chattests.js:599",
-    "ds-toast": "static/js/session.js:3822",
+    "ds-toast": "static/js/session.js:3825",
     "ds-toasts": "static/admin.html:645",
     "ds-tone-error": "static/js/accounts.js:119",
     "ds-tone-neutral": "static/js/admingithub.js:195",
@@ -1799,8 +1800,8 @@
   },
   "unknown": [
     "static/index.html:180 module DS.ds",
-    "static/js/chatparts.js:1565 icon background",
-    "static/js/chatparts.js:1707 icon stop",
-    "static/js/home.js:364 icon waiting"
+    "static/js/chatparts.js:1577 icon background",
+    "static/js/chatparts.js:1719 icon stop",
+    "static/js/home.js:369 icon waiting"
   ]
 }

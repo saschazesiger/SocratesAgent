@@ -50,6 +50,11 @@ function keepFocus(part) {
  *                      that is not on the list is shown as it is, so what is
  *                      typed runs on from the value and not from its label.
  * options.emptyText    what the list says when nothing matches.
+ * options.clear        { value, label }: the field is clearable (DS's
+ *                      .ds-combo__clear, an X before the arrow) back to
+ *                      `value` - the repositories' No repository -, shown
+ *                      while the field holds anything else; `label` names
+ *                      it ("Clear the repository").
  *
  * An item may carry an `icon` (a glyph's name, ui.js icon()), drawn before
  * its name: the folders among the repositories.
@@ -75,6 +80,7 @@ export function combobox(options = {}) {
     strict = false,
     display = null,
     emptyText = 'No model matches',
+    clear = null,
   } = options;
 
   // shown is the text the field wears for a value. listed says whether a
@@ -113,6 +119,23 @@ export function combobox(options = {}) {
   const status = el('p', { class: 'ds-combo__status', role: 'status' });
   const popup = el('div', { class: 'ds-combo__popup', hidden: true }, list, status);
   const node = el('div', { class: 'ds-combo' }, input, toggle, popup);
+  // The X that takes the field back to its empty choice: before the arrow,
+  // hidden while there is nothing to clear (DS keeps its room only while it
+  // shows).
+  const clearButton = clear ? el('button', {
+    class: 'ds-combo__clear', type: 'button', 'aria-label': clear.label, 'data-tip': clear.label, hidden: true,
+  }, iconEl('close', 20)) : null;
+  if (clearButton) {
+    input.after(clearButton);
+    keepFocus(clearButton);
+    clearButton.addEventListener('click', () => {
+      close();
+      setValue(clear.value);
+    });
+  }
+  const showClear = () => {
+    if (clearButton) clearButton.hidden = (current ?? '') === (clear.value ?? '');
+  };
   // The keyboard switch mutes the field like every other one (keyboard.js).
   guard(input);
 
@@ -133,7 +156,8 @@ export function combobox(options = {}) {
   function refresh() {
     const none = !(items() || []).length;
     if (none) toggle.remove();
-    else if (!toggle.isConnected) input.after(toggle);
+    else if (!toggle.isConnected) (clearButton || input).after(toggle);
+    showClear();
     if (none && isOpen()) close();
     return !none;
   }

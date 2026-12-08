@@ -3841,6 +3841,20 @@ async function adminfolders() {
     ok(chosen.value === 'OneDrive' && /^This folder on the server/.test(chosen.hint) && chosen.base && chosen.branch && !chosen.start,
       'chosen, the field names the folder and the sheet asks for no base or branch', JSON.stringify(chosen));
     await shot(page, 'adminfolders-sheet');
+    // The X beside the field takes it back to No repository, and hides
+    // while there is nothing to clear.
+    const shownX = await page.$eval('#nsRepo .ds-combo__clear', (n) => !n.hidden && n.checkVisibility()).catch(() => false);
+    await page.click('#nsRepo .ds-combo__clear');
+    const cleared = await page.evaluate(() => ({
+      value: document.querySelector('#nsRepo .ds-combo__input').value,
+      x: !document.querySelector('#nsRepo .ds-combo__clear').hidden,
+      open: document.querySelector('#nsRepo .ds-combo__input').getAttribute('aria-expanded'),
+    }));
+    ok(shownX && cleared.value === 'No repository' && !cleared.x && cleared.open === 'false',
+      'an X beside the field goes back to No repository, and is gone then', JSON.stringify({ shownX, cleared }));
+    await page.click('#nsRepo .ds-combo__input');
+    await page.click('#nsRepo .ds-combo__option[data-value="' + synced + '"]');
+    await page.waitForFunction(() => document.querySelector('#nsRepo .ds-combo__input').value === 'OneDrive', null, { timeout: 5000 });
     await page.click('#nsStart');
     await page.waitForSelector('#newSessionSheet[open]', { state: 'detached', timeout: 30000 });
     await chatUp(page);

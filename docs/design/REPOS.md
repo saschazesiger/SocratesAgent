@@ -187,7 +187,9 @@ The folder controls (dynamic, preset, typed path) give way to:
 
 - **Repository**: a `dropdown()` of the repositories (`GET /api/github`), the last one used first, and a last
   entry *No repository* (an empty folder of its own, as the old "dynamic" mode: for questions, research or work
-  on the server that is no project). Opened from a repository group's "+" in the sidebar, it is preset.
+  on the server that is no project). Opened from a repository group's "+" in the sidebar, it is preset. While it
+  holds a repository or a folder, an X beside it (DS's `.ds-combo__clear`, `combobox()`'s `clear`) goes back to
+  *No repository* in one press (asked for by the owner on 2026-12-08).
 - **Base branch** (only with a repository): a `dropdown()` from the branch list, the repository's default branch
   preselected.
 - **Branch**: a text field, prefilled `socrates/<8 random hex characters>` (the sheet opens before there is a

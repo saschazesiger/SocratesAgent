@@ -752,6 +752,8 @@ export function settingsForm(options = {}) {
     strict: true,
     placeholder: 'Search repositories',
     emptyText: 'Nothing matches',
+    // The X beside it goes back to No repository.
+    clear: { value: NO_REPO, label: 'No repository' },
     display: (value) => {
       if (!value || value === NO_REPO) return 'No repository';
       const folder = folderOf(value);
