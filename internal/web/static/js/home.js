@@ -17,12 +17,12 @@
 // The module draws and nothing else: what a tap does - open a session, open
 // the questions, start a new one - is the page's.
 
-import { api, setClass } from './api.js';
+import { api, setClass, toast, errorMessage } from './api.js';
 import { M, html, raw, icon, morph, flipMorph, ms, tone as toneClass } from './ui.js';
 import { agentMarkHtml } from './logos.js';
 import { folderNames, isTool } from './harnesses.js';
-import { recurringOf, recurringLine } from './tasks.js';
-import { subagentsOf, subagentLine } from './chatparts.js';
+import { recurringOf, recurringLine, taskDialog } from './tasks.js';
+import { subagentsOf, subagentLine, taskStanding } from './chatparts.js';
 import { foldersOf, folderKeyOf, momentOf, notStarted as unstarted } from './folders.js';
 import {
   OUTCOME_WORDS, OUTCOME_ICON, CHECKING_WORDS, LIMIT_ICON, RECURRING_ICON, SUBAGENTS_ICON, outcomeMark, outcomeLine, outcomeIconHtml, limitOf, limitLine,
@@ -37,6 +37,10 @@ const REDRAW_EVERY = 15000;
 // this, the line under the title stops saying "Reconnecting…" and says how old
 // the numbers are.
 const STALE_AFTER = 30000;
+
+// How long the answer to a task's Run now, Pause or Resume stands in for
+// the listed task at most, should the list not be read again before.
+const FRESH_FOR = 10000;
 
 // How often the connection line is said again while it is not live: the age
 // it gives is counted in seconds, and a count that only moved every fifteen
@@ -61,7 +65,7 @@ const CARDS = [
   { key: 'stopped', label: 'Not running', glyph: 'ban', none: 'Everything is running' },
   { key: 'done', label: 'Done', glyph: 'archive', none: 'Nothing done yet' },
 ];
-const CARD_LABELS = { questions: 'Questions', ...Object.fromEntries(CARDS.map((c) => [c.key, c.label])) };
+const CARD_LABELS = { questions: 'Questions', ...Object.fromEntries(CARDS.map((c) => [c.key, c.label])), recurring: 'Recurring tasks' };
 
 // The list under the cards. "Needs you" is what the page opens on: the
 // sessions that are waiting for the person, in one of the three ways a
@@ -222,6 +226,62 @@ function restLine(rest, session, now) {
   return rest === 'subagents' ? subagentLine(subagentsOf(session), now) : recurringLine(recurringOf(session), now);
 }
 
+/**
+ * liveTask says whether a recurring task still has a say: it is active or
+ * paused, or a run of it is going on. A task that is done, stopped or ended
+ * is history, and is in its chat's dialog only.
+ */
+export function liveTask(task) {
+  return !!task && (task.state === 'active' || task.state === 'paused' || !!task.run);
+}
+
+// taskDue is where a task stands in the Recurring list: a run going on
+// first, then the next run soonest, then what is paused (or otherwise not
+// due), alphabetically among equals.
+function taskDue(task) {
+  if (task.run) return 0;
+  if (task.state === 'active') return Number(task.next_run_at) || 1;
+  return Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * recurringTasks is every live recurring task of every chat, each with the
+ * chat it belongs to, in the order of the Recurring list (taskDue). `swap`
+ * may hand a task's newer view in place of the listed one.
+ */
+export function recurringTasks(sessions, swap = (task) => task) {
+  const all = [];
+  for (const session of sessions) {
+    for (const listed of (session && session.recurring) || []) {
+      const task = swap(listed);
+      if (liveTask(task)) all.push({ task, session });
+    }
+  }
+  return all.sort((a, b) => taskDue(a.task) - taskDue(b.task)
+    || String(a.task.title).localeCompare(String(b.task.title)));
+}
+
+/**
+ * recurringNote is what the Recurring tile says under its figure: what runs
+ * now, else the task that runs next and when, else how many wait paused.
+ * `tasks` is recurringTasks' list.
+ */
+export function recurringNote(tasks, now = Date.now()) {
+  if (!tasks.length) return '';
+  const running = tasks.filter(({ task }) => task.run);
+  if (running.length) return running.length === 1 ? running[0].task.title + ' · running now' : running.length + ' running now';
+  const next = tasks.find(({ task }) => task.state === 'active');
+  if (next) return next.task.title + ' · ' + taskStanding(next.task, now).words.toLowerCase();
+  return tasks.length === 1 ? tasks[0].task.title + ' · paused' : tasks.length + ' paused';
+}
+
+// postLine is the first line of a task's last update, as plain words: the
+// server cuts it to a line, and a heading's hashes or bold's stars read as
+// noise outside the chat that renders them.
+function postLine(text) {
+  return String(text || '').replace(/^\s*(?:#+|[-*>])\s+/, '').replace(/\*\*|__|`/g, '').trim();
+}
+
 // When a session started asking: the commit of the activity it is in, which
 // is what "oldest question first" is ordered by.
 function askedAt(ctx, session) {
@@ -370,6 +430,12 @@ export function mountHome(ctx) {
   let filter = 'needs';
   let timer = null;
   let connTimer = null;
+  // The Recurring list's buttons: the request each task has going (its
+  // button is busy meanwhile), and the task as the answer to the last one
+  // said it, until the list says the same or a while has passed - so a
+  // task paused reads Paused at once, not after the list is read again.
+  const taskBusy = new Map();
+  const taskFresh = new Map();
 
   // The frame is drawn once; what changes in it - the figures, the notes,
   // the connection chip, the list - is patched in place from then on, so a
@@ -454,6 +520,7 @@ export function mountHome(ctx) {
     const target = event.target.closest('[data-action]');
     if (!target || !host.contains(target)) return;
     const card = target.closest('.so-home__card');
+    const row = target.closest('.so-home__task');
     switch (target.dataset.action) {
       case 'new': ctx.newSession(); break;
       case 'questions':
@@ -468,8 +535,53 @@ export function mountHome(ctx) {
       case 'open': if (card) ctx.select(card.dataset.id); break;
       case 'answer': if (card) ctx.openQuestions(card.dataset.id); break;
       case 'jobs': if (card && ctx.openJobs) ctx.openJobs(card.dataset.id); break;
+      case 'task': if (row) taskDialog(row.dataset.task, target); break;
+      case 'task-chat': if (row) ctx.select(row.dataset.chat); break;
+      case 'task-run': case 'task-pause': case 'task-resume':
+        if (row) taskAct(row.dataset.task, target.dataset.action.slice(5));
+        break;
       default: break;
     }
+  }
+
+  // taskAct asks for a recurring task to run now, pause or resume. The
+  // list follows by itself (a task's change moves the list's revision), and
+  // the answer stands in for the listed task until it does (swapTask).
+  async function taskAct(id, action) {
+    if (!id || taskBusy.has(id)) return;
+    taskBusy.set(id, action);
+    render({ live: false });
+    try {
+      const answer = await api('/api/tasks/' + encodeURIComponent(id) + '/' + action, { method: 'POST', body: {} });
+      if (answer && answer.task) taskFresh.set(id, { task: answer.task, was: listedTask(id), until: Date.now() + FRESH_FOR });
+      if (ctx.refresh) ctx.refresh();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      taskBusy.delete(id);
+      render({ live: false });
+    }
+  }
+
+  // listedTask is the task with that id as the session list has it now.
+  function listedTask(id) {
+    for (const session of ctx.sessions()) {
+      const task = ((session && session.recurring) || []).find((one) => one.id === id);
+      if (task) return task;
+    }
+    return null;
+  }
+
+  // swapTask is a listed task, or the answer to a request about it while
+  // the list has not been read again since (a new list is new objects).
+  function swapTask(task) {
+    const fresh = taskFresh.get(task.id);
+    if (!fresh) return task;
+    if (fresh.was !== task || Date.now() > fresh.until) {
+      taskFresh.delete(task.id);
+      return task;
+    }
+    return { ...task, ...fresh.task, run: fresh.task.run };
   }
 
   function choose(key) {
@@ -478,7 +590,7 @@ export function mountHome(ctx) {
   }
 
   // showList brings the list a tile filtered into view when nothing of its
-  // first row can be seen - on a phone the nine tiles fill the screen, and a
+  // first row can be seen - on a phone the ten tiles fill the screen, and a
   // tap that only changed a list nobody could see looked like a tap that did
   // nothing. Only as far as that row: the tile just tapped and the page's
   // head stay where they are (at a desk, where the list shows already,
@@ -517,6 +629,8 @@ export function mountHome(ctx) {
       for (const key of cards) byCard.get(key).push(session);
     }
     const asking = questionQueue(ctx);
+    // Recurring counts tasks, not chats: one chat may keep several.
+    const tasks = recurringTasks(sessions, swapTask);
     drawConnection(local);
 
     // The Questions card: the first and the largest, and the one that is
@@ -554,11 +668,12 @@ export function mountHome(ctx) {
     for (const card of CARDS) {
       const tile = built.tiles.get(card.key);
       const members = byCard.get(card.key);
-      const count = members.length;
+      const recurring = card.key === 'recurring';
+      const count = recurring ? tasks.length : members.length;
       tile.node.dataset.value = String(count);
       tile.node.setAttribute('aria-pressed', filter === card.key ? 'true' : 'false');
       figure(tile.value, count);
-      setText(tile.note, count ? cardSub(card.key, members, now) : card.none);
+      setText(tile.note, !count ? card.none : recurring ? recurringNote(tasks, now) : cardSub(card.key, members, now));
       // A line of names may be cut (so-home.css): the tip has all of it.
       const tip = count ? tile.note.textContent : '';
       if ((tile.note.dataset.tip || '') !== tip) {
@@ -595,13 +710,24 @@ export function mountHome(ctx) {
         || (rank.get(a.id) === URGENCY.questions ? askedAt(ctx, a) - askedAt(ctx, b) : momentOf(b) - momentOf(a)));
     } else if (filter === 'questions') {
       shown = asking;
+    } else if (filter === 'recurring') {
+      shown = tasks;
     } else {
       shown = [...byCard.get(filter)].sort((a, b) => momentOf(b) - momentOf(a));
     }
     setText(built.listTitle, filter === 'needs' ? 'Needs you' : filter === 'all' ? 'All sessions' : CARD_LABELS[filter]);
-    const labels = folderLabels();
-    const cards = shown.map((session) => cardHtml(session, cardsBy.get(session.id) || [], labels, now));
-    flipMorph(built.list, html`${cards}`, { items: '.so-home__card', live });
+    if (filter === 'recurring') {
+      // One row a task, every chat's, in a list of their own (taskHtml).
+      built.list.dataset.view = 'tasks';
+      flipMorph(built.list, tasks.length
+        ? html`<ul class="so-jobs so-home__tasks" data-ds-key="tasks">${tasks.map(({ task, session }) => taskHtml(task, session, now))}</ul>`
+        : html``, { items: '.so-home__task', live });
+    } else {
+      delete built.list.dataset.view;
+      const labels = folderLabels();
+      const cards = shown.map((session) => cardHtml(session, cardsBy.get(session.id) || [], labels, now));
+      flipMorph(built.list, html`${cards}`, { items: '.so-home__card', live });
+    }
     drawEmpty(sessions, shown);
     renderCost = performance.now() - started;
   }
@@ -755,6 +881,50 @@ export function mountHome(ctx) {
     </div>`;
   }
 
+  /* ----------------------------------------------------- the recurring tasks */
+
+  // One live recurring task is one row, keyed by its id (the chat's fold
+  // over the composer draws the same .so-job row): its title, which opens
+  // the task's dialog; the chat it posts to, which opens the chat, and how
+  // often it runs; its last update; how it stands; and its buttons. Every
+  // control is a button of its own - none inside another - and each says
+  // what it does to which task.
+  function taskHtml(task, session, now) {
+    const standing = taskStanding(task, now);
+    const kind = task.run ? 'running' : task.state === 'paused' ? 'paused' : 'active';
+    const chat = session.title || 'Untitled chat';
+    const every = task.every ? task.every.charAt(0).toUpperCase() + task.every.slice(1) : '';
+    const post = task.last_post && postLine(task.last_post.text);
+    const ago = post ? agoWords(task.last_post.at, now) : '';
+    const busy = taskBusy.get(task.id) || '';
+    const lead = standing.tone === 'running'
+      ? html`<span class="ds-spinner ds-status__spinner" aria-hidden="true"></span>`
+      : raw(icon(kind === 'paused' ? 'pause' : 'clock', 16));
+    // Run now waits while a run goes on and while the task is paused: it
+    // stays where it is, and its tip says why.
+    const runWhy = task.run ? 'A run is going on' : kind === 'paused' ? 'Resume the task first' : '';
+    const toggle = kind === 'paused' ? 'resume' : task.state === 'active' ? 'pause' : '';
+    return html`<li class="so-job so-home__task" data-ds-key="${task.id}" data-task="${task.id}" data-chat="${session.id}" data-state="${kind}">
+      <span class="so-job__icon" aria-hidden="true">${raw(icon(RECURRING_ICON, 18))}</span>
+      <span class="so-job__main">
+        <span class="so-job__name"><button class="ds-link-btn so-home__task-title" type="button" data-action="task" aria-haspopup="dialog" aria-label="${'Show the recurring task ' + task.title}">${task.title}</button></span>
+        <span class="so-home__task-facts"><span class="so-home__task-in">In </span><button class="ds-link-btn ds-link-btn--quiet so-home__task-chat" type="button" data-action="task-chat" aria-label="${'Open the chat ' + chat}">${chat}</button>${every ? html`<span> · ${every}</span>` : ''}</span>
+        <span class="so-home__task-post"${post ? '' : ' data-state="none"'}>${post
+          ? html`<span class="so-home__task-said">${post}</span><span class="so-home__task-ago">${' · ' + ago}</span>`
+          : 'No update yet'}${task.quiet
+          ? html`<span class="ds-tag ds-tone-neutral so-home__task-quiet" data-tip="Its updates reach you without waking the chat’s agent">${raw(icon('bellOff', 14))}Quiet<span class="ds-sr">: its updates reach you without waking the chat’s agent</span></span>`
+          : ''}</span>
+      </span>
+      <span class="so-job__state so-home__task-state"><span class="${'ds-status ds-sm' + toneClass(standing.tone) + ' so-home__task-chip'}">${lead}<span>${standing.words}</span></span></span>
+      <span class="so-home__task-actions">
+        <button class="ds-btn ds-btn--tonal ds-sm so-home__task-run" type="button" data-action="task-run" data-ds-key="run"${
+          busy === 'run' ? html` aria-busy="true"` : ''}${runWhy ? html` aria-disabled="true" data-tip="${runWhy}"` : ''} aria-label="${'Run ' + task.title + ' now'}">${raw(icon('play', 16))}<span>Run now</span></button>${
+        toggle ? html`<button class="${'ds-btn ds-sm so-home__task-toggle' + (toggle === 'resume' ? ' ds-btn--tonal' : '')}" type="button" data-action="${'task-' + toggle}" data-ds-key="toggle"${
+          busy === toggle ? html` aria-busy="true"` : ''} aria-label="${(toggle === 'resume' ? 'Resume ' : 'Pause ') + task.title}">${raw(icon(toggle === 'resume' ? 'play' : 'pause', 16))}<span>${toggle === 'resume' ? 'Resume' : 'Pause'}</span></button>` : ''}
+      </span>
+    </li>`;
+  }
+
   // verdictHtml is the block under a card's summary that says why its turn
   // was judged so, and what it left open: the reason, then each open task.
   function verdictHtml(outcome) {
@@ -874,6 +1044,10 @@ export function mountHome(ctx) {
         <p class="ds-empty__title">No sessions yet</p>
         <p class="ds-empty__text">Start one and it shows up here, and in the list.</p>
         <button class="ds-btn ds-btn--tonal" type="button" data-action="new">New session</button></div>`;
+    } else if (filter === 'recurring') {
+      markup = html`<div class="ds-empty so-home__tasks-empty"><span class="ds-empty__disc" aria-hidden="true">${raw(icon(RECURRING_ICON, 24))}</span>
+        <p class="ds-empty__title">No recurring tasks</p>
+        <p class="ds-empty__text">An agent makes one when you ask it to check on something periodically.</p></div>`;
     } else {
       markup = html`<div class="ds-empty"><span class="ds-empty__disc" aria-hidden="true">${raw(icon(filter === 'needs' ? 'checkCircle' : 'filter', 24))}</span>
         <p class="ds-empty__title">${filter === 'needs' ? 'Nothing needs you right now.' : 'Nothing here right now.'}</p></div>`;
@@ -890,6 +1064,7 @@ export function mountHome(ctx) {
   // countOf is how many sessions a tile's filter holds now.
   function countOf(key) {
     if (key === 'questions') return questionQueue(ctx).length;
+    if (key === 'recurring') return recurringTasks(ctx.sessions(), swapTask).length;
     return ctx.sessions().filter((session) => cardsOf(ctx, session).includes(key)).length;
   }
 

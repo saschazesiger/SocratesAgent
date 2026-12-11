@@ -22,6 +22,10 @@
  *   .so-home__sessions  the list under the numbers: its head, the cards, the
  *                       empty state
  *   .so-home__card      one session (div form of an interactive card)
+ *   .so-home__tasks     the Recurring filter's list instead of the cards: every
+ *                       live recurring task, one .so-job row each
+ *                       (.so-home__task, the chat's own row of so-chat.css),
+ *                       with its title, chat, last update, state and buttons
  *   .so-home__page, .so-home__q-status, .so-home__q-answer, .so-home__seg,
  *   .so-home__chip, .so-home__empty
  *                       hooks for home.js and the tests on DS parts that need
@@ -299,7 +303,101 @@
   white-space: nowrap;
 }
 
+/* ── The recurring tasks ─────────────────────────────────────────────── */
+
+/* The Recurring filter lists tasks, not sessions: one list the width of
+   the page instead of the grid of cards. */
+.so-home__list[data-view="tasks"] {
+  display: block;
+}
+
+/* The whole list, not a scroller of its own inside the page's. Doubled
+   classes: so-chat.css, where the row is from, loads after this file. */
+.so-jobs.so-home__tasks {
+  max-height: none;
+  overflow: visible;
+}
+
+.so-job.so-home__task {
+  align-items: center;
+}
+
+.so-home__task-facts,
+.so-home__task-post {
+  min-width: 0;
+  color: var(--ds-text-2);
+  font: var(--ds-font-meta);
+  overflow-wrap: anywhere;
+}
+
+/* In which chat and how often, on one line: a button cannot wrap as the
+   words around it do, so a long chat name is cut with an ellipsis (its
+   label has all of it) and how often stays whole. */
+.so-home__task-facts {
+  display: flex;
+  align-items: baseline;
+  white-space: pre;
+}
+
+.so-home__task-facts > * {
+  flex: none;
+}
+
+.so-home__task-facts > .so-home__task-chat {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The last update in one line: its words cut with an ellipsis (the dialog
+   has all of it), its age and the Quiet tag always whole. */
+.so-home__task-post {
+  display: flex;
+  align-items: center;
+  color: var(--ds-text);
+}
+
+.so-home__task-post[data-state="none"] {
+  color: var(--ds-text-3);
+}
+
+.so-home__task-said {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.so-home__task-ago {
+  flex: none;
+  color: var(--ds-text-2);
+  white-space: pre;
+}
+
+.so-home__task-quiet {
+  flex: none;
+  margin-inline-start: var(--ds-space-2);
+}
+
+.so-home__task-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
 /* ── Widths ──────────────────────────────────────────────────────────── */
+
+/* Ten tiles three a row: the last one has the row to itself rather than
+   standing alone in a third of it. */
+@container ds-content (min-width: 561px) {
+  .so-home__tile:last-child:nth-child(3n + 1) {
+    grid-column: 1 / -1;
+  }
+}
 
 /* A desk: the Questions card beside the tiles, as tall as their grid. */
 @container ds-content (min-width: 760px) {
@@ -337,7 +435,8 @@
     gap: var(--ds-space-2);
   }
 
-  /* Nine tiles two a row: the last one has the row to itself. */
+  /* Two a row: ten tiles fill five rows; an odd count would leave the
+     last one the row to itself. */
   .so-home__tile:last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
@@ -347,7 +446,7 @@
   }
 
   /* Each tile one line, its word at the start and its number at the end:
-     nine tiles stacked as word over number were a screen and a half of
+     ten tiles stacked as word over number were a screen and a half of
      figures before the first session. */
   .so-home__tile {
     flex-direction: row;
@@ -371,6 +470,24 @@
 
   .so-home__card-head {
     gap: var(--ds-space-3);
+  }
+
+  /* A task's row on a phone: its words take the row's width beside the
+     disc, how it stands and its buttons go under them. */
+  .so-job.so-home__task {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    row-gap: var(--ds-space-2);
+  }
+
+  .so-home__task > .so-job__icon {
+    grid-row: 1 / span 3;
+  }
+
+  .so-home__task > :is(.so-job__state, .so-home__task-actions) {
+    grid-column: 2;
+    justify-self: start;
   }
 
   /* A session's name is what the card is about: two lines rather than its
