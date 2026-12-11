@@ -67,6 +67,10 @@ type subtitleDriver struct {
 	// live is the run in flight per session, so that deleting a session
 	// can stop it.
 	live map[string]context.CancelFunc
+	// tried is the state a line was last asked for, per session: a model
+	// that failed is asked again on the next change, not on every signal of
+	// the same state.
+	tried map[string]string
 
 	// settle and settleBusy are fields so that a test can run them in
 	// milliseconds.
@@ -78,6 +82,7 @@ func newSubtitleDriver(s *Server) *subtitleDriver {
 		srv:        s,
 		waiting:    map[string]*time.Timer{},
 		live:       map[string]context.CancelFunc{},
+		tried:      map[string]string{},
 		settle:     subtitleSettle,
 		settleBusy: subtitleSettleBusy,
 	}
@@ -102,7 +107,7 @@ func (d *subtitleDriver) observe(sessionID string) {
 		// The same state: a line written for it, or one on its way, or the
 		// person's, stays. A line that was never written for it (a server
 		// that stopped in between) is written now.
-		if key != "" && row.Subtitle == "" && !d.pending(sessionID) {
+		if key != "" && row.Subtitle == "" && !d.pending(sessionID) && !d.triedFor(sessionID, key) {
 			d.schedule(sessionID, key)
 		}
 		return
@@ -119,6 +124,13 @@ func (d *subtitleDriver) observe(sessionID string) {
 		return
 	}
 	d.schedule(sessionID, key)
+}
+
+// triedFor is whether a line for key was asked for already.
+func (d *subtitleDriver) triedFor(sessionID, key string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.tried[sessionID] == key
 }
 
 // pending is whether a line is about to be written or being written.
@@ -140,6 +152,7 @@ func (d *subtitleDriver) schedule(sessionID, key string) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.tried[sessionID] = key
 	if t := d.waiting[sessionID]; t != nil {
 		t.Stop()
 	}
@@ -194,6 +207,9 @@ func (d *subtitleDriver) forget(sessionID string) {
 		return
 	}
 	d.stop(sessionID)
+	d.mu.Lock()
+	delete(d.tried, sessionID)
+	d.mu.Unlock()
 }
 
 // write asks the model for the line of key and saves it while the chat still
@@ -324,11 +340,16 @@ func (s *Server) handleSetSubtitle(w http.ResponseWriter, r *http.Request) {
 		line = string(runes[:200])
 	}
 	if line == "" {
-		if err := s.store.ResetSubtitle(row.ID, s.subtitleFor(row)); err != nil {
+		// Asked for now, whether or not a line was asked for this state
+		// before.
+		key := s.subtitleFor(row)
+		if err := s.store.ResetSubtitle(row.ID, key); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.subtitles.observe(row.ID)
+		if key != "" {
+			s.subtitles.schedule(row.ID, key)
+		}
 	} else if err := s.store.SetUserSubtitle(row.ID, line, s.subtitleFor(row)); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
