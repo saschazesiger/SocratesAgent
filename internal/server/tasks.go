@@ -1697,6 +1697,11 @@ func (s *Server) finishTask(ctx context.Context, row *store.Session, run *runOpt
 	if text == "" {
 		text = "The task is done: " + reason
 	}
+	if t.Quiet && update != "" {
+		// A quiet post carries no note: what it means is in its words,
+		// for the person and for the agent that reads it later.
+		text += "\n\n*The task is done (" + reason + "): no run follows.*"
+	}
 	if code, msg := s.deliverUpdate(ctx, &t, text, t.Run.Posted, reason); code >= 300 && code != http.StatusAccepted {
 		log.Printf("tasks: %s: the word that it is done did not reach its chat: %s", t.ID, msg)
 	}
@@ -1760,7 +1765,10 @@ func (s *Server) tellChat(ctx context.Context, chatID string, m *chatMessageBody
 	if err != nil {
 		return http.StatusInternalServerError, err.Error()
 	}
-	if row.Status == store.StatusDone {
+	// A chat filed done is picked up again by a message that wakes its
+	// agent; a quiet post wakes nobody, and the chat stays where the person
+	// put it.
+	if row.Status == store.StatusDone && (!quiet || !p.takesPosts()) {
 		if err := s.store.SetSessionStatus(chatID, store.StatusInProgress); err != nil {
 			log.Printf("chat %s: could not pick it up again: %v", chatID, err)
 		}
@@ -1773,25 +1781,16 @@ func (s *Server) tellChat(ctx context.Context, chatID string, m *chatMessageBody
 	}
 	code, answer := p.command(one, agenthost.Command{Op: op, ClientID: m.ClientID, Text: m.Text,
 		Notice: m.Notice, Reason: m.Reason, Note: m.Note, Sender: m.Sender})
-	if quiet && code < 300 {
-		// Told once: a repeat the journal already has is no news, and a
-		// post still on its way to a host (202) is one unless the host
-		// connected is of a build that takes it as a message.
-		dup, _ := answer["dup"].(bool)
-		posted, acked := answer["posted"].(bool)
-		if !dup && (posted || !acked && p.takesPosts()) {
-			s.updateNews(row, m.Text)
-		}
-	}
 	s.events.poke()
 	msg, _ := answer["error"].(string)
 	return code, msg
 }
 
 // updateNews tells the person an update that reached a chat without a turn
-// of its agent: the chat is unread, and its words go out as a push and as
-// the page's own notification, as a turn's end does. A chat filed in the
-// background interrupts nobody, here as there.
+// of its agent - a quiet post, as the chat's journal has it (chatPeer.apply):
+// the chat is unread, and its words go out as a push and as the page's own
+// notification, as a turn's end does. A chat filed in the background
+// interrupts nobody, here as there.
 func (s *Server) updateNews(row *store.Session, text string) {
 	if s.manager != nil {
 		s.manager.MarkUnread(row.ID)

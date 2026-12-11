@@ -990,7 +990,7 @@ export function mountHome(ctx) {
     // What nobody has read: an update of a recurring task, which goes on,
     // or a turn that finished.
     const digest = ctx.digestOf ? ctx.digestOf(session.id) : null;
-    const news = digest && digest.update ? 'Update' : 'Finished';
+    const news = digest && (digest.update || digest.post) ? 'Update' : 'Finished';
     // Filed done while a subagent of its works on: both.
     if (cards.includes('done')) return restShown(session, cards, act, false) ? 'Done · ' + restLine(restsOn(ctx, session, act), session, now) : 'Done';
     let said = '';

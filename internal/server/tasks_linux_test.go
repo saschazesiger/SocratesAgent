@@ -825,8 +825,8 @@ func TestAQuietTaskTellsThePersonWithoutWakingTheAgent(t *testing.T) {
 	if a := c.waitActivity(t, parent, termux.StateIdle); !a.Unread {
 		t.Fatalf("the update left the chat %+v", a)
 	}
-	d := c.waitDigest(t, parent, "the update on Home", func(d map[string]any) bool { return d["update"] == true })
-	if d["news"] != "Update · Qwen 4 is out" || d["summary"] != "Qwen 4 is out" {
+	d := c.waitDigest(t, parent, "the update on Home", func(d map[string]any) bool { return d["post"] == true })
+	if d["summary"] != "Qwen 4 is out" || d["update"] == true {
 		t.Fatalf("Home's reading: %v", d)
 	}
 	task = c.runEnded(t, task.ID)
@@ -869,8 +869,27 @@ func TestAQuietTaskTellsThePersonWithoutWakingTheAgent(t *testing.T) {
 			t.Fatalf("the update was handed twice: %+v", ev)
 		}
 	}
-	if b := c.waitBrief(t, parent, func(b chatBrief) bool { return b.News != "" }); b.Update || !strings.HasPrefix(b.News, "Finished") {
+	if b := c.waitBrief(t, parent, func(b chatBrief) bool { return b.News != "" }); b.Update || b.Post || !strings.HasPrefix(b.News, "Finished") {
 		t.Fatalf("after the person's turn: %+v", b)
+	}
+
+	// A chat filed done stays done when a quiet update comes: nobody was
+	// woken. The update is told all the same.
+	if err := c.srv.store.SetSessionStatus(parent, store.StatusDone); err != nil {
+		t.Fatal(err)
+	}
+	c.srv.tasks.setNow(func() time.Time { return time.Now().Add(7 * time.Hour) })
+	c.srv.tasks.pass(context.Background())
+	c.waitJournal(t, parent, 20*time.Second, "the second quiet update", func(evs []agent.Event) bool { return count(evs, isPost) == 2 })
+	for push = (pushNote{}); !strings.HasPrefix(push.Body, updateWord); {
+		push = pushOfKind(t, sent, pushFinished, 10*time.Second)
+	}
+	if row, _ := c.srv.store.GetSession(parent); row.Status != store.StatusDone {
+		t.Fatalf("a quiet update picked up a chat filed done: %s", row.Status)
+	}
+	c.runEnded(t, task.ID)
+	if err := c.srv.store.SetSessionStatus(parent, store.StatusInProgress); err != nil {
+		t.Fatal(err)
 	}
 
 	// Its chat's agent sees which it is, and may change it; a word that is
@@ -892,16 +911,16 @@ func TestAQuietTaskTellsThePersonWithoutWakingTheAgent(t *testing.T) {
 		t.Fatalf("still quiet: %+v", again)
 	}
 	// The next run's update wakes the agent, as a message from the task.
-	c.srv.tasks.setNow(func() time.Time { return time.Now().Add(7 * time.Hour) })
+	c.srv.tasks.setNow(func() time.Time { return time.Now().Add(14 * time.Hour) })
 	c.srv.tasks.pass(context.Background())
 	evs = c.waitJournal(t, parent, 20*time.Second, "the update that wakes", turnsEnded(4))
 	woke := false
 	for _, ev := range evs {
-		if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser && ev.Sender != nil && ev.Sender.Task == task.ID && ev.Sender.Run == 2 {
+		if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser && ev.Sender != nil && ev.Sender.Task == task.ID && ev.Sender.Run == 3 {
 			woke = true
 		}
 	}
-	if !woke || count(evs, isPost) != 1 {
+	if !woke || count(evs, isPost) != 2 {
 		t.Fatalf("the second update: woke %v, %d quiet posts", woke, count(evs, isPost))
 	}
 	c.runEnded(t, task.ID)

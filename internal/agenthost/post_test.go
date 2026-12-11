@@ -63,14 +63,16 @@ func TestHostJournalsAPostAndHandsItWithTheNextMessage(t *testing.T) {
 		t.Fatalf("%d posts and %d turns in the journal", posts, turns)
 	}
 
+	// A shell line goes without it: a word before it would make it prose.
+	cl.send("m-shell", "!ls")
+	shell := cl.ack("m-shell", 5*time.Second)
+	cl.until(5*time.Second, func(ev agent.Event) bool { return ev.Type == agent.TypeTurnEnded && ev.Seq > shell.Seq })
 	// The next message carries it, before the note the message came with.
 	if err := cl.c.Send(Command{Op: OpSend, ClientID: "m2", Text: "and?", Note: "From “API”."}); err != nil {
 		t.Fatal(err)
 	}
-	cl.ack("m2", 5*time.Second)
-	cl.until(5*time.Second, func(ev agent.Event) bool {
-		return ev.Type == agent.TypeTurnEnded && ev.TurnID != "" && ev.Seq > first.Seq
-	})
+	m2 := cl.ack("m2", 5*time.Second)
+	cl.until(5*time.Second, func(ev agent.Event) bool { return ev.Type == agent.TypeTurnEnded && ev.Seq > m2.Seq })
 	cl.send("m3", "more")
 	cl.ack("m3", 5*time.Second)
 	notes := map[string]agent.Event{}
@@ -78,6 +80,9 @@ func TestHostJournalsAPostAndHandsItWithTheNextMessage(t *testing.T) {
 		if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser {
 			notes[ev.ClientID] = ev
 		}
+	}
+	if shell := notes["m-shell"]; shell.PostsSeen != 0 || shell.Note != "" {
+		t.Fatalf("a shell line carried the update: %+v", shell)
 	}
 	second := notes["m2"]
 	if second.PostsSeen != first.Seq || !strings.Contains(second.Note, "Run 2 of the recurring task “Qwen watch” (id task_1)") ||

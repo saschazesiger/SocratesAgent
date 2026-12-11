@@ -809,8 +809,13 @@ func (h *host) send(ctx context.Context, cmd Command) any {
 		after = askuser.OpenNote(h.questions(), "", "this message")
 	}
 	// What the chat's recurring tasks told the person meanwhile goes first:
-	// the agent reads what its person already knows before the message.
-	posts, seen := h.postsNote()
+	// the agent reads what its person already knows before the message. A
+	// shell line or a slash command goes without it, as without every note
+	// (a word before it would make it prose): the next message carries them.
+	posts, seen := "", int64(0)
+	if text := strings.TrimSpace(cmd.Text); !strings.HasPrefix(text, "!") && !strings.HasPrefix(text, "/") {
+		posts, seen = h.postsNote()
+	}
 	msg := agent.Event{Type: agent.TypeMessage, MessageID: newID("m_"), Role: agent.RoleUser,
 		State: agent.MessagePending, ClientID: cmd.ClientID, Text: cmd.Text, Attachments: cmd.Attachments,
 		Note: agent.JoinNotes(posts, cmd.Note), PostsSeen: seen, NoteAfter: after, Sender: cmd.Sender}

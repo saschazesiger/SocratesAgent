@@ -85,6 +85,9 @@ type digest struct {
 	// tasks (chatBrief.Update): the page says "Update" where it would say
 	// "Finished", and tells every one of them.
 	Update bool `json:"update,omitempty"`
+	// Post says a quiet update of a recurring task is the last thing that
+	// happened in the chat (chatBrief.Post).
+	Post bool `json:"post,omitempty"`
 	// Limit is a chat that stands still because its account's usage limit
 	// stopped its last turn (chatBrief.Limit): the sidebar marks its row.
 	Limit *chatLimit `json:"limit,omitempty"`

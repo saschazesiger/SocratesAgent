@@ -423,25 +423,22 @@ func taskTurn(p *agent.Projection, t *agent.Turn) bool {
 
 // lastPost is the newest quiet update of a recurring task the chat's agent
 // has not been handed, when it is the last thing that happened in the chat:
-// no turn runs, and none ended after it.
+// no turn runs, and none ended after it (by the journal's order).
 func lastPost(p *agent.Projection) *agent.Post {
 	if p.Turn != nil || len(p.Posts) == 0 {
 		return nil
 	}
 	post := &p.Posts[len(p.Posts)-1]
-	if t := p.LastTurn; t != nil && t.EndedAt > post.At {
+	if t := p.LastTurn; t != nil && t.EndSeq > post.Seq {
 		return nil
 	}
 	return post
 }
 
-// updateNews is whether the chat's news is an update of a recurring task:
-// a quiet update is the last thing that happened, or the turn that ended
-// last was started by a task's word and completed.
-func updateNews(p *agent.Projection) bool {
-	if lastPost(p) != nil {
-		return true
-	}
+// updateTurn is whether the turn that ended last was started by a word of
+// one of the chat's recurring tasks and completed: news every time, as
+// "Update".
+func updateTurn(p *agent.Projection) bool {
 	t := p.LastTurn
 	return p.Turn == nil && t != nil && t.Outcome == agent.OutcomeCompleted && taskTurn(p, t)
 }
@@ -449,15 +446,10 @@ func updateNews(p *agent.Projection) bool {
 // turnNews is what the push of an ended turn says: how it ended, and a line
 // of its answer (or of why it failed). It is false for a turn the person
 // stopped themselves - they know - and for one that is not the chat's last.
-// A turn an update of a recurring task started says "Update", and so does a
-// quiet update that came after the turn.
+// A turn an update of a recurring task started says "Update". A quiet update
+// is told when it is journaled (chatPeer.apply), never again by the end of a
+// turn or of background work after it.
 func turnNews(p *agent.Projection) (string, bool) {
-	if post := lastPost(p); post != nil {
-		if line := firstLine(post.Text); line != "" {
-			return oneLine(updateWord+" · "+line, pushBodyRunes), true
-		}
-		return updateWord, true
-	}
 	t := p.LastTurn
 	if t == nil || p.Turn != nil {
 		return "", false

@@ -1188,3 +1188,16 @@ func TestAChatsHostIsToldShortReplies(t *testing.T) {
 		t.Fatalf("the host's spec: %+v %v", spec.Concise, err)
 	}
 }
+
+// A post a host refused because it was going is kept for the next one, as
+// the send it replaces would be.
+func TestAPostIsKeptForTheNextHost(t *testing.T) {
+	for _, op := range []string{agenthost.OpSend, agenthost.OpAnswer, agenthost.OpSwitchAccount, agenthost.OpPost} {
+		if !keepForNextHost(&agenthost.Fail{Op: op, Code: agenthost.CodeStopping}) {
+			t.Errorf("%s refused by a host that stops is dropped", op)
+		}
+	}
+	if keepForNextHost(&agenthost.Fail{Op: agenthost.OpPost, Code: agenthost.CodeBadRequest}) {
+		t.Error("a post refused for what it is was kept")
+	}
+}

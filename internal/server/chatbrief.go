@@ -61,10 +61,13 @@ type chatBrief struct {
 	// News is what a notification about the chat says now: the push's words
 	// and the page's (newsOf).
 	News string `json:"news,omitempty"`
-	// Update says the news is an update of one of the chat's recurring
-	// tasks (updateNews): the task goes on, and every update is news, also
-	// in a chat nobody has read since the last one.
+	// Update says the turn that ended last was started by an update of one
+	// of the chat's recurring tasks (updateTurn): every such end is news,
+	// also in a chat nobody has read since the last one. Post says a quiet
+	// update is the last thing that happened in the chat (lastPost): told
+	// when it came, and said "Update" where the chat's state is said.
 	Update bool `json:"update,omitempty"`
+	Post   bool `json:"post,omitempty"`
 	// Limit is a chat whose last turn a usage limit stopped, and that
 	// nobody has done anything with since: what the automatic continue waits
 	// on (schedule.go).
@@ -87,7 +90,8 @@ type chatLimit struct {
 func briefOf(p *agent.Projection) chatBrief {
 	b := chatBrief{V: briefVersion, Seq: p.LastSeq, Summary: p.Summary(), Line: chatLine(p), Question: chatQuestion(waitingAsk(p))}
 	b.News = newsOf(p, b.Question)
-	b.Update = b.Question == nil && b.News != "" && updateNews(p)
+	b.Update = b.Question == nil && b.News != "" && updateTurn(p)
+	b.Post = b.Question == nil && lastPost(p) != nil
 	b.Limit = limitOf(p)
 	b.Failure = failureOf(p)
 	return b
@@ -148,7 +152,7 @@ func newsOf(p *agent.Projection, q *digestQuestion) string {
 	if q != nil {
 		return oneLine(firstQuestion(q), pushBodyRunes)
 	}
-	if lastPost(p) == nil && limitTold(p) {
+	if limitTold(p) {
 		return ""
 	}
 	if words, news := turnNews(p); news {
@@ -347,13 +351,13 @@ func (h *chatHub) loaded() int {
 // true in. Called with the lock held.
 func (p *chatPeer) readingLocked(rev int64, at time.Time) digest {
 	return digest{SessionID: p.id, Rev: rev, Phase: digestReady, State: p.brief.Summary.Activity,
-		MadeAt: at.UnixMilli(), Summary: p.brief.Line, Question: p.brief.Question, News: p.brief.News, Update: p.brief.Update,
+		MadeAt: at.UnixMilli(), Summary: p.brief.Line, Question: p.brief.Question, News: p.brief.News, Update: p.brief.Update, Post: p.brief.Post,
 		Limit: p.brief.Limit}
 }
 
 // sameReading is whether two readings say the same thing.
 func sameReading(a, b digest) bool {
-	return a.Summary == b.Summary && a.State == b.State && a.News == b.News && a.Update == b.Update && reflect.DeepEqual(a.Question, b.Question) &&
+	return a.Summary == b.Summary && a.State == b.State && a.News == b.News && a.Update == b.Update && a.Post == b.Post && reflect.DeepEqual(a.Question, b.Question) &&
 		reflect.DeepEqual(a.Limit, b.Limit)
 }
 

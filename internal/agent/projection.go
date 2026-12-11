@@ -82,6 +82,9 @@ type Turn struct {
 	// it did not say.
 	RenewsAt int64  `json:"renews_at,omitempty"`
 	Window   string `json:"window,omitempty"`
+	// EndSeq is the seq of the event that ended the turn: what came after
+	// it, to the event, is newer than the turn.
+	EndSeq int64 `json:"end_seq,omitempty"`
 	// Stopped is set when somebody asked the turn to stop while it ran (an
 	// interrupt, a stop or a switch to another account made now, as the
 	// host took them): an interrupted turn that is not Stopped was ended by
@@ -376,7 +379,7 @@ func (p *Projection) endTurn(ev Event) {
 	if t == nil {
 		t = &Turn{ID: ev.TurnID, StartedAt: ev.At}
 	}
-	t.EndedAt, t.Outcome, t.Usage, t.CostUSD, t.Error = ev.At, ev.Outcome, ev.Usage, ev.CostUSD, ev.Text
+	t.EndedAt, t.EndSeq, t.Outcome, t.Usage, t.CostUSD, t.Error = ev.At, ev.Seq, ev.Outcome, ev.Usage, ev.CostUSD, ev.Text
 	if ev.Outcome == OutcomeLimited {
 		t.RenewsAt, t.Window = ev.ResetsAt, ev.Window
 	}

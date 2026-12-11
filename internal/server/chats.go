@@ -725,7 +725,7 @@ func keepForNextHost(f *agenthost.Fail) bool {
 	if f.Code != agenthost.CodeNotRunning && f.Code != agenthost.CodeStopping {
 		return false
 	}
-	return f.Op == agenthost.OpSend || f.Op == agenthost.OpAnswer || f.Op == agenthost.OpSwitchAccount
+	return f.Op == agenthost.OpSend || f.Op == agenthost.OpAnswer || f.Op == agenthost.OpSwitchAccount || f.Op == agenthost.OpPost
 }
 
 // drop closes the connection to the host, which keeps running.
@@ -787,6 +787,14 @@ func (p *chatPeer) apply(ev agent.Event) {
 	// completed long ago says nothing of a limit or a sign-in now.
 	if !held {
 		p.noteAccount(ev, turnAccount, limits)
+	}
+	// A recurring task's quiet update is told to the person when it is in
+	// the journal, once, whichever host took it and however often it was
+	// sent (tasks.go tellChat).
+	if ev.Type == agent.TypeNotice && ev.Code == agent.NoticeTaskPost && !held {
+		if row, err := p.hub.srv.store.GetSession(p.id); err == nil {
+			p.hub.srv.updateNews(row, ev.Text)
+		}
 	}
 	if ev.Type == agent.TypeConversation && ev.ConversationID != "" {
 		if err := p.hub.srv.store.SetChatConversation(p.id, ev.ConversationID); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -878,7 +886,8 @@ func (p *chatPeer) submit(ctx context.Context, cmd agenthost.Command) (chatReply
 
 // takesPosts is whether the chat's host journals a post as one
 // (agenthost.OpPost): the host connected is of a build that knows it, or
-// none is, and the one this server starts will be.
+// none is, and the one this server starts will be. A guess for what the
+// chat's status should be; the person is told from the journal (apply).
 func (p *chatPeer) takesPosts() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1322,10 +1331,6 @@ func (p *chatPeer) command(ctx context.Context, cmd agenthost.Command) (int, map
 			"answered_elsewhere": true, "by_device": reply.ack.ByDevice}
 	}
 	out := map[string]any{"client_id": cmd.ClientID, "seq": reply.ack.Seq, "dup": reply.ack.Dup}
-	if cmd.Op == agenthost.OpPost {
-		// A host of an older build took it as the send it replaces.
-		out["posted"] = reply.ack.Op == agenthost.OpPost
-	}
 	if cmd.Op == agenthost.OpWithdraw {
 		out["withdrawn"] = reply.ack.Withdrawn
 	}

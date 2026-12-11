@@ -258,27 +258,33 @@ func TestTheNewsOfARecurringTasksUpdate(t *testing.T) {
 
 	post := agent.Event{Type: agent.TypeNotice, Code: agent.NoticeTaskPost, Text: "**Qwen 4** is out\nhttps://example.com", Sender: from}
 	turn := append(turnOpen("1", "x"), textPart("1", "p", "Set up."), turnEnd("1", agent.OutcomeCompleted, ""))
+	// A quiet update was told when it came (chatPeer.apply): the news of the
+	// turn before stays the turn's, so that the end of background work after
+	// it does not tell the update again. Home's line and its word are the
+	// update's.
 	quiet := fold(append(turn, post)...)
-	if b := briefOf(quiet); !b.Update || b.News != "Update · Qwen 4 is out" || b.Line != "Qwen 4 is out" {
+	if b := briefOf(quiet); b.Update || !b.Post || b.News != "Finished · Set up." || b.Line != "Qwen 4 is out" {
 		t.Fatalf("a quiet update after a turn: %+v", b)
 	}
-	// In a chat nobody has sent anything yet, too.
-	if b := briefOf(fold(post)); !b.Update || b.News != "Update · Qwen 4 is out" {
+	if b := briefOf(fold(post)); !b.Post || b.News != "" || b.Line != "Qwen 4 is out" {
 		t.Fatalf("a quiet update in an empty chat: %+v", b)
 	}
-	// One that came while the agent worked: the turn's end is the news.
+	// A turn that ends after it - also in the same millisecond, by the
+	// journal's order - is the news, and the line, again.
 	during := append(turnOpen("1", "x"), post, textPart("1", "p", "Done."), turnEnd("1", agent.OutcomeCompleted, ""))
-	if b := briefOf(fold(during...)); b.Update || b.News != "Finished · Done." || b.Line != "Done." {
+	if b := briefOf(fold(during...)); b.Update || b.Post || b.News != "Finished · Done." || b.Line != "Done." {
 		t.Fatalf("a quiet update during a turn: %+v", b)
 	}
-	// While a turn runs there is no news at all.
-	if b := briefOf(fold(append(append(turn, post), turnOpen("2", "and?")...)...)); b.News != "" || b.Update {
-		t.Fatalf("a quiet update under a running turn: %+v", b)
+	p := agent.NewProjection()
+	for i, ev := range append(append([]agent.Event{}, turnOpen("1", "x")...), post, turnEnd("1", agent.OutcomeCompleted, "")) {
+		ev.Seq, ev.At = int64(i+1), 5000
+		p.Apply(ev)
 	}
-	// A quiet update after a turn its account's limit stopped is still news.
-	limited := turnOpen("1", "x")
-	limited[1].Account = "acct-a"
-	if b := briefOf(fold(append(limited, turnEnd("1", agent.OutcomeLimited, "5-hour limit"), post)...)); b.News != "Update · Qwen 4 is out" {
-		t.Fatalf("a quiet update after a limit: %+v", b)
+	if b := briefOf(p); b.Post {
+		t.Fatalf("a turn that ended in the same millisecond as the update, after it: %+v", b)
+	}
+	// While a turn runs there is no news at all.
+	if b := briefOf(fold(append(append(turn, post), turnOpen("2", "and?")...)...)); b.News != "" || b.Update || b.Post {
+		t.Fatalf("a quiet update under a running turn: %+v", b)
 	}
 }

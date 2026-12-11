@@ -1304,7 +1304,10 @@ function groupHtml(folder, children) {
   let waiting = false;
   let busy = false;
   let unread = false;
-  for (const session of folder.sessions) {
+  // A chat on the Recurring shelf is work of the folder's too: an update
+  // nobody has read there makes the shut folder's head bold.
+  const recurring = folder.shelves ? folder.shelves.recurring : [];
+  for (const session of [...folder.sessions, ...recurring]) {
     const act = activityOf(session);
     if (!act) continue;
     const attached = !!(state.current && state.current.id === session.id);
