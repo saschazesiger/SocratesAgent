@@ -43,7 +43,16 @@ once only its recurring task runs on, and leaves by itself when its agent works 
   something was read. A folder with a chat on this shelf is not finished.
 - **Home** (`home.js`): a tile **Recurring** of its own, which a chat at rest with a task no longer shares
   with Background tasks. The tile counts the live tasks (active, paused, or with a run going) of every
-  chat, and with its filter chosen the list is those tasks, a row each (next section, "The page").
+  chat and says the one that runs next ("Qwen watch · next in 6 h", "1 running now", "2 paused"). With its
+  filter chosen the list under the tiles is those tasks, not sessions - asked for by the owner on
+  2026-12-11 ("an overview of all monitors"): a row each (`.so-home__task`), running first, then the
+  soonest next run, paused last. A row says the task (it opens the task's dialog), the chat it belongs to
+  (it opens the chat) and how often, the first line of its last update and how long ago, a tag "Quiet" for
+  a task that notifies, how it stands as a status chip, and **Run now** (not while a run goes on or the
+  task is paused) and **Pause** or **Resume**. The row shows what the server answered at once; the page
+  reads the list again a moment later. With no live task the list says that an agent makes one when it is
+  asked to check something periodically. Ten tiles: at a desk the tenth (Done) spans the last row, on a
+  phone they are two a row.
 
 ## Updates: notify the person, or wake the agent (2026-12-11)
 
@@ -176,13 +185,23 @@ DELETE /api/tasks/{id}             204
   `internal/server/push_test.go` `TestEveryUpdateOfARecurringTaskIsPushed`, `chatfeed_test.go`
   `TestTheNewsOfARecurringTasksUpdate`: every update is news, in which words.
 - `e2e/tasks.mjs` (`node e2e/run.mjs chat-tasks`): the same in the browser, with the fold, the dialog and its
-  buttons, a run opened from its task, and Delete. The scripted agent calls any chat tool with
+  buttons, a run opened from its task, and Delete; the chat on its Recurring shelf at rest and back among the
+  rows while its agent works; Home's Recurring tile and its task rows with Pause and Resume; a quiet update
+  (the chat unread on the shelf, Home's "Update · …", no turn of the agent, the task's line in the chat). The scripted agent calls any chat tool with
   `/calltool NAME JSON` on a line of its message.
 - `internal/agenthost/live_tasks_test.go` (`SOCRATES_LIVE_TASKS=1`, any of the three agents): a real agent asked
   in German to watch for a release makes a task with instructions that stand on their own and a model from the
   list; asked to use a model by its name, it takes that one; told "for the next two weeks", it gives the task
   that end; a run that finds nothing new posts nothing and does not end the task; a run that finds the news
-  gets it to the person. A run that tells nobody anything is asked once, as the server asks it. Results of
+  gets it to the person. A run that tells nobody anything is asked once, as the server asks it. The cases of 2026-12-11 for
+  what an update does: a person who only wants to be told gets a task that notifies (`make`, `notify`), one
+  who wants the agent's own word on each change one that wakes (`act`); a run of a task that notifies writes
+  its update for the person, in the language asked for, the news in its first line (`direct`); a chat handed a
+  quiet update with the person's next message answers a question about it from that (`handed`) and does not
+  repeat it when asked something else (`aside`). On Claude Code with haiku, after the tool's words on when to
+  wake were made exact (an action a run can do itself goes into its instructions): all of them, `notify` and
+  `act` 3 of 3 each. Before that, haiku chose notify for "write the new title into a file once it changes"
+  in 2 of 3 runs, putting the writing into the run's instructions - which is right. Results of
   2026-11-30, on the smallest models:
 
   | Agent, model | Last round | What the rounds before taught |
