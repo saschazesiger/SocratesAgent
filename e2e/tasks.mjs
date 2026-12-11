@@ -124,7 +124,8 @@ export async function tasks() {
     await page.click('#home .so-home__tile[data-card="recurring"]');
     const taskRow = await page.waitForFunction(() => {
       const n = document.querySelector('#home .so-home__task');
-      if (!n) return null;
+      // The session cards of the filter before go away as the tasks come.
+      if (!n || document.querySelectorAll('#home .so-home__card').length) return null;
       const run = n.querySelector('[data-action="task-run"]');
       return {
         text: n.innerText.replace(/\s+/g, ' ').trim(), state: n.dataset.state,
@@ -222,6 +223,8 @@ export async function tasks() {
       'Edit shows the title, how often, the description and what its updates do as fields', JSON.stringify(form).slice(0, 200));
     // The person makes it quiet: its updates go to them, not to the agent.
     await page.click('#taskUpdates label[data-value="notify"]');
+    // And corrects its notes: the next run starts from them.
+    await page.fill('#taskNotes', '## Reported\n- **Qwen 4**, by run 1');
     await page.fill('#taskTitle', 'Qwen 4 watch');
     await page.fill('#taskEvery', '1d');
     const endDay = new Date(Date.now() + 10 * 24 * 3600 * 1000);
@@ -240,8 +243,10 @@ export async function tasks() {
     ok(saved && edited.title === 'Qwen 4 watch' && edited.every_s === 86400 && /on Hugging Face too/.test(edited.instructions) && edited.quiet === true,
       'Save keeps the change, and the dialog shows it', JSON.stringify({ saved, title: edited.title, every: edited.every_s, quiet: edited.quiet }));
     const shown = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ')).catch(() => '');
-    ok(/Every day/.test(shown) && /on Hugging Face too/.test(shown) && /Updates Notify you, without waking the chat’s agent/.test(shown),
-      'the task reads as edited', shown.slice(0, 260));
+    ok(/Every day/.test(shown) && /on Hugging Face too/.test(shown) && /Updates Notify you, without waking the chat’s agent/.test(shown)
+      && /Notes Changed by the person, .* Reported Qwen 4, by run 1/.test(shown) && /^## Reported\n- \*\*Qwen 4\*\*, by run 1/.test(edited.notes || ''),
+      'the task reads as edited, its notes with who changed them', shown.slice(0, 420));
+    await shot(page, 'tasks-notes');
 
     await page.click('.so-task-dialog [data-task-act="pause"]');
     const paused = await page.waitForFunction(() => !!document.querySelector('.so-task-dialog [data-task-act="resume"]'), null, { timeout: 10000 })
