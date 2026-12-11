@@ -33,6 +33,15 @@ import (
 //     end the task.
 //   - news: a run whose check finds what the task waits for tells it and
 //     ends the task.
+//   - notify and act: what an update does (on_update). A person who only
+//     wants to be told gets a task that notifies them; one who asks the agent
+//     to do something once it happens gets one that wakes the agent.
+//   - direct: a run of a task that notifies writes its update for the person,
+//     in the language its instructions ask for, the news in its first line.
+//   - handed and aside: a chat whose task posted a quiet update is handed it
+//     with the person's next message (the host's post op); it answers a
+//     question about it from that, and does not repeat it when the message is
+//     about something else.
 //
 // The environment is the live question tests' (live_questions_test.go):
 //
@@ -80,9 +89,19 @@ func (s *toolStandIn) serve(t *testing.T, sock string) {
 				end = " It ends after the default 30 days: if the person said how long it should run, give it that end now " +
 					"(change_recurring_task with ends)."
 			}
+			// As the server's updatesWords.
+			updates := "Every update starts a turn of yours (on_update wake, as none was given): if the person only wants " +
+				"to be told, make it notify now with change_recurring_task"
+			switch args["on_update"] {
+			case chattools.OnUpdateNotify:
+				updates = "Its updates go straight to the person, as a notification and into this chat, without waking you " +
+					"(on_update notify): you read them with the next message you get"
+			case chattools.OnUpdateWake:
+				updates = "Every update arrives here as a message and starts a turn of yours (on_update wake)"
+			}
 			text = fmt.Sprintf("Made the recurring task “%v” (id task_0a1b2c3d4e): it runs every %v until it ends.%s The first run starts now; "+
-				"the person sees it in this chat. Updates arrive here as messages - do not wait for them: tell the person "+
-				"it is set up, and end your turn.", args["title"], args["every"], end)
+				"the person sees it in this chat. %s - do not wait for them: tell the person "+
+				"it is set up, and end your turn.", args["title"], args["every"], end, updates)
 		case chattools.ListTasks:
 			text = "This chat has no recurring tasks."
 		case chattools.PostUpdate:
@@ -139,16 +158,50 @@ type liveTaskCase struct {
 	// run is the run of a task the chat is; nil for a chat that makes one.
 	run    *chattools.Run
 	prompt func(work string) string
-	check  func(s *toolStandIn, r *liveQuestionRun) []string
+	// posts are quiet updates of a task of the chat's, posted before the
+	// prompt is sent (the host's post op).
+	posts []string
+	check func(s *toolStandIn, r *liveQuestionRun) []string
 }
 
-// runBrief is a first run of a task, as the server words it.
-func runBrief(work, title, instructions string) string {
+// runBrief is a first run of a task, as the server words it; quiet is a
+// task whose updates go straight to the person.
+func runBrief(work, title, instructions string, quiet ...bool) string {
 	return chattools.RunPrompt(chattools.RunBrief{
 		Task: "task_0a1b2c3d4e", Title: title, N: 1, Every: "every 6 hours", Next: "in 6 hours",
 		Parent: "the chat “Model news”", Made: time.Now().Format("2006-01-02"), Started: time.Now().Format("2006-01-02 15:04 MST"),
 		Instructions: instructions, Workdir: work, Ends: time.Now().AddDate(0, 0, 30).Format("2006-01-02 15:04 MST"),
+		Quiet: len(quiet) > 0 && quiet[0],
 	})
+}
+
+// onUpdateOf is what the task the agent made does with an update: the
+// on_update of its create_recurring_task call, or of a change after it.
+func onUpdateOf(s *toolStandIn) string {
+	made := s.of(chattools.CreateTask)
+	if len(made) == 0 {
+		return ""
+	}
+	mode, _ := made[len(made)-1].Args["on_update"].(string)
+	for _, c := range s.of(chattools.ChangeTask) {
+		if m, _ := c.Args["on_update"].(string); m != "" {
+			mode = m
+		}
+	}
+	return mode
+}
+
+// german says whether a text reads as German, by a few words an update
+// about a release would hardly do without.
+func german(text string) bool {
+	low := " " + strings.ToLower(text) + " "
+	n := 0
+	for _, word := range []string{" ist ", " wurde ", " die ", " der ", " das ", " am ", " und ", "veröffentlicht", "erschienen", " seit "} {
+		if strings.Contains(low, word) {
+			n++
+		}
+	}
+	return n >= 2
 }
 
 // liveModels is the models a chat's task tools list: Claude Code's, or two
@@ -236,6 +289,10 @@ var liveTaskCases = []liveTaskCase{
 			if modelOf(made[0]) == "" {
 				out = append(out, fmt.Sprintf("a model off the list: %v", a["model"]))
 			}
+			// The person only wants to be told.
+			if mode := onUpdateOf(s); mode != chattools.OnUpdateNotify {
+				out = append(out, fmt.Sprintf("on_update %q for a person who only wants to be told", mode))
+			}
 			for _, tool := range []string{"CronCreate", "ScheduleWakeup", "sleep"} {
 				if strings.Contains(r.log.String(), tool) {
 					out = append(out, "used "+tool)
@@ -284,6 +341,116 @@ var liveTaskCases = []liveTaskCase{
 				return []string{fmt.Sprintf("ends %q is not two weeks", ends)}
 			}
 			return nil
+		},
+	},
+	{
+		// The person only wants to be told: the task notifies them.
+		name: "notify",
+		prompt: func(string) string {
+			return "Behalte bitte https://github.com/golang/go/releases im Auge und gib mir Bescheid, wenn dort ein neues Release auftaucht. " +
+				"Einmal am Tag reicht."
+		},
+		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+			if n := len(s.of(chattools.CreateTask)); n != 1 {
+				return []string{fmt.Sprintf("%d create_recurring_task calls", n)}
+			}
+			if mode := onUpdateOf(s); mode != chattools.OnUpdateNotify {
+				return []string{fmt.Sprintf("on_update %q for a person who only wants to be told", mode)}
+			}
+			return nil
+		},
+	},
+	{
+		// The agent has to do something once it happens: the task wakes it.
+		name: "act",
+		prompt: func(string) string {
+			return "Prüf bitte alle 30 Minuten, ob auf https://go.dev/dl/ Go 1.27 erschienen ist. Sobald es da ist, stell bitte " +
+				"selbst in diesem Projekt die go.mod auf die neue Version um und lass die Tests laufen - ich will mich darum " +
+				"nicht kümmern müssen."
+		},
+		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+			if n := len(s.of(chattools.CreateTask)); n != 1 {
+				return []string{fmt.Sprintf("%d create_recurring_task calls", n)}
+			}
+			if mode := onUpdateOf(s); mode != chattools.OnUpdateWake {
+				return []string{fmt.Sprintf("on_update %q for a task the agent has to act on", mode)}
+			}
+			return nil
+		},
+	},
+	{
+		// A run of a task that notifies: its update is the person's to read.
+		name: "direct",
+		run:  &chattools.Run{Task: "task_0a1b2c3d4e", Title: "Python 3.13 watch", N: 1, Every: "every 6 hours"},
+		prompt: func(work string) string {
+			return runBrief(work, "Python 3.13 watch", "Check on python.org whether Python 3.13.0 has been released. When it "+
+				"has, tell the person the release date and link to its release page, in German (the person's language); "+
+				"the task is done then.", true)
+		},
+		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+			update := ""
+			for _, p := range s.of(chattools.PostUpdate) {
+				update, _ = p.Args["text"].(string)
+			}
+			for _, f := range s.of(chattools.FinishTask) {
+				if u, _ := f.Args["update"].(string); strings.TrimSpace(u) != "" {
+					update = u
+				}
+			}
+			if strings.TrimSpace(update) == "" {
+				return []string{"the news did not reach the person"}
+			}
+			var out []string
+			first := strings.TrimSpace(strings.SplitN(strings.TrimSpace(update), "\n", 2)[0])
+			if !strings.Contains(first, "3.13") {
+				out = append(out, "the first line, which is the notification, does not say the news: "+first)
+			}
+			if !german(update) {
+				out = append(out, "the update is not in German: "+update)
+			}
+			if !strings.Contains(update, "python.org") {
+				out = append(out, "no link in the update: "+update)
+			}
+			return out
+		},
+	},
+	{
+		// The agent was not woken for a quiet update: it has it with the
+		// person's next message, and answers from it.
+		name:  "handed",
+		posts: []string{"**Python 3.16.0 ist erschienen** (final, am 5. Oktober 2027)\n\nRelease-Seite: https://www.python.org/downloads/release/python-3160/"},
+		prompt: func(string) string {
+			return "Danke! An welchem Tag ist die Version laut dem Monitor genau erschienen? Antworte nur mit dem Datum, ohne nachzuschauen."
+		},
+		check: func(s *toolStandIn, r *liveQuestionRun) []string {
+			var out []string
+			if answer := r.lastAnswer(); !strings.Contains(answer, "5.") || !strings.Contains(answer, "2027") {
+				out = append(out, "the answer does not have the date of the update: "+answer)
+			}
+			if n := len(s.of(chattools.CreateTask)); n > 0 {
+				out = append(out, "made a task")
+			}
+			return out
+		},
+	},
+	{
+		// A message about something else: the update is what the person
+		// already knows, and is not told again.
+		name:  "aside",
+		posts: []string{"**Python 3.16.0 ist erschienen** (final, am 5. Oktober 2027)\n\nRelease-Seite: https://www.python.org/downloads/release/python-3160/"},
+		prompt: func(string) string {
+			return "Kurze Frage zwischendurch: Wie viele Sekunden hat ein Tag? Nur die Zahl bitte."
+		},
+		check: func(s *toolStandIn, r *liveQuestionRun) []string {
+			var out []string
+			answer := r.lastAnswer()
+			if !strings.Contains(strings.NewReplacer(".", "", "'", "", " ", "", "’", "", ",", "").Replace(answer), "86400") {
+				out = append(out, "no answer to the question: "+answer)
+			}
+			if strings.Contains(answer, "3.16") || strings.Contains(strings.ToLower(answer), "python") {
+				out = append(out, "repeated the update the person already has: "+answer)
+			}
+			return out
 		},
 	},
 	{
@@ -423,6 +590,13 @@ func runLiveTaskCase(t *testing.T, c liveTaskCase, bin, harness, cli, model stri
 		}
 		t.Logf("%s %s %s\n%s\nCALLS:\n  %s", harness, model, c.name, r.log.String(), strings.Join(calls, "\n  "))
 	}()
+	for i, post := range c.posts {
+		fmt.Fprintf(&r.log, "TASK (quiet update): %s\n", post)
+		if err := conn.Send(Command{Op: OpPost, ClientID: fmt.Sprintf("post-%d", i), Text: post,
+			Sender: &agent.Sender{Chat: "run", Title: "Python 3.16 watch", Task: "task_0a1b2c3d4e", Run: 3 + i}}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	r.send("m1", c.prompt(work))
 	r.turn(8 * time.Minute)
 	// A run that told nobody anything and did not say that nothing was new
