@@ -1,6 +1,10 @@
 package agent
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+	"time"
+)
 
 // Sender is the chat a user message came from when the agent of another chat
 // sent it (chattools send_to_chat), as that chat was called then. A message
@@ -45,4 +49,63 @@ func AgentText(note, text, after string) string {
 		text += "\n\n" + agentNoteOpen + "\n" + after + "\n" + agentNoteClose
 	}
 	return text
+}
+
+// Post is one quiet update of a recurring task in the chat that made it
+// (NoticeTaskPost): what a run posted for the person alone.
+type Post struct {
+	Seq    int64   `json:"seq"`
+	At     int64   `json:"at"`
+	Text   string  `json:"text"`
+	Sender *Sender `json:"sender,omitempty"`
+}
+
+// MaxPosts is how many quiet updates a chat keeps for its agent, and
+// maxPostRunes how much of each the note hands it: a task that posts often
+// in a chat nobody writes to must not grow the next message without bound.
+const (
+	MaxPosts     = 10
+	maxPostRunes = 2000
+)
+
+// PostsNote is what an agent is told, with the next message it is given, of
+// the quiet updates its recurring tasks posted meanwhile: its person has
+// them, it was not woken for them, and now it knows what they know. Empty
+// for no posts.
+func PostsNote(posts []Post) string {
+	if len(posts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Since your last turn your recurring tasks posted the updates below. Each went straight to your " +
+		"person - shown in this chat and sent as a notification - and you were not woken for it. Your person knows " +
+		"them: do not repeat them, and act on them only where the message below or what your person asked before " +
+		"calls for it.")
+	for _, post := range posts {
+		who := "A recurring task"
+		if s := post.Sender; s != nil && s.Task != "" {
+			who = fmt.Sprintf("Recurring task “%s” (id %s)", s.Title, s.Task)
+			if s.Run > 0 {
+				who = fmt.Sprintf("Run %d of the recurring task “%s” (id %s)", s.Run, s.Title, s.Task)
+			}
+		}
+		text := strings.TrimSpace(post.Text)
+		if r := []rune(text); len(r) > maxPostRunes {
+			text = string(r[:maxPostRunes]) + "…"
+		}
+		fmt.Fprintf(&b, "\n\n%s, %s:\n%s", who, time.UnixMilli(post.At).UTC().Format("2006-01-02 15:04 UTC"), text)
+	}
+	return b.String()
+}
+
+// JoinNotes is two notes for the agent as one, either of which may be empty.
+func JoinNotes(a, b string) string {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + "\n\n" + b
 }

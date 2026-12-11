@@ -1303,14 +1303,18 @@ export function peerMessage({ key, sender, text, state, view, sendNow = false, w
  * title, which opens it, the run with a link to its chat while that is there,
  * and what it says.
  */
-function taskCard({ key, sender, text, view, fold }) {
+function taskCard({ key, sender, text, view, fold, quiet = false }) {
   const run = sender.chat && view && view.peerChat ? view.peerChat(sender.chat) : null;
   const task = html`<button class="ds-btn ds-btn--text ds-sm so-peer__task" type="button" data-action="task" data-task="${sender.task}" data-tip="Open the task">${sender.title || 'a task'}</button>`;
   const where = !sender.run ? ''
     : run ? html` · <a class="so-peer__chat" href="${'#' + sender.chat}" data-tip="Open this run">${'run ' + sender.run}</a>`
       : ' · run ' + sender.run;
   const who = sender.run ? html`Update from ${task}${where}` : html`Socrates about ${task}`;
-  return peerLine({ key, dir: 'from', glyph: raw(icon('repeat', 16)), who, text, fold, view });
+  // A quiet update says so: it went to the person, not to the agent.
+  const chip = quiet
+    ? html`<span class="ds-status ds-sm so-peer__chip" data-chip="quiet" data-tip="For you alone: the chat’s agent was not woken, and reads it with its next message">${raw(icon('bell', 16))}<span>Not sent to the agent</span></span>`
+    : '';
+  return peerLine({ key, dir: 'from', glyph: raw(icon('repeat', 16)), who, chip, text, fold, view });
 }
 
 // Socrates' word that a subagent failed or was stopped (the server's
@@ -2470,6 +2474,13 @@ export function lineHtml(entry, view) {
   const l = entry.line;
   const key = entry.key;
   switch (l.kind) {
+    case 'post':
+      // A recurring task's update for the person alone: the task's line,
+      // as one that came as a message to the agent is (peerMessage), with
+      // a word that the agent was not woken for it.
+      return html`<article class="so-msg" data-ds-key="${key}" data-role="peer" data-from="task" data-quiet data-state="delivered">${taskCard({
+        key: key + ':card', sender: l.sender || {}, text: l.text, view, fold: 'peer:' + key, quiet: true,
+      })}</article>`;
     case 'notice': {
       const words = l.text || NOTICE_WORDS[l.code] || 'A notice from the agent.';
       return html`<div class="ds-divider ds-divider--label so-line" data-ds-key="${key}" data-kind="notice" data-code="${l.code}">${raw(icon(NOTICE_GLYPH[l.code] || 'info', 16))}<span class="so-line__text">${words}</span>${

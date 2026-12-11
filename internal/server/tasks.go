@@ -730,7 +730,7 @@ func (s *Server) runPrompt(t *store.Task) string {
 		Task: t.ID, Title: t.Title, N: t.Run.N, Every: everyWords(t.EveryS), Next: nextRunWords(t.EveryS),
 		Parent: parent, Made: time.UnixMilli(t.CreatedAt).Format("2006-01-02"),
 		Started:      time.UnixMilli(t.Run.StartedAt).Format("2006-01-02 15:04 MST"),
-		Instructions: t.Instructions, Workdir: t.Workdir, Ran: len(t.History) > 0, Ends: endWords(t.EndsAt),
+		Instructions: t.Instructions, Workdir: t.Workdir, Ran: len(t.History) > 0, Ends: endWords(t.EndsAt), Quiet: t.Quiet,
 	}
 	for _, post := range t.Posts {
 		b.Posts = append(b.Posts, fmt.Sprintf("%s, run %d: %s", time.UnixMilli(post.At).Format("2006-01-02 15:04"), post.Run,
@@ -944,6 +944,7 @@ type taskArgs struct {
 	Model        string `json:"model"`
 	Effort       string `json:"effort"`
 	Ends         string `json:"ends"`
+	OnUpdate     string `json:"on_update"`
 	Paused       *bool  `json:"paused"`
 	Reason       string `json:"reason"`
 	Text         string `json:"text"`
@@ -1065,6 +1066,10 @@ func (s *Server) createTask(row *store.Session, a taskArgs) chattools.Response {
 			return fail(err.Error())
 		}
 	}
+	quiet, err := quietOf(a.OnUpdate, false)
+	if err != nil {
+		return fail(err.Error())
+	}
 	id := newTaskID()
 	workdir, err := harnesses.ResolveWorkdir(settings, harnesses.WorkdirDynamic, "", "task", id[len("task_"):])
 	if err != nil {
@@ -1081,7 +1086,7 @@ func (s *Server) createTask(row *store.Session, a taskArgs) chattools.Response {
 	task := &store.Task{
 		ID: id, Chat: row.ID, Title: title, Instructions: instructions, EveryS: int64(every / time.Second),
 		Harness: row.Harness, Model: model, Effort: effort, MCP: chatOption(row.Options, "mcp"), Workdir: workdir,
-		State: store.TaskActive, NextRunAt: now.Add(wait).UnixMilli(), EndsAt: ends,
+		State: store.TaskActive, NextRunAt: now.Add(wait).UnixMilli(), EndsAt: ends, Quiet: quiet,
 	}
 	if err := s.store.CreateTask(task); err != nil {
 		return fail(err.Error())
@@ -1099,8 +1104,39 @@ func (s *Server) createTask(row *store.Session, a taskArgs) chattools.Response {
 			"that end now (%s with ends).", chattools.DefaultEndsDays, chattools.ChangeTask)
 	}
 	return chattools.Response{Text: fmt.Sprintf("Made the recurring task “%s” (id %s): it runs %s on %s%s.%s %s; "+
-		"the person sees it in this chat. Updates arrive here as messages - do not wait for them: tell the person "+
-		"it is set up, and end your turn.", title, id, everyWords(task.EveryS), modelOr(model), untilWords(ends), endNote, when)}
+		"the person sees it in this chat. %s - do not wait for them: tell the person "+
+		"it is set up, and end your turn.", title, id, everyWords(task.EveryS), modelOr(model), untilWords(ends), endNote, when,
+		updatesWords(quiet, strings.TrimSpace(a.OnUpdate) == ""))}
+}
+
+// quietOf reads a task tool's on_update: whether the task's updates go to
+// the person alone (chattools.OnUpdateNotify) or wake the chat's agent
+// (OnUpdateWake); left out, it is as.
+func quietOf(onUpdate string, as bool) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(onUpdate)) {
+	case "":
+		return as, nil
+	case chattools.OnUpdateNotify:
+		return true, nil
+	case chattools.OnUpdateWake:
+		return false, nil
+	}
+	return as, fmt.Errorf("on_update: say %q (an update goes straight to the person, without waking you) or %q "+
+		"(every update starts a turn of yours).", chattools.OnUpdateNotify, chattools.OnUpdateWake)
+}
+
+// updatesWords is what a task's updates do, for the agent that made or
+// changed it; unsaid is a task made without on_update, which wakes.
+func updatesWords(quiet, unsaid bool) string {
+	switch {
+	case quiet:
+		return "Its updates go straight to the person, as a notification and into this chat, without waking you (on_update " +
+			chattools.OnUpdateNotify + "): you read them with the next message you get"
+	case unsaid:
+		return "Every update starts a turn of yours (on_update " + chattools.OnUpdateWake + ", as none was given): if the " +
+			"person only wants to be told, make it " + chattools.OnUpdateNotify + " now with " + chattools.ChangeTask
+	}
+	return "Every update arrives here as a message and starts a turn of yours (on_update " + chattools.OnUpdateWake + ")"
 }
 
 func modelOr(model string) string {
@@ -1136,6 +1172,13 @@ func (s *Server) listTasks(row *store.Session) chattools.Response {
 			taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model), t.Runs, t.Posted)
 		if t.Live() && t.EndsAt > 0 {
 			b.WriteString(", ends " + endWords(t.EndsAt))
+		}
+		if t.Live() {
+			if t.Quiet {
+				b.WriteString(", updates notify the person without waking you (on_update " + chattools.OnUpdateNotify + ")")
+			} else {
+				b.WriteString(", updates wake you (on_update " + chattools.OnUpdateWake + ")")
+			}
 		}
 		if t.EndReason != "" {
 			b.WriteString(". " + flat(t.EndReason))
@@ -1209,13 +1252,22 @@ func (s *Server) changeTask(row *store.Session, a taskArgs) chattools.Response {
 		return fail("Socrates paused this task because its runs failed. Resume it only with new instructions that fix " +
 			"what failed, or leave it to the person (they resume it in the chat).")
 	}
-	t, err := s.editTask(current.ID, taskEdit{Title: a.Title, Instructions: a.Instructions, Every: a.Every, Model: a.Model,
-		Effort: a.Effort, Ends: a.Ends, Paused: a.Paused}, "Paused by the agent of its chat.")
+	edit := taskEdit{Title: a.Title, Instructions: a.Instructions, Every: a.Every, Model: a.Model,
+		Effort: a.Effort, Ends: a.Ends, Paused: a.Paused}
+	if strings.TrimSpace(a.OnUpdate) != "" {
+		quiet, err := quietOf(a.OnUpdate, current.Quiet)
+		if err != nil {
+			return fail(err.Error())
+		}
+		edit.Quiet = &quiet
+	}
+	t, err := s.editTask(current.ID, edit, "Paused by the agent of its chat.")
 	if err != nil {
 		return fail(err.Error())
 	}
-	return chattools.Response{Text: fmt.Sprintf("Changed the recurring task “%s” (id %s): it is %s and runs %s on %s%s.",
-		t.Title, t.ID, taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model), untilWords(t.EndsAt))}
+	return chattools.Response{Text: fmt.Sprintf("Changed the recurring task “%s” (id %s): it is %s and runs %s on %s%s. %s.",
+		t.Title, t.ID, taskStateWords(&t, s.tasks.now()), everyWords(t.EveryS), modelOr(t.Model), untilWords(t.EndsAt),
+		updatesWords(t.Quiet, false))}
 }
 
 // taskEdit is a change to a task, by its agent's tool or the person's form:
@@ -1228,6 +1280,9 @@ type taskEdit struct {
 	Effort       string `json:"effort"`
 	Ends         string `json:"ends"`
 	Paused       *bool  `json:"paused"`
+	// Quiet is whether the task's updates go to the person alone
+	// (store.Task.Quiet); nil leaves it.
+	Quiet *bool `json:"quiet"`
 }
 
 // errEdit is a change refused for what it asks, in words for whoever asked.
@@ -1297,6 +1352,9 @@ func (s *Server) editTask(id string, e taskEdit, pausedBy string) (store.Task, e
 			t.Instructions = instructions
 		}
 		t.Model, t.Effort = model, effort
+		if e.Quiet != nil {
+			t.Quiet = *e.Quiet
+		}
 		if ends > 0 {
 			t.EndsAt = ends
 			if t.State == store.TaskExpired {
@@ -1665,7 +1723,7 @@ func (s *Server) deliverUpdate(ctx context.Context, t *store.Task, text string, 
 		ClientID: fmt.Sprintf("task-%s-run-%d-post-%d", t.ID, t.Run.N, k), Text: text,
 		Notice: agent.NoticeTaskUpdate, Reason: reason, Note: note,
 		Sender: &agent.Sender{Chat: t.Run.Chat, Title: t.Title, Harness: t.Harness, Task: t.ID, Run: t.Run.N},
-	})
+	}, t.Quiet)
 }
 
 // tellTaskChat sends the task's chat a message of Socrates' own about the
@@ -1675,7 +1733,7 @@ func (s *Server) tellTaskChat(ctx context.Context, t *store.Task, key, what, tex
 		ClientID: key, Text: text, Notice: agent.NoticeTaskUpdate,
 		Reason: fmt.Sprintf("The recurring task “%s” %s.", t.Title, what), Note: note + "\nWhat Socrates says:",
 		Sender: &agent.Sender{Chat: lastRunChat(t), Title: t.Title, Harness: t.Harness, Task: t.ID},
-	}); code >= 300 && code != http.StatusAccepted {
+	}, t.Quiet); code >= 300 && code != http.StatusAccepted {
 		log.Printf("tasks: %s: its chat could not be told: %s", t.ID, msg)
 	}
 }
@@ -1683,7 +1741,14 @@ func (s *Server) tellTaskChat(ctx context.Context, t *store.Task, key, what, tex
 // tellChat sends a message to a chat that its person has not seen: unlike
 // sendMessage it leaves the chat unread, and it picks a chat filed done up
 // again in the same way.
-func (s *Server) tellChat(ctx context.Context, chatID string, m *chatMessageBody) (int, string) {
+//
+// quiet is a recurring task's word for the person alone (store.Task.Quiet):
+// the chat shows it as the task's line, it counts as unread and is pushed as
+// an update, and the chat's agent is not woken - its host hands it the word
+// with the next message it gets (agenthost.OpPost). A host of an older build
+// does not know that and takes the message as before: the turn it starts is
+// the news then.
+func (s *Server) tellChat(ctx context.Context, chatID string, m *chatMessageBody, quiet bool) (int, string) {
 	row, err := s.store.GetSession(chatID)
 	if err != nil || !row.IsChat() {
 		return http.StatusNotFound, "the chat that made the task is gone"
@@ -1699,11 +1764,44 @@ func (s *Server) tellChat(ctx context.Context, chatID string, m *chatMessageBody
 	}
 	one, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
-	code, answer := p.command(one, agenthost.Command{Op: agenthost.OpSend, ClientID: m.ClientID, Text: m.Text,
+	op := agenthost.OpSend
+	if quiet {
+		op = agenthost.OpPost
+	}
+	code, answer := p.command(one, agenthost.Command{Op: op, ClientID: m.ClientID, Text: m.Text,
 		Notice: m.Notice, Reason: m.Reason, Note: m.Note, Sender: m.Sender})
+	if quiet && code < 300 {
+		// Told once: a repeat the journal already has is no news, and a
+		// post still on its way to a host (202) is one unless the host
+		// connected is of a build that takes it as a message.
+		dup, _ := answer["dup"].(bool)
+		posted, acked := answer["posted"].(bool)
+		if !dup && (posted || !acked && p.takesPosts()) {
+			s.updateNews(row, m.Text)
+		}
+	}
 	s.events.poke()
 	msg, _ := answer["error"].(string)
 	return code, msg
+}
+
+// updateNews tells the person an update that reached a chat without a turn
+// of its agent: the chat is unread, and its words go out as a push and as
+// the page's own notification, as a turn's end does. A chat filed in the
+// background interrupts nobody, here as there.
+func (s *Server) updateNews(row *store.Session, text string) {
+	if s.manager != nil {
+		s.manager.MarkUnread(row.ID)
+	}
+	if row.Status == store.StatusBackground {
+		return
+	}
+	body := updateWord
+	if line := firstLine(text); line != "" {
+		body = oneLine(updateWord+" · "+line, pushBodyRunes)
+	}
+	s.push.notify(row.ID, row.Title, body, pushFinished)
+	s.events.publish(map[string]any{"t": "news", "id": row.ID, "body": body, "kind": pushFinished})
 }
 
 /* ------------------------------------------------- chats that are deleted */

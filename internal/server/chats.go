@@ -674,7 +674,7 @@ func (p *chatPeer) serve(conn *agenthost.Conn) {
 	for _, e := range pending {
 		var cmd agenthost.Command
 		if json.Unmarshal(e.Command, &cmd) == nil {
-			_ = conn.Send(agenthost.FoldNote(cmd, conn.Hello.Proto))
+			_ = conn.Send(agenthost.ForProto(cmd, conn.Hello.Proto))
 		}
 	}
 	if p.parkWanted {
@@ -859,7 +859,7 @@ func (p *chatPeer) submit(ctx context.Context, cmd agenthost.Command) (chatReply
 	p.mu.Lock()
 	p.waiters[cmd.ClientID] = append(p.waiters[cmd.ClientID], ch)
 	if p.conn != nil {
-		_ = p.conn.Send(agenthost.FoldNote(cmd, p.conn.Hello.Proto))
+		_ = p.conn.Send(agenthost.ForProto(cmd, p.conn.Hello.Proto))
 	}
 	p.kickLocked()
 	p.mu.Unlock()
@@ -874,6 +874,15 @@ func (p *chatPeer) submit(ctx context.Context, cmd agenthost.Command) (chatReply
 	case <-ctx.Done():
 		return chatReply{}, true, nil
 	}
+}
+
+// takesPosts is whether the chat's host journals a post as one
+// (agenthost.OpPost): the host connected is of a build that knows it, or
+// none is, and the one this server starts will be.
+func (p *chatPeer) takesPosts() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.conn == nil || p.conn.Hello.Proto >= agenthost.PostProtocol
 }
 
 func (p *chatPeer) unwait(clientID string, ch chan chatReply) {
@@ -1313,6 +1322,10 @@ func (p *chatPeer) command(ctx context.Context, cmd agenthost.Command) (int, map
 			"answered_elsewhere": true, "by_device": reply.ack.ByDevice}
 	}
 	out := map[string]any{"client_id": cmd.ClientID, "seq": reply.ack.Seq, "dup": reply.ack.Dup}
+	if cmd.Op == agenthost.OpPost {
+		// A host of an older build took it as the send it replaces.
+		out["posted"] = reply.ack.Op == agenthost.OpPost
+	}
 	if cmd.Op == agenthost.OpWithdraw {
 		out["withdrawn"] = reply.ack.Withdrawn
 	}

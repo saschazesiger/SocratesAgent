@@ -81,6 +81,10 @@ type digest struct {
 	// its question while it asks, how its last turn ended between turns, and
 	// nothing for a turn that is no news.
 	News string `json:"news,omitempty"`
+	// Update says that news is an update of one of the chat's recurring
+	// tasks (chatBrief.Update): the page says "Update" where it would say
+	// "Finished", and tells every one of them.
+	Update bool `json:"update,omitempty"`
 	// Limit is a chat that stands still because its account's usage limit
 	// stopped its last turn (chatBrief.Limit): the sidebar marks its row.
 	Limit *chatLimit `json:"limit,omitempty"`

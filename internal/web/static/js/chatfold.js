@@ -573,6 +573,13 @@ export function apply(chat, ev) {
       // So is a subagent's job in its chat, and its report in the chat that
       // started it.
       if (ev.code === 'chat_message' || ev.code === 'task_update' || ev.code === 'subagent_job' || ev.code === 'subagent_report') break;
+      // A quiet update of one of the chat's recurring tasks (the server's
+      // tasks.go, a task that notifies the person without waking the agent)
+      // is the task's line, as an update that came as a message is.
+      if (ev.code === 'task_post') {
+        line(chat, ev, { kind: 'post', sender: ev.sender ? { ...ev.sender } : null, text: ev.text || '' });
+        break;
+      }
       // Neither does the notice before a message of Socrates' own.
       if (SOCRATES_SENT[ev.code]) break;
       line(chat, ev, { kind: 'notice', code: ev.code || '', text: ev.text || '', askId: ev.ask_id || '' });

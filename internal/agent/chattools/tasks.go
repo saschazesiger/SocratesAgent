@@ -28,6 +28,15 @@ const (
 	FinishTask = "finish_recurring_task"
 )
 
+// What an update of a task's run does (a task tool's on_update): it goes
+// straight to the person, shown in the chat and pushed, without waking the
+// chat's agent, which reads it with its next message (notify, a quiet task);
+// or it arrives as a message that starts a turn of that agent (wake).
+const (
+	OnUpdateNotify = "notify"
+	OnUpdateWake   = "wake"
+)
+
 // The bounds of a task, which the server holds a call to.
 const (
 	// MinEvery and MaxEvery bound the interval, in minutes.
@@ -107,6 +116,13 @@ func taskTools(models []TaskModel) []Def {
 		"not done (this chat is told then): a span from now (\"2w\", \"10d\", \"48h\") or a date (\"2026-12-31\"), at "+
 		"most %d days. When the person said how long (\"for the next two weeks\" is \"2w\", \"until Friday\" that "+
 		"Friday's date), exactly that; else \"%dd\".", MaxEndsDays, DefaultEndsDays)}
+	onUpdate := map[string]any{"type": "string", "enum": []string{OnUpdateNotify, OnUpdateWake}, "description": "What an " +
+		"update of a run does. \"" + OnUpdateNotify + "\": it goes straight to the person - shown in this chat and sent as a " +
+		"notification - without waking you; you read it with the next message you get. Take it when the person only " +
+		"wants to be told (\"tell me when X is out\", \"watch this page\"): most tasks. \"" + OnUpdateWake + "\": every " +
+		"update arrives as a message that starts a turn of yours - take it when you have to do something once it " +
+		"happens (\"when it is out, switch the config to it\") or the person wants your own word on each update. A turn " +
+		"of yours costs far more than a notification: wake only when there is something for you to do."}
 	return []Def{
 		{
 			Name:  CreateTask,
@@ -115,7 +131,8 @@ func taskTools(models []TaskModel) []Def {
 				"it takes: \"check every few hours whether X is out\", \"watch this page for changes\", \"look every morning " +
 				"whether the nightly build passed\". Socrates starts a fresh agent for every run, in a chat of its own that " +
 				"nobody watches, with your instructions, the updates earlier runs posted and a folder that persists from " +
-				"run to run. A run that has news for the person posts it into this chat as a message to you; a run that " +
+				"run to run. A run that has news for the person posts it into this chat - straight to the person, or as " +
+				"a message to you (on_update); a run that " +
 				"finds the job done ends the task. It keeps running across restarts until it is done or stopped, so use " +
 				"it, not a loop, a sleep or a schedule of your own, for anything that should be checked later or " +
 				"repeatedly. The first run starts at once unless first_run_in says otherwise.",
@@ -123,7 +140,7 @@ func taskTools(models []TaskModel) []Def {
 				"title": map[string]any{"type": "string", "description": "A short name for the task, as the person sees it in the chat."},
 				"instructions": map[string]any{"type": "string", "description": "The task's description: what every run does, " +
 					"complete and on its own - a run knows nothing of this chat. Say what to check and where (URLs, names, " +
-					"versions; when the person named no source, pick good ones yourself rather than ask), what counts as news worth posting and what the update should say, and when the job is done " +
+					"versions; when the person named no source, pick good ones yourself rather than ask), what counts as news worth posting and what the update should say - and in which language: the person's, who may read it as it is -, and when the job is done " +
 					"(then the run ends the task). Updates are for news only: never have a run report that nothing " +
 					"changed or that something is not there yet - a run with nothing new posts nothing - unless the " +
 					"person asked for a report every time. The person reads and may edit it."},
@@ -132,7 +149,8 @@ func taskTools(models []TaskModel) []Def {
 				"model":        model,
 				"effort":       effort,
 				"ends":         ends,
-			}, "required": []string{"title", "instructions", "every", "model", "ends"}},
+				"on_update":    onUpdate,
+			}, "required": []string{"title", "instructions", "every", "model", "ends", "on_update"}},
 		},
 		{
 			Name:  ListTasks,
@@ -145,7 +163,8 @@ func taskTools(models []TaskModel) []Def {
 			Name:  ChangeTask,
 			Title: "Change a recurring task",
 			Description: "Changes one of this chat's recurring tasks: its title, description (instructions), interval, model, " +
-				"effort or end, or pauses or resumes it. Only what you pass changes. A run going on keeps what it started with.",
+				"effort or end, what its updates do (on_update), or pauses or resumes it. Only what you pass changes. A run " +
+				"going on keeps what it started with.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"task":         task,
 				"title":        map[string]any{"type": "string", "description": "The new title."},
@@ -153,9 +172,10 @@ func taskTools(models []TaskModel) []Def {
 				"every":        every,
 				"model": map[string]any{"type": "string", "description": "A new model, one of those " + CreateTask +
 					"'s model lists (the one the person names, else the one that suits the job best)."},
-				"effort": effort,
-				"ends":   map[string]any{"type": "string", "description": "A new end, as create_recurring_task takes it (a span from now or a date). A task that ended on its end date runs again with a new one: only when the person wants it to go on."},
-				"paused": map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
+				"effort":    effort,
+				"ends":      map[string]any{"type": "string", "description": "A new end, as create_recurring_task takes it (a span from now or a date). A task that ended on its end date runs again with a new one: only when the person wants it to go on."},
+				"on_update": onUpdate,
+				"paused":    map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
 			}, "required": []string{"task"}},
 		},
 		{
@@ -177,8 +197,8 @@ func runTools() []Def {
 		{
 			Name:  PostUpdate,
 			Title: "Post an update",
-			Description: "Posts an update of this recurring task into the chat that made it, where its agent reads it " +
-				"and tells the person. Post only news: what the task's instructions ask to be told, and new since the " +
+			Description: "Posts an update of this recurring task into the chat that made it: the person is told it, " +
+				"directly or by that chat's agent. Post only news: what the task's instructions ask to be told, and new since the " +
 				"updates earlier runs posted. When the check finds nothing new, do not call this tool at all - never post " +
 				"\"nothing changed\", \"still the same\" or a status, and never the same news again. Write it complete " +
 				"and short, in Markdown, with the facts and links that show it.",
@@ -241,12 +261,15 @@ const FinishCheck = "Not finished yet: " + FinishTask + " ends the whole task fo
 func TaskGuidance(prefix string) string {
 	return "When the person wants something done later or again and again - checked periodically, watched until it " +
 		"happens, looked at every morning - hand it to Socrates with " + prefix + CreateTask + ": it runs in the " +
-		"background, survives restarts and posts what it finds into this chat as a message to you. Pick its model from the " +
+		"background, survives restarts and posts what it finds into this chat. Say with on_update what an update " +
+		"does: \"" + OnUpdateNotify + "\" tells the person directly, without waking you (they only want to be told: most " +
+		"tasks), \"" + OnUpdateWake + "\" starts a turn of yours (you have to do something once it happens). Pick its model from the " +
 		"list the tool gives: the one the person names, else the one that suits the job best. When the person says how " +
 		"long (\"for two weeks\", \"until Friday\"), pass that as its end (ends); else it ends after " + fmt.Sprint(DefaultEndsDays) + " days. Do not keep a turn " +
 		"going with sleeps or loops, and do not use a scheduler of your own (CronCreate, ScheduleWakeup, /loop) for it. " +
-		"An update from a task arrives as a message that names the task: pass on to the person what they need to " +
-		"know, briefly, and do what they asked you to do once it happens. " + prefix + ListTasks + ", " + prefix +
+		"An update that wakes you arrives as a message that names the task: pass on to the person what they need to " +
+		"know, briefly, and do what they asked you to do once it happens. An update that only notified the person " +
+		"comes with your next message, as what they already know. " + prefix + ListTasks + ", " + prefix +
 		ChangeTask + " and " + prefix + StopTask + " manage the tasks of this chat."
 }
 
@@ -276,6 +299,9 @@ type RunBrief struct {
 	Ends         string
 	Instructions string
 	Workdir      string
+	// Quiet says the task's updates go straight to the person
+	// (OnUpdateNotify), not through the agent of the chat that made it.
+	Quiet bool
 	// Ran says a run went before; Posts are the updates posted so far and
 	// Runs the last runs, each a line, oldest first.
 	Ran   bool
@@ -321,7 +347,7 @@ func RunPrompt(r RunBrief) string {
 		"versions and dates.\n"+
 		"- News goes out only through the tool %s: call it with the news itself. Post only what the instructions ask "+
 		"to be told and what is new since the updates above. When "+
-		"nothing is, call no tool of the task at all: no \"nothing changed\" update.\n"+
+		"nothing is, call no tool of the task at all: no \"nothing changed\" update.\n%[6]s"+
 		"- Only when the whole job is done for good - what the task watches for has happened, or the instructions say "+
 		"it ends - call %[3]s with the reason, and the news that ends it as its update rather than posting it with %[2]s "+
 		"first: the chat gets one message, not two. No run follows, ever. "+
@@ -330,6 +356,18 @@ func RunPrompt(r RunBrief) string {
 		"line on what you posted. If you posted nothing, end with one line that starts with \"%[4]s\" and says what "+
 		"you checked and found.\n"+
 		"- Nobody answers here: do not ask the person anything and do not wait for anyone.\n",
-		r.Workdir, PostUpdate, FinishTask, NothingNew, r.Next)
+		r.Workdir, PostUpdate, FinishTask, NothingNew, r.Next, postStyle(r.Quiet))
 	return b.String()
+}
+
+// postStyle is how a run writes an update, by who reads it: the person
+// themselves (a quiet task), or the agent of the chat that made the task.
+func postStyle(quiet bool) string {
+	if !quiet {
+		return ""
+	}
+	return "- Your update goes straight to the person, as a notification on their phone and into that chat: no agent " +
+		"rewords it. Write it for them, in the language the instructions ask for (else the one they are written in): " +
+		"the news itself in the first line - that line is the notification -, then what shows it (facts, links), " +
+		"complete on its own and short.\n"
 }

@@ -68,6 +68,7 @@ function body(task, now) {
     ['State', standing.words],
     ['How often', task.every ? task.every.charAt(0).toUpperCase() + task.every.slice(1) : ''],
     ['Model', (task.model ? modelName(task.harness, task.model) : 'The agent’s default') + (task.effort ? ' · ' + effortLabel(task.effort) : '')],
+    ['Updates', UPDATE_WORDS[task.quiet ? 'notify' : 'wake']],
     ['So far', task.runs + (task.runs === 1 ? ' run, ' : ' runs, ') + task.posted + (task.posted === 1 ? ' update' : ' updates')],
     ['Made', day(task.created_at)],
     (task.state === 'active' || task.state === 'paused') && task.ends_at
@@ -89,11 +90,25 @@ function body(task, now) {
   </div>`;
 }
 
+// What an update of a task does (the server's store.Task.Quiet): it goes
+// to the person alone, or it starts a turn of the chat's agent.
+const UPDATE_WORDS = {
+  notify: 'Notify you, without waking the chat’s agent',
+  wake: 'Wake the chat’s agent, which answers each one',
+};
+const UPDATE_CHOICES = [['notify', 'Notify me'], ['wake', 'Wake the agent']];
+
 // editForm is the task's settings as fields: its title, its description
-// (what every run does), how often it runs, and the model and effort its
-// runs use, from the models of the task's agent.
+// (what every run does), how often it runs, what its updates do, and the
+// model and effort its runs use, from the models of the task's agent.
 function editForm(task) {
-  const pick = { model: task.model || '', effort: task.effort || '' };
+  const pick = { model: task.model || '', effort: task.effort || '', updates: task.quiet ? 'notify' : 'wake' };
+  const updatesRow = el('div', { class: 'ds-chips', id: 'taskUpdates' });
+  morph(updatesRow, html`${UPDATE_CHOICES.map(([value, label]) => html`<label class="ds-chip" data-value="${value}" data-ds-key="${'updates-' + value}"><input class="ds-chip__input" type="radio" name="taskUpdatesChoice" value="${value}"><span class="ds-chip__body">${raw(icon('check', 18, 'ds-chip__check'))}<span>${label}</span></span></label>`)}`);
+  for (const input of updatesRow.querySelectorAll('input')) input.checked = input.value === pick.updates;
+  updatesRow.addEventListener('change', (event) => { pick.updates = event.target.value; });
+  const updatesField = el('fieldset', { class: 'ds-field' }, el('legend', { class: 'ds-field__label', text: 'Updates' }), updatesRow,
+    el('small', { class: 'ds-field__hint', text: 'Notify me: an update goes straight to you, in the chat and as a notification. Wake the agent: every update starts a turn of the chat’s agent, for a task it has to act on.' }));
   const field = (label, control, hint = '') => {
     const small = hint ? el('small', { class: 'ds-field__hint', id: control.id + '-hint', text: hint }) : null;
     if (small) control.setAttribute('aria-describedby', small.id);
@@ -141,6 +156,7 @@ function editForm(task) {
     field('Description', description, 'What every run does, complete on its own: a run knows nothing of the chat.'),
     field('How often', every, 'A number and a unit: 30m, 6h, 1d, 1h30m. At least 5 minutes, at most 30 days.'),
     field('Ends on', ends, expired ? 'It ended on its end date: a new day runs it again.' : 'It stops by itself at the end of this day, at most a year ahead.'),
+    updatesField,
     el('div', { class: 'ds-field' }, el('label', { class: 'ds-field__label', for: 'taskModel', text: 'Model' }), picker.node),
     effortField);
   return {
@@ -148,6 +164,7 @@ function editForm(task) {
     focus: () => title.focus(),
     value: () => ({
       title: title.value, instructions: description.value, every: every.value, model: pick.model, effort: pick.effort,
+      quiet: pick.updates === 'notify',
       // Only a day that changed is sent, as the end of that day here: the
       // server's clock may be in another time zone.
       ends: ends.value && ends.value !== (expired ? '' : isoDay(task.ends_at)) ? endOfDay(ends.value) : '',

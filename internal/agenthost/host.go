@@ -731,8 +731,38 @@ func (h *host) handle(c *hostConn, cmd Command) any {
 		return h.withdraw(ctx, cmd)
 	case OpNotice:
 		return h.notice(cmd)
+	case OpPost:
+		return h.post(cmd)
 	}
 	return fail(cmd, CodeBadRequest, "unknown command "+cmd.Op)
+}
+
+// post journals a quiet update of one of the chat's recurring tasks
+// (OpPost): a notice the chat shows as the task's line. Nothing goes to the
+// agent now; postsNote hands it over with the next message.
+func (h *host) post(cmd Command) any {
+	text := strings.TrimSpace(cmd.Text)
+	if cmd.ClientID == "" || text == "" || cmd.Sender == nil {
+		return fail(cmd, CodeBadRequest, "a post needs a client_id, its text and the task that sent it")
+	}
+	out, err := h.rec.EmitDurable(agent.Event{Type: agent.TypeNotice, Code: agent.NoticeTaskPost, ClientID: cmd.ClientID,
+		Text: text, Sender: cmd.Sender})
+	if err != nil || len(out) == 0 {
+		return fail(cmd, CodeFailed, fmt.Sprintf("the update could not be journaled: %v", err))
+	}
+	return Ack{T: FrameAck, ClientID: cmd.ClientID, Op: cmd.Op, Seq: out[0].Seq}
+}
+
+// postsNote is the quiet updates of the chat's recurring tasks the agent is
+// still owed, as the note of the message about to be journaled, and the seq
+// of the newest of them (agent.Event.PostsSeen); "" and 0 with none.
+func (h *host) postsNote() (string, int64) {
+	var posts []agent.Post
+	h.rec.View(func(p *agent.Projection) { posts = append(posts, p.Posts...) })
+	if len(posts) == 0 {
+		return "", 0
+	}
+	return agent.PostsNote(posts), posts[len(posts)-1].Seq
 }
 
 // notice journals a line the server has to say in the chat (OpNotice).
@@ -778,9 +808,12 @@ func (h *host) send(ctx context.Context, cmd Command) any {
 		// it withdraws those the message settles (askuser.OpenNote).
 		after = askuser.OpenNote(h.questions(), "", "this message")
 	}
+	// What the chat's recurring tasks told the person meanwhile goes first:
+	// the agent reads what its person already knows before the message.
+	posts, seen := h.postsNote()
 	msg := agent.Event{Type: agent.TypeMessage, MessageID: newID("m_"), Role: agent.RoleUser,
 		State: agent.MessagePending, ClientID: cmd.ClientID, Text: cmd.Text, Attachments: cmd.Attachments,
-		Note: cmd.Note, NoteAfter: after, Sender: cmd.Sender}
+		Note: agent.JoinNotes(posts, cmd.Note), PostsSeen: seen, NoteAfter: after, Sender: cmd.Sender}
 	// A question no call waits on any more is left behind by this message:
 	// the person moved on (pressed Stop and wrote something else, or wrote
 	// instead of answering a question meant for the next message). It stops
@@ -997,8 +1030,9 @@ func (h *host) deliver(ctx context.Context, ask *agent.Ask, answer json.RawMessa
 func (h *host) deliverAsMessage(ctx context.Context, ask *agent.Ask, answer json.RawMessage, lost bool) {
 	// The questions still open besides this one go with the answer, so that
 	// the agent withdraws those the answer settles (askuser.OpenNote).
+	posts, seen := h.postsNote()
 	msg := agent.Event{Type: agent.TypeMessage, MessageID: newID("m_"), Role: agent.RoleUser,
-		State: agent.MessagePending, Text: agent.AnswerText(ask, answer), AnswerTo: ask.ID,
+		State: agent.MessagePending, Text: agent.AnswerText(ask, answer), AnswerTo: ask.ID, Note: posts, PostsSeen: seen,
 		Attachments: agent.AnswerAttachments(ask, answer), NoteAfter: askuser.OpenNote(h.questions(), ask.ID, "this answer")}
 	events := []agent.Event{msg, {Type: agent.TypeAskDelivered, AskID: ask.ID, Via: agent.ViaMessage}}
 	if lost {
@@ -1012,7 +1046,7 @@ func (h *host) deliverAsMessage(ctx context.Context, ask *agent.Ask, answer json
 	if h.adapter == nil {
 		return
 	}
-	out := agent.Outgoing{MessageID: msg.MessageID, Text: agent.AgentText("", msg.Text, msg.NoteAfter), Attachments: msg.Attachments,
+	out := agent.Outgoing{MessageID: msg.MessageID, Text: agent.AgentText(msg.Note, msg.Text, msg.NoteAfter), Attachments: msg.Attachments,
 		AnswerTo: ask.ID, AfterTurn: h.afterTurn(msg.MessageID)}
 	if err := h.adapter.Send(ctx, out); err != nil {
 		h.record(agent.Event{Type: agent.TypeError, Code: "send_failed", MessageID: msg.MessageID, Text: err.Error()})

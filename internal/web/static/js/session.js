@@ -4763,6 +4763,11 @@ async function boot() {
       const digest = state.digests.get(id);
       return digest ? String(digest.news || '') : undefined;
     },
+    // An update of one of its recurring tasks is news every time.
+    chatUpdate: (id) => {
+      const digest = state.digests.get(id);
+      return !!(digest && digest.update);
+    },
     // A permission the browser answers late lands in a menu still open.
     changed: () => syncOptions(),
     // A push wrote the icon and the tray from the set it was counted with;

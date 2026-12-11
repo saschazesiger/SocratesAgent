@@ -140,6 +140,13 @@ func chatLine(p *agent.Projection) string {
 		}
 		return line
 	}
+	// A quiet update of a recurring task after the last turn is what the
+	// chat has to say now.
+	if post := lastPost(p); post != nil {
+		if line := firstLine(post.Text); line != "" {
+			return line
+		}
+	}
 	return turnLine(p, p.LastTurn)
 }
 
@@ -399,10 +406,58 @@ var turnWords = map[string]string{
 	agent.OutcomeLimited:     "Limit reached",
 }
 
+// updateWord is what news of a recurring task says first: the task goes on,
+// so nothing is "Finished" - what a run posted for the person (a quiet
+// task), and the end of the turn an update started in the chat's agent.
+const updateWord = "Update"
+
+// taskTurn is whether a turn was started by a word of one of the chat's
+// recurring tasks: an update a run posted, or Socrates' word about the task.
+func taskTurn(p *agent.Projection, t *agent.Turn) bool {
+	if t == nil {
+		return false
+	}
+	m := p.Message(t.MessageID)
+	return m != nil && m.Sender != nil && m.Sender.Task != ""
+}
+
+// lastPost is the newest quiet update of a recurring task the chat's agent
+// has not been handed, when it is the last thing that happened in the chat:
+// no turn runs, and none ended after it.
+func lastPost(p *agent.Projection) *agent.Post {
+	if p.Turn != nil || len(p.Posts) == 0 {
+		return nil
+	}
+	post := &p.Posts[len(p.Posts)-1]
+	if t := p.LastTurn; t != nil && t.EndedAt > post.At {
+		return nil
+	}
+	return post
+}
+
+// updateNews is whether the chat's news is an update of a recurring task:
+// a quiet update is the last thing that happened, or the turn that ended
+// last was started by a task's word and completed.
+func updateNews(p *agent.Projection) bool {
+	if lastPost(p) != nil {
+		return true
+	}
+	t := p.LastTurn
+	return p.Turn == nil && t != nil && t.Outcome == agent.OutcomeCompleted && taskTurn(p, t)
+}
+
 // turnNews is what the push of an ended turn says: how it ended, and a line
 // of its answer (or of why it failed). It is false for a turn the person
 // stopped themselves - they know - and for one that is not the chat's last.
+// A turn an update of a recurring task started says "Update", and so does a
+// quiet update that came after the turn.
 func turnNews(p *agent.Projection) (string, bool) {
+	if post := lastPost(p); post != nil {
+		if line := firstLine(post.Text); line != "" {
+			return oneLine(updateWord+" · "+line, pushBodyRunes), true
+		}
+		return updateWord, true
+	}
 	t := p.LastTurn
 	if t == nil || p.Turn != nil {
 		return "", false
@@ -413,6 +468,9 @@ func turnNews(p *agent.Projection) (string, bool) {
 	word := turnWords[t.Outcome]
 	if word == "" {
 		word = "Finished"
+	}
+	if t.Outcome == agent.OutcomeCompleted && taskTurn(p, t) {
+		word = updateWord
 	}
 	line := firstLine(latestText(p, t.ID))
 	if t.Outcome == agent.OutcomeFailed || t.Outcome == agent.OutcomeLimited {

@@ -17,6 +17,7 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/catalog"
 	"github.com/saschazesiger/SocratesAgent/internal/harnesses"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
+	"github.com/saschazesiger/SocratesAgent/internal/termux"
 )
 
 // taskEnv is a chat env whose workspace is a folder of its own, with a
@@ -761,5 +762,194 @@ func TestTheEdgesOfATasksEnd(t *testing.T) {
 	}
 	if res := runEp.Call(context.Background(), chattools.FinishTask, finish); res.Error || !strings.Contains(res.Text, "The task is finished") {
 		t.Fatalf("the second finish: %+v", res)
+	}
+}
+
+// A quiet task (on_update notify) tells the person, not the agent: its run's
+// update is journaled in the parent chat as the task's line and starts no
+// turn there; the chat is unread, the update is pushed and told to the page
+// as "Update" with its first line, and Home's reading says so. The agent
+// reads it with the next message it is given, once. Changed to wake, the
+// next update arrives as a message that starts a turn, as updates did.
+func TestAQuietTaskTellsThePersonWithoutWakingTheAgent(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	sent := catch(c.srv.push)
+	if err := c.srv.push.add(pushSub{Subscription: testSubscription("https://push.example.net/a")}); err != nil {
+		t.Fatal(err)
+	}
+	frames := c.newsFrames(t)
+	update, _ := json.Marshal(map[string]any{"text": "**Qwen 4** is out\nhttps://example.com/qwen4"})
+	said := c.callTool(t, parent, "make-quiet", chattools.CreateTask, map[string]any{"title": "Qwen watch", "every": "6h",
+		"on_update": chattools.OnUpdateNotify, "instructions": "Check whether Qwen 4 is out.\n/calltool " + chattools.PostUpdate + " " + string(update)})
+	if !strings.Contains(said, "Made the recurring task “Qwen watch”") || !strings.Contains(said, "without waking you (on_update notify)") {
+		t.Fatalf("the tool said: %s", said)
+	}
+	tasks, _ := c.srv.store.ListTasks()
+	if len(tasks) != 1 || !tasks[0].Quiet {
+		t.Fatalf("the task: %+v", tasks)
+	}
+	task := tasks[0]
+	// The person has read the chat: what comes now is the task's.
+	c.waitActivity(t, parent, termux.StateIdle)
+	c.srv.manager.MarkRead(parent)
+
+	c.srv.tasks.pass(context.Background())
+	isPost := func(ev agent.Event) bool { return ev.Type == agent.TypeNotice && ev.Code == agent.NoticeTaskPost }
+	evs := c.waitJournal(t, parent, 20*time.Second, "the quiet update", func(evs []agent.Event) bool { return count(evs, isPost) == 1 })
+	var post agent.Event
+	for _, ev := range evs {
+		if isPost(ev) {
+			post = ev
+		}
+	}
+	started, _ := c.srv.store.GetTask(task.ID)
+	if post.Text != "**Qwen 4** is out\nhttps://example.com/qwen4" || post.Sender == nil || post.Sender.Task != task.ID ||
+		post.Sender.Run != 1 || post.Sender.Title != "Qwen watch" {
+		t.Fatalf("the update in the parent chat: %+v (task %+v)", post, started)
+	}
+	var push pushNote
+	for !strings.HasPrefix(push.Body, updateWord) {
+		push = pushOfKind(t, sent, pushFinished, 10*time.Second)
+	}
+	if push.Body != "Update · Qwen 4 is out" || push.ID != parent {
+		t.Fatalf("the push: %+v", push)
+	}
+	select {
+	case frame := <-frames:
+		if frame["id"] != parent || frame["body"] != "Update · Qwen 4 is out" {
+			t.Fatalf("the page's news: %v", frame)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the page was told no news")
+	}
+	if a := c.waitActivity(t, parent, termux.StateIdle); !a.Unread {
+		t.Fatalf("the update left the chat %+v", a)
+	}
+	d := c.waitDigest(t, parent, "the update on Home", func(d map[string]any) bool { return d["update"] == true })
+	if d["news"] != "Update · Qwen 4 is out" || d["summary"] != "Qwen 4 is out" {
+		t.Fatalf("Home's reading: %v", d)
+	}
+	task = c.runEnded(t, task.ID)
+	if task.Posted != 1 || task.History[0].Posted != 1 || task.History[0].Outcome != store.RunCompleted {
+		t.Fatalf("after the run: %+v", task)
+	}
+	// The run was told who reads it.
+	runEvs := c.journal(t, task.History[0].Chat)
+	prompt := ""
+	for _, ev := range runEvs {
+		if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser && prompt == "" {
+			prompt = ev.Text
+		}
+	}
+	if !strings.Contains(prompt, "Your update goes straight to the person") || !journalSays(runEvs, "post_task_update: Posted.") {
+		t.Fatalf("the run: %s\n%s", prompt, allText(runEvs))
+	}
+	// Nothing woke the parent's agent: its one turn is the one that made the task.
+	if n := count(c.journal(t, parent), func(ev agent.Event) bool { return ev.Type == agent.TypeTurnStarted }); n != 1 {
+		t.Fatalf("%d turns in the parent chat", n)
+	}
+
+	// The person writes: the agent is handed the update with the message.
+	c.send(t, parent, "m-and", "and?")
+	evs = c.waitJournal(t, parent, 15*time.Second, "the next turn", turnsEnded(2))
+	var next agent.Event
+	for _, ev := range evs {
+		if ev.Type == agent.TypeMessage && ev.ClientID == "m-and" {
+			next = ev
+		}
+	}
+	if next.PostsSeen != post.Seq || !strings.Contains(next.Note, "Run 1 of the recurring task “Qwen watch” (id "+task.ID+")") ||
+		!strings.Contains(next.Note, "**Qwen 4** is out") || !strings.Contains(next.Note, "you were not woken") {
+		t.Fatalf("the message after the update: seen %d (post %d), note %q", next.PostsSeen, post.Seq, next.Note)
+	}
+	c.send(t, parent, "m-more", "more")
+	evs = c.waitJournal(t, parent, 15*time.Second, "the turn after", turnsEnded(3))
+	for _, ev := range evs {
+		if ev.Type == agent.TypeMessage && ev.ClientID == "m-more" && (ev.Note != "" || ev.PostsSeen != 0) {
+			t.Fatalf("the update was handed twice: %+v", ev)
+		}
+	}
+	if b := c.waitBrief(t, parent, func(b chatBrief) bool { return b.News != "" }); b.Update || !strings.HasPrefix(b.News, "Finished") {
+		t.Fatalf("after the person's turn: %+v", b)
+	}
+
+	// Its chat's agent sees which it is, and may change it; a word that is
+	// neither is refused.
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	if res := ep.Call(context.Background(), chattools.ListTasks, nil); res.Error ||
+		!strings.Contains(res.Text, "updates notify the person without waking you (on_update notify)") {
+		t.Fatalf("list_recurring_tasks: %+v", res)
+	}
+	if res := ep.Call(context.Background(), chattools.ChangeTask, json.RawMessage(`{"task":"`+task.ID+`","on_update":"sometimes"}`)); !res.Error ||
+		!strings.Contains(res.Text, `on_update: say "notify"`) {
+		t.Fatalf("an on_update that is neither: %+v", res)
+	}
+	if res := ep.Call(context.Background(), chattools.ChangeTask, json.RawMessage(`{"task":"`+task.ID+`","on_update":"wake"}`)); res.Error ||
+		!strings.Contains(res.Text, "starts a turn of yours (on_update wake)") {
+		t.Fatalf("change to wake: %+v", res)
+	}
+	if again, _ := c.srv.store.GetTask(task.ID); again.Quiet {
+		t.Fatalf("still quiet: %+v", again)
+	}
+	// The next run's update wakes the agent, as a message from the task.
+	c.srv.tasks.setNow(func() time.Time { return time.Now().Add(7 * time.Hour) })
+	c.srv.tasks.pass(context.Background())
+	evs = c.waitJournal(t, parent, 20*time.Second, "the update that wakes", turnsEnded(4))
+	woke := false
+	for _, ev := range evs {
+		if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser && ev.Sender != nil && ev.Sender.Task == task.ID && ev.Sender.Run == 2 {
+			woke = true
+		}
+	}
+	if !woke || count(evs, isPost) != 1 {
+		t.Fatalf("the second update: woke %v, %d quiet posts", woke, count(evs, isPost))
+	}
+	c.runEnded(t, task.ID)
+	if b := c.waitBrief(t, parent, func(b chatBrief) bool { return b.News != "" }); !b.Update || !strings.HasPrefix(b.News, "Update · ") {
+		t.Fatalf("after the update that woke the agent: %+v", b)
+	}
+}
+
+// waitBrief waits for the server's own reading of a chat to satisfy cond: it
+// follows the journal a moment behind.
+func (c *chatEnv) waitBrief(t *testing.T, id string, cond func(chatBrief) bool) chatBrief {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		b, ok := c.srv.chats.briefOfChat(id)
+		if ok && cond(b) {
+			return b
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for the chat's brief: %+v", b)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A task made without on_update wakes, as tasks did before there was a
+// choice, and its agent is told so; the person's form changes it.
+func TestATaskWithoutOnUpdateWakesAndThePersonMayQuietIt(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	said := c.callTool(t, parent, "make-plain", chattools.CreateTask, map[string]any{"title": "Plain", "every": "6h", "instructions": "Check."})
+	if !strings.Contains(said, "on_update wake, as none was given") {
+		t.Fatalf("the tool said: %s", said)
+	}
+	tasks, _ := c.srv.store.ListTasks()
+	if len(tasks) != 1 || tasks[0].Quiet {
+		t.Fatalf("the task: %+v", tasks)
+	}
+	res, body := c.do(t, c.client, "PATCH", "/api/tasks/"+tasks[0].ID, `{"quiet":true}`)
+	view, _ := body["task"].(map[string]any)
+	if res.StatusCode != http.StatusOK || view["quiet"] != true {
+		t.Fatalf("the person's change: %d %v", res.StatusCode, body)
+	}
+	if again, _ := c.srv.store.GetTask(tasks[0].ID); !again.Quiet || again.Title != "Plain" {
+		t.Fatalf("after the change: %+v", again)
+	}
+	// A change of something else leaves it.
+	c.do(t, c.client, "PATCH", "/api/tasks/"+tasks[0].ID, `{"title":"Plainer"}`)
+	if again, _ := c.srv.store.GetTask(tasks[0].ID); !again.Quiet || again.Title != "Plainer" {
+		t.Fatalf("after another change: %+v", again)
 	}
 }

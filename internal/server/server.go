@@ -237,6 +237,7 @@ func New(st *store.Store, dataDir, addr string) (*Server, error) {
 		}
 		return s.chats.turnWords(id)
 	}
+	s.push.chatUpdate = s.chats.updateTurn
 	s.accounts = newAccountHub(s)
 	s.chatTests = s.newChatTests()
 	s.mcp = s.newMCPRegistry()

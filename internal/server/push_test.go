@@ -551,3 +551,64 @@ func TestAppleTouchIconIsPublic(t *testing.T) {
 		}
 	}
 }
+
+// Every update of a recurring task is news. A turn that ends in a chat
+// nobody has read since its last one is otherwise none - the mark was there
+// already - but the end of a turn an update started is pushed again, in the
+// chat's own words; and a verdict that says no more than "complete" leaves
+// those words, where one that asks something of the person replaces them.
+func TestEveryUpdateOfARecurringTaskIsPushed(t *testing.T) {
+	env := newEnv(t)
+	p := env.srv.push
+	pe := newPushEnv(t, p)
+	if err := env.store.CreateSession(&store.Session{ID: "watch", Title: "Model news", Harness: config.HarnessClaude,
+		Workdir: t.TempDir(), State: store.StateRunning, Kind: store.KindChat}); err != nil {
+		t.Fatal(err)
+	}
+	update := false
+	p.chatUpdate = func(string) bool { return update }
+	p.chatTurn = func(string) (string, bool) {
+		if update {
+			return "Update · Qwen 4 is out", true
+		}
+		return "Finished · Done.", true
+	}
+	p.checking = nil
+	p.observe("watch", termux.Activity{State: termux.StateIdle, Since: 1})
+	// The first update's turn sets the mark: pushed as any turn's end.
+	update = true
+	p.observe("watch", termux.Activity{State: termux.StateBusy, Since: 2})
+	p.observe("watch", termux.Activity{State: termux.StateIdle, Unread: true, Since: 3})
+	if got := pe.next("the first update", time.Second).note; got.Body != "Update · Qwen 4 is out" || got.Kind != pushFinished {
+		t.Fatalf("the first update: %+v", got)
+	}
+	// The second, in the chat still unread: pushed again.
+	p.observe("watch", termux.Activity{State: termux.StateBusy, Unread: true, Since: 4})
+	p.observe("watch", termux.Activity{State: termux.StateIdle, Unread: true, Since: 5})
+	if got := pe.next("the second update", time.Second).note; got.Body != "Update · Qwen 4 is out" {
+		t.Fatalf("the second update: %+v", got)
+	}
+	// A turn of another kind in the unread chat is no news, as before.
+	update = false
+	p.observe("watch", termux.Activity{State: termux.StateBusy, Unread: true, Since: 6})
+	p.observe("watch", termux.Activity{State: termux.StateIdle, Unread: true, Since: 7})
+	pe.none("a turn in a chat that was unread already", 300*time.Millisecond)
+
+	// With a verdict being read the update waits for it and keeps its words
+	// for "complete"; a verdict that asks for the person says that.
+	update = true
+	p.checking = func(string, int64) bool { return true }
+	p.observe("watch", termux.Activity{State: termux.StateBusy, Unread: true, Since: 8})
+	p.observe("watch", termux.Activity{State: termux.StateIdle, Unread: true, Since: 9})
+	pe.none("an update whose verdict is being read", 200*time.Millisecond)
+	p.judged("watch", outcome{Phase: digestReady, Kind: outcomeComplete, Reason: "The agent passed the update on.", Since: 9})
+	if got := pe.next("the judged update", time.Second).note; got.Body != "Update · Qwen 4 is out" {
+		t.Fatalf("an update judged complete: %+v", got)
+	}
+	p.observe("watch", termux.Activity{State: termux.StateBusy, Unread: true, Since: 10})
+	p.observe("watch", termux.Activity{State: termux.StateIdle, Unread: true, Since: 11})
+	p.judged("watch", outcome{Phase: digestReady, Kind: outcomeNeedsInput, Reason: "Which config?", Since: 11})
+	if got := pe.next("the update that asks", time.Second).note; got.Body != "Waiting on you · Which config?" {
+		t.Fatalf("an update judged to need the person: %+v", got)
+	}
+}

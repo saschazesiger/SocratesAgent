@@ -388,6 +388,27 @@ func (m *Manager) MarkRead(id string) {
 	a.fire(changes)
 }
 
+// MarkUnread sets the unread mark for news that reached a session without a
+// turn of its own ending: a recurring task's update posted for the person
+// alone (the server's tasks.go). What the session is doing stays as it is.
+func (m *Manager) MarkUnread(id string) {
+	a := m.act
+	a.mu.Lock()
+	tr := a.trackOf(id)
+	// A session at work is marked when that work ends, as every turn is: a
+	// mark set now would make its end look like one somebody had already
+	// been told about, and nobody would be (the server's push.go news).
+	if !tr.committed.Unread && !working(tr.committed.State) {
+		tr.committed.Unread = true
+		a.unread[id] = a.now().UnixMilli()
+		a.saveUnread()
+		a.publish(id, tr)
+	}
+	changes := a.take()
+	a.mu.Unlock()
+	a.fire(changes)
+}
+
 // ResetActivity forgets everything derived about a session, which is what a
 // relaunch, a resume and a restart all leave behind: a new process, a new pid,
 // and an old answer that is about to be wrong.

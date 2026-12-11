@@ -24,9 +24,11 @@ import (
 // tool (`socrates mcp-ask`); version 3 a send's Note and Sender, which the
 // server puts into the text for a host of an older build (FoldNote); version
 // 4 the withdraw op; version 5 the notice op; version 6 the ask op's via and
-// the questions and withdraw_ask ops; version 7 the answer op's mcp.
+// the questions and withdraw_ask ops; version 7 the answer op's mcp; version
+// 8 the post op, which the server sends a host of an older build as the send
+// it replaces (ForProto).
 const (
-	Protocol    = 7
+	Protocol    = 8
 	MinProtocol = 1
 	// AskProtocol is the first version with OpAsk.
 	AskProtocol = 2
@@ -41,6 +43,8 @@ const (
 	QuestionsProtocol = 6
 	// MCPProtocol is the first version with Command.MCP on OpAnswer.
 	MCPProtocol = 7
+	// PostProtocol is the first version with OpPost.
+	PostProtocol = 8
 )
 
 // NoEvents is the since of a connection that wants no events at all, beyond
@@ -90,6 +94,14 @@ const (
 	// notice sent twice is said twice. What a chat in a repository has to be
 	// told - a push that failed, a setup that failed - comes this way.
 	OpNotice = "notice"
+	// OpPost is a quiet update of one of the chat's recurring tasks
+	// (protocol 8, TASKS.md): the host journals it as a notice
+	// (agent.NoticeTaskPost) with Text as the update and Sender as the task
+	// and its run, and acknowledges it. The agent is not woken; the next
+	// message it is given carries the update in its note (agent.PostsNote).
+	// It carries Notice, Reason and Note too: what the send it replaces
+	// would have had, for a host of an older build (ForProto).
+	OpPost = "post"
 )
 
 // When a switch_account takes effect.
@@ -196,6 +208,21 @@ type Command struct {
 	// the chat whose agent sent it (agent.Event.Note, Sender).
 	Note   string        `json:"note,omitempty"`
 	Sender *agent.Sender `json:"sender,omitempty"`
+}
+
+// ForProto is a command as a host speaking proto is sent it. A host before
+// PostProtocol does not know a post: it gets the send a post replaces, so
+// the update wakes its agent as updates did. A post for a host that knows it
+// goes without the send's words.
+func ForProto(cmd Command, proto int) Command {
+	if cmd.Op == OpPost {
+		if proto >= PostProtocol {
+			cmd.Notice, cmd.Reason, cmd.Note = "", "", ""
+			return cmd
+		}
+		cmd.Op = OpSend
+	}
+	return FoldNote(cmd, proto)
 }
 
 // FoldNote is a command as a host speaking proto is sent it: a host before

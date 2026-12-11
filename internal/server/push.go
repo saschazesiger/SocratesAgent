@@ -74,6 +74,11 @@ type pusher struct {
 	// is no news, one the person stopped themselves.
 	chatAsk  func(id string) string
 	chatTurn func(id string) (string, bool)
+	// chatUpdate is whether a chat's news is an update of one of its
+	// recurring tasks (chatHub.updateTurn): news every time, also in a chat
+	// that was unread already, and news in its own words whatever the
+	// verdict on the turn says.
+	chatUpdate func(id string) bool
 
 	// counting is held while the asking set is counted and stamped, and
 	// counted is the last stamp (stamp). It is a lock of its own, taken by
@@ -112,7 +117,10 @@ type pendingFinish struct {
 	body string
 	// since is the idle the turn ended on, which the outcome is for.
 	since int64
-	timer *time.Timer
+	// update is a turn an update of a recurring task started: a verdict
+	// that asks nothing of the person leaves it saying body.
+	update bool
+	timer  *time.Timer
 }
 
 func newPusher(st *store.Store) *pusher {
@@ -255,21 +263,20 @@ const (
 	pushTest     = "test"
 )
 
+// ended is a session going from work to rest with the unread mark on it.
+func ended(prev, next termux.Activity) bool {
+	return (prev.State == termux.StateBusy || prev.State == termux.StateTasks) && next.State == termux.StateIdle && next.Unread
+}
+
 // news is notify.completed's "Finished" on the server: a chat went from
 // working to finished, and the unread mark was set by this very change. It
 // answers the line a notification says, or "" for no news. A chat that
 // starts asking is asks.
 func news(prev, next termux.Activity) string {
-	if prev.State != termux.StateBusy && prev.State != termux.StateTasks {
+	if !ended(prev, next) || prev.Unread {
 		return ""
 	}
-	if !next.Unread || prev.Unread {
-		return ""
-	}
-	if next.State == termux.StateIdle {
-		return "Finished"
-	}
-	return ""
+	return "Finished"
 }
 
 // asks is whether a committed change is a chat starting to ask: a question
@@ -303,7 +310,11 @@ func (p *pusher) observe(id string, next termux.Activity) {
 		return
 	}
 	body := news(prev, next)
-	if body == "" && !ask {
+	// A turn that ends in a chat nobody has read since its last one is no
+	// news of its own - the mark was there - unless an update of a recurring
+	// task started it: every update is news (TASKS.md).
+	again := body == "" && ended(prev, next)
+	if body == "" && !ask && !again {
 		return
 	}
 	row, err := p.st.GetSession(id)
@@ -322,6 +333,13 @@ func (p *pusher) observe(id string, next termux.Activity) {
 		p.askChat(id, row.Title, next)
 		return
 	}
+	update := p.chatUpdate != nil && p.chatUpdate(id)
+	if again && !update {
+		return
+	}
+	if again {
+		body = updateWord
+	}
 	if p.chatTurn != nil {
 		words, news := p.chatTurn(id)
 		if !news {
@@ -331,7 +349,7 @@ func (p *pusher) observe(id string, next termux.Activity) {
 	}
 	// A turn whose outcome is being read waits for it.
 	if p.checking != nil && p.checking(id, next.Since) {
-		p.holdFinished(id, row.Title, body, next)
+		p.holdFinished(id, row.Title, body, next, update)
 		return
 	}
 	p.notify(id, row.Title, body, pushFinished)
@@ -393,14 +411,14 @@ func (p *pusher) followFinishedLocked(id string, next termux.Activity) {
 // holdFinished puts a turn's end on the wait for its outcome. The row was read
 // without the lock, so the commit it was read for has to still be the
 // session's last one.
-func (p *pusher) holdFinished(id, title, body string, at termux.Activity) {
+func (p *pusher) holdFinished(id, title, body string, at termux.Activity, update bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now, ok := p.prev[id]
 	if p.stopped || !ok || now.State != termux.StateIdle || now.Since != at.Since || p.finishing[id] != nil {
 		return
 	}
-	rec := &pendingFinish{title: title, body: body, since: at.Since}
+	rec := &pendingFinish{title: title, body: body, since: at.Since, update: update}
 	rec.timer = time.AfterFunc(p.outcomeWait, func() { p.expireFinished(id, rec) })
 	p.finishing[id] = rec
 }
@@ -432,7 +450,14 @@ func (p *pusher) judged(id string, o outcome) {
 	}
 	p.dropFinishedLocked(id, rec)
 	p.mu.Unlock()
-	p.notify(id, rec.title, outcomeBody(o), pushFinished)
+	body := outcomeBody(o)
+	// An update of a recurring task says what it found, not that the turn
+	// about it is complete; a verdict that asks something of the person
+	// (work left, a question, stuck) says that.
+	if rec.update && (o.Phase != digestReady || o.Kind == outcomeComplete) {
+		body = rec.body
+	}
+	p.notify(id, rec.title, body, pushFinished)
 }
 
 // releaseFinished is the outcomes switched off: every turn's end that was

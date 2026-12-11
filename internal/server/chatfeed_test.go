@@ -230,3 +230,55 @@ func TestATurnAsAModelIsToldIt(t *testing.T) {
 		t.Fatalf("opencode %+v", got)
 	}
 }
+
+// News of a recurring task says "Update", not "Finished": the task goes on.
+// The end of a turn an update started says it with the agent's words, a
+// quiet update with its own first line - which is Home's line too - and
+// only while it is the last thing that happened in the chat.
+func TestTheNewsOfARecurringTasksUpdate(t *testing.T) {
+	from := &agent.Sender{Chat: "run", Title: "Qwen watch", Task: "task_1", Run: 1}
+	open := turnOpen("1", "Qwen 4 is out")
+	open[0].Sender = from
+	woken := fold(append(open, textPart("1", "p", "Qwen 4 is out: I switched the config."), turnEnd("1", agent.OutcomeCompleted, ""))...)
+	if got, ok := turnNews(woken); !ok || got != "Update · Qwen 4 is out: I switched the config." {
+		t.Fatalf("a turn an update started: %q %v", got, ok)
+	}
+	if b := briefOf(woken); !b.Update || b.News != "Update · Qwen 4 is out: I switched the config." {
+		t.Fatalf("its brief: %+v", b)
+	}
+	// One that failed says so, and is no update.
+	failed := fold(append(open, turnEnd("1", agent.OutcomeFailed, "overloaded"))...)
+	if b := briefOf(failed); b.Update || b.News != "Failed · overloaded" {
+		t.Fatalf("a failed turn an update started: %+v", b)
+	}
+	// The person's own turn is "Finished".
+	if b := briefOf(fold(append(turnOpen("1", "x"), textPart("1", "p", "Done."), turnEnd("1", agent.OutcomeCompleted, ""))...)); b.Update || b.News != "Finished · Done." {
+		t.Fatalf("the person's turn: %+v", b)
+	}
+
+	post := agent.Event{Type: agent.TypeNotice, Code: agent.NoticeTaskPost, Text: "**Qwen 4** is out\nhttps://example.com", Sender: from}
+	turn := append(turnOpen("1", "x"), textPart("1", "p", "Set up."), turnEnd("1", agent.OutcomeCompleted, ""))
+	quiet := fold(append(turn, post)...)
+	if b := briefOf(quiet); !b.Update || b.News != "Update · Qwen 4 is out" || b.Line != "Qwen 4 is out" {
+		t.Fatalf("a quiet update after a turn: %+v", b)
+	}
+	// In a chat nobody has sent anything yet, too.
+	if b := briefOf(fold(post)); !b.Update || b.News != "Update · Qwen 4 is out" {
+		t.Fatalf("a quiet update in an empty chat: %+v", b)
+	}
+	// One that came while the agent worked: the turn's end is the news.
+	during := append(turnOpen("1", "x"), post, textPart("1", "p", "Done."), turnEnd("1", agent.OutcomeCompleted, ""))
+	if b := briefOf(fold(during...)); b.Update || b.News != "Finished · Done." || b.Line != "Done." {
+		t.Fatalf("a quiet update during a turn: %+v", b)
+	}
+	// While a turn runs there is no news at all.
+	if b := briefOf(fold(append(append(turn, post), turnOpen("2", "and?")...)...)); b.News != "" || b.Update {
+		t.Fatalf("a quiet update under a running turn: %+v", b)
+	}
+	// A quiet update after a turn its account's limit stopped is still news.
+	limited := turnOpen("1", "x")
+	limited[1].Account = "acct-a"
+	if b := briefOf(fold(append(limited, turnEnd("1", agent.OutcomeLimited, "5-hour limit"), post)...)); b.News != "Update · Qwen 4 is out" {
+		t.Fatalf("a quiet update after a limit: %+v", b)
+	}
+}

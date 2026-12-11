@@ -1314,7 +1314,7 @@ func (sc *subClock) deliver(ctx context.Context, id string) {
 		ClientID: fmt.Sprintf("subagent-%s-job-%d-report", sub.ID, sub.Jobs), Text: text,
 		Notice: agent.NoticeSubagentReport, Reason: reason, Note: note,
 		Sender: &agent.Sender{Chat: sub.Child, Title: sub.Title, Harness: sub.Harness, Subagent: sub.ID, Model: sub.Model},
-	})
+	}, false)
 	if code >= 300 && code != http.StatusAccepted {
 		log.Printf("subagents: %s: its report did not reach chat %s: %s", sub.ID, sub.Chat, msg)
 		if code == http.StatusNotFound {

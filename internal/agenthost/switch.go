@@ -619,14 +619,15 @@ func (h *host) sendText(ctx context.Context, cmd Command, text string) {
 			return
 		}
 	}
+	posts, seen := h.postsNote()
 	msg := agent.Event{Type: agent.TypeMessage, MessageID: newID("m_"), Role: agent.RoleUser,
-		State: agent.MessagePending, ClientID: clientID, Text: text}
+		State: agent.MessagePending, ClientID: clientID, Text: text, Note: posts, PostsSeen: seen}
 	note := agent.Event{Type: agent.TypeNotice, Code: agent.NoticeSwitchMessage, Text: "Sent by Socrates after the account switch."}
 	if _, err := h.rec.EmitDurable(note, msg); err != nil {
 		log.Printf("journal: %v", err)
 		return
 	}
-	out := agent.Outgoing{MessageID: msg.MessageID, ClientID: clientID, Text: text, AfterTurn: h.afterTurn(msg.MessageID)}
+	out := agent.Outgoing{MessageID: msg.MessageID, ClientID: clientID, Text: agent.AgentText(msg.Note, text, ""), AfterTurn: h.afterTurn(msg.MessageID)}
 	if err := h.adapter.Send(ctx, out); err != nil {
 		h.record(agent.Event{Type: agent.TypeError, Code: "send_failed", MessageID: msg.MessageID, Text: err.Error()})
 	}

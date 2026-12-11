@@ -222,6 +222,12 @@ const (
 	// the chat's recurring tasks posted (post_task_update, the server's
 	// tasks.go), or the word that the task ended.
 	NoticeTaskUpdate = "task_update"
+	// NoticeTaskPost: an update a run of one of the chat's recurring tasks
+	// posted for the person alone (a quiet task, TASKS.md): Text is the
+	// update, Sender the task and its run. The chat shows it as the task's
+	// line and nobody is woken: the agent reads it with the next message it
+	// is given (PostsNote, Projection.Posts).
+	NoticeTaskPost = "task_post"
 	// NoticeTaskRun: the message after it is the instructions of a run of a
 	// recurring task, which Socrates sent by itself to start the run.
 	NoticeTaskRun = "task_run"
@@ -327,6 +333,10 @@ type Event struct {
 	// person or Socrates sent.
 	Note   string  `json:"note,omitempty"`
 	Sender *Sender `json:"sender,omitempty"`
+	// PostsSeen is, on a user message, the seq of the newest quiet update
+	// of a recurring task (NoticeTaskPost) its Note hands the agent: those
+	// up to it are no longer owed (Projection.Posts).
+	PostsSeen int64 `json:"posts_seen,omitempty"`
 	// NoteAfter is Socrates' note that goes after a user message's text
 	// rather than before it (AgentText): the agent's open questions
 	// (askuser.OpenNote), which a model reads last, right after the words

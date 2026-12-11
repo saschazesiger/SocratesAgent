@@ -137,6 +137,8 @@ function remember(key, on) {
  *   chatNews     what a chat's notification says (its reading's news): a
  *                string for a chat, '' for news that is none, and
  *                undefined for a terminal
+ *   chatUpdate   whether that news is an update of one of the chat's
+ *                recurring tasks: news every time, in its own words
  *   changed      told whenever either switch moves, so a menu that is open
  *                shows where it now is
  */
@@ -476,7 +478,12 @@ export function mountNotify(ctx) {
     if (!prev || !next) return;
     if (prev.state !== 'busy' && prev.state !== 'tasks') return;
     if (next.state !== 'idle' && next.state !== 'waiting') return;
-    if (!next.unread || prev.unread) return;
+    if (!next.unread) return;
+    // A mark that was there already is no news - except the end of a turn
+    // an update of a recurring task started: every update is one, also in a
+    // chat nobody has read since the last (the server's push.go observe).
+    const update = next.state === 'idle' && !!ctx.chatUpdate && ctx.chatUpdate(id);
+    if (prev.unread && !update) return;
     if (next.since && rung.get(id) === next.since) return;
     rung.set(id, next.since || Date.now());
     // A commit inside the settling window is counted as rung, so the poll
@@ -492,7 +499,7 @@ export function mountNotify(ctx) {
     // the turn left the work (judged).
     const outcome = next.state === 'idle' && ctx.outcome ? ctx.outcome(id) : null;
     if (outcome && outcome.phase === 'pending' && Number(outcome.since) === Number(next.since)) {
-      hold(id, next, outcome);
+      hold(id, next, outcome, update);
       return;
     }
     ring(id, next, null);
@@ -530,7 +537,7 @@ export function mountNotify(ctx) {
   // change was, the idle it ended on, and the end of the wait.
   const judging = new Map();
 
-  function hold(id, next, outcome) {
+  function hold(id, next, outcome, update = false) {
     drop(id);
     const wait = Math.max(0, (Number(outcome.due) || 0) - Date.now());
     const timer = setTimeout(() => {
@@ -539,7 +546,7 @@ export function mountNotify(ctx) {
       drop(id);
       ring(id, held.next, null);
     }, wait);
-    judging.set(id, { next, since: Number(next.since), timer });
+    judging.set(id, { next, since: Number(next.since), timer, update });
   }
 
   function drop(id) {
@@ -570,7 +577,10 @@ export function mountNotify(ctx) {
     if (!held || !outcome || Number(outcome.since) !== held.since) return;
     drop(id);
     const question = ctx.questionOf ? ctx.questionOf(id) : null;
-    ring(id, held.next, outcomeNews(outcome, question));
+    // An update of a recurring task says what it found, in the chat's own
+    // words, unless the verdict asks something of the person.
+    const own = held.update && (outcome.phase !== 'ready' || outcome.kind === 'complete');
+    ring(id, held.next, own ? null : outcomeNews(outcome, question));
   }
 
   /**

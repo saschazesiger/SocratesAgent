@@ -43,6 +43,11 @@ type Projection struct {
 
 	Messages []*Message `json:"messages"`
 	Asks     []*Ask     `json:"asks,omitempty"`
+	// Posts is the quiet updates of the chat's recurring tasks
+	// (NoticeTaskPost) the agent has not been handed yet, oldest first, the
+	// last MaxPosts of them: the person has them, and the next message the
+	// agent is given carries them in its note (PostsNote, Event.PostsSeen).
+	Posts []Post `json:"posts,omitempty"`
 
 	// Usage and CostUSD add up every turn that reported them.
 	Usage   Usage   `json:"usage"`
@@ -110,6 +115,9 @@ type Message struct {
 	// it was journaled, empty when none had: its place in the journal's
 	// order, which goes to the adapter with it (Outgoing.AfterTurn).
 	AfterTurn string `json:"-"`
+	// PostsSeen is the event's: the newest quiet update of a recurring task
+	// the message's note hands the agent (Projection.Posts).
+	PostsSeen int64 `json:"-"`
 	// InTurn is a queued user message the agent holds inside its running
 	// turn already (a message.state queued with Via ViaTurn): it can no
 	// longer be withdrawn.
@@ -220,14 +228,25 @@ func (p *Projection) Apply(ev Event) {
 	case TypeTurnStarted:
 		p.Turn = &Turn{ID: ev.TurnID, MessageID: ev.MessageID, Account: ev.Account, StartedAt: ev.At}
 		p.onAccount(ev.Account)
+		p.postsHanded(p.messages[ev.MessageID])
 	case TypeTurnEnded:
 		p.endTurn(ev)
 	case TypeMessage:
 		p.message(ev)
+	case TypeNotice:
+		if ev.Code == NoticeTaskPost {
+			p.Posts = append(p.Posts, Post{Seq: ev.Seq, At: ev.At, Text: ev.Text, Sender: ev.Sender})
+			if over := len(p.Posts) - MaxPosts; over > 0 {
+				p.Posts = append([]Post(nil), p.Posts[over:]...)
+			}
+		}
 	case TypeMessageState:
 		if m := p.messages[ev.MessageID]; m != nil {
 			m.State = ev.State
 			m.InTurn = ev.State == MessageQueued && ev.Via == ViaTurn
+			if m.State == MessageDelivered || m.InTurn {
+				p.postsHanded(m)
+			}
 		}
 	case TypePart:
 		p.part(ev)
@@ -388,18 +407,39 @@ func (p *Projection) message(ev Event) {
 		// the parts that are already under it.
 		m.Role, m.State, m.Text, m.Attachments = ev.Role, ev.State, ev.Text, ev.Attachments
 		m.AnswerTo, m.Model, m.Note, m.NoteAfter, m.Sender = ev.AnswerTo, ev.Model, ev.Note, ev.NoteAfter, ev.Sender
+		if ev.PostsSeen > 0 {
+			m.PostsSeen = ev.PostsSeen
+		}
 		return
 	}
 	m := &Message{
 		ID: ev.MessageID, Role: ev.Role, State: ev.State, ClientID: ev.ClientID, Text: ev.Text,
 		Attachments: ev.Attachments, AnswerTo: ev.AnswerTo, Note: ev.Note, NoteAfter: ev.NoteAfter, Sender: ev.Sender, TurnID: ev.TurnID,
-		Model: ev.Model, At: ev.At,
+		Model: ev.Model, At: ev.At, PostsSeen: ev.PostsSeen,
 	}
 	if m.Role == RoleUser && p.LastTurn != nil {
 		m.AfterTurn = p.LastTurn.ID
 	}
 	p.messages[m.ID] = m
 	p.Messages = append(p.Messages, m)
+}
+
+// postsHanded lets go of the quiet updates a message's note carried, once
+// the agent has the message: it is delivered, held inside the running turn,
+// or the turn it starts has begun. Until then they stay owed, so that a
+// message taken back before the agent took it up loses none - the next
+// message carries them again.
+func (p *Projection) postsHanded(m *Message) {
+	if m == nil || m.PostsSeen == 0 || len(p.Posts) == 0 {
+		return
+	}
+	kept := p.Posts[:0:0]
+	for _, post := range p.Posts {
+		if post.Seq > m.PostsSeen {
+			kept = append(kept, post)
+		}
+	}
+	p.Posts = kept
 }
 
 // messageFor is the message a part belongs to, made up as an assistant
