@@ -120,8 +120,10 @@ func taskTools(models []TaskModel) []Def {
 		"update of a run does. \"" + OnUpdateNotify + "\": it goes straight to the person - shown in this chat and sent as a " +
 		"notification - without waking you; you read it with the next message you get. Take it when the person only " +
 		"wants to be told (\"tell me when X is out\", \"watch this page\"): most tasks. \"" + OnUpdateWake + "\": every " +
-		"update arrives as a message that starts a turn of yours - take it when you have to do something once it " +
-		"happens (\"when it is out, switch the config to it\") or the person wants your own word on each update. A turn " +
+		"update arrives as a message that starts a turn of yours - take it when the update needs you: work that " +
+		"builds on this conversation or on this chat's repository and its credentials (\"when the build is green, go " +
+		"on with step 2 and push\"), a question to the person, or the person wants your own word on each update. What " +
+		"a run can do by itself (fetch, check, write files in its folder), put into its instructions instead. A turn " +
 		"of yours costs far more than a notification: wake only when there is something for you to do."}
 	return []Def{
 		{
@@ -263,7 +265,8 @@ func TaskGuidance(prefix string) string {
 		"happens, looked at every morning - hand it to Socrates with " + prefix + CreateTask + ": it runs in the " +
 		"background, survives restarts and posts what it finds into this chat. Say with on_update what an update " +
 		"does: \"" + OnUpdateNotify + "\" tells the person directly, without waking you (they only want to be told: most " +
-		"tasks), \"" + OnUpdateWake + "\" starts a turn of yours (you have to do something once it happens). Pick its model from the " +
+		"tasks), \"" + OnUpdateWake + "\" starts a turn of yours (the update needs you: work here once it happens, or your " +
+		"own word on it). Pick its model from the " +
 		"list the tool gives: the one the person names, else the one that suits the job best. When the person says how " +
 		"long (\"for two weeks\", \"until Friday\"), pass that as its end (ends); else it ends after " + fmt.Sprint(DefaultEndsDays) + " days. Do not keep a turn " +
 		"going with sleeps or loops, and do not use a scheduler of your own (CronCreate, ScheduleWakeup, /loop) for it. " +

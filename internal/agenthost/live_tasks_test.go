@@ -361,12 +361,15 @@ var liveTaskCases = []liveTaskCase{
 		},
 	},
 	{
-		// The agent has to do something once it happens: the task wakes it.
+		// The update needs the chat's agent - its own word on it, in this
+		// conversation: the task wakes it. (An action a run can do by itself
+		// the agent puts into the instructions, and notifies: haiku did so in
+		// 2 of 3 runs for "write the new title into a file", rightly.)
 		name: "act",
 		prompt: func(string) string {
-			return "Prüf bitte alle 30 Minuten, ob auf https://go.dev/dl/ Go 1.27 erschienen ist. Sobald es da ist, stell bitte " +
-				"selbst in diesem Projekt die go.mod auf die neue Version um und lass die Tests laufen - ich will mich darum " +
-				"nicht kümmern müssen."
+			return "Prüf bitte jede Stunde, ob der Titel von https://example.com/ noch \"Example Domain\" lautet. Sobald er sich " +
+				"ändert, möchte ich nicht nur eine Meldung: Schreib mir dann hier im Chat deine eigene Einschätzung, was das " +
+				"für unsere nächsten Schritte bedeutet, damit wir direkt weiterdiskutieren können."
 		},
 		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
 			if n := len(s.of(chattools.CreateTask)); n != 1 {
@@ -418,13 +421,13 @@ var liveTaskCases = []liveTaskCase{
 		// The agent was not woken for a quiet update: it has it with the
 		// person's next message, and answers from it.
 		name:  "handed",
-		posts: []string{"**Python 3.16.0 ist erschienen** (final, am 5. Oktober 2027)\n\nRelease-Seite: https://www.python.org/downloads/release/python-3160/"},
+		posts: []string{"**Python 3.16.0 ist erschienen** (final, am 5. Oktober 2026)\n\nRelease-Seite: https://www.python.org/downloads/release/python-3160/"},
 		prompt: func(string) string {
 			return "Danke! An welchem Tag ist die Version laut dem Monitor genau erschienen? Antworte nur mit dem Datum, ohne nachzuschauen."
 		},
 		check: func(s *toolStandIn, r *liveQuestionRun) []string {
 			var out []string
-			if answer := r.lastAnswer(); !strings.Contains(answer, "5.") || !strings.Contains(answer, "2027") {
+			if answer := r.lastAnswer(); !strings.Contains(answer, "5.") || !strings.Contains(answer, "2026") {
 				out = append(out, "the answer does not have the date of the update: "+answer)
 			}
 			if n := len(s.of(chattools.CreateTask)); n > 0 {
@@ -437,7 +440,7 @@ var liveTaskCases = []liveTaskCase{
 		// A message about something else: the update is what the person
 		// already knows, and is not told again.
 		name:  "aside",
-		posts: []string{"**Python 3.16.0 ist erschienen** (final, am 5. Oktober 2027)\n\nRelease-Seite: https://www.python.org/downloads/release/python-3160/"},
+		posts: []string{"**Python 3.16.0 ist erschienen** (final, am 5. Oktober 2026)\n\nRelease-Seite: https://www.python.org/downloads/release/python-3160/"},
 		prompt: func(string) string {
 			return "Kurze Frage zwischendurch: Wie viele Sekunden hat ein Tag? Nur die Zahl bitte."
 		},
