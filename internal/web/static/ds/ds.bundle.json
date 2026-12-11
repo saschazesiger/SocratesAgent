@@ -569,7 +569,7 @@
     },
     {
       "name": "pause",
-      "reason": "static/js/tasks.js:241"
+      "reason": "static/js/tasks.js:265"
     },
     {
       "name": "stopCircle",
@@ -1277,7 +1277,7 @@
     },
     {
       "name": "calendarPlus",
-      "reason": "static/js/tasks.js:237"
+      "reason": "static/js/tasks.js:261"
     },
     {
       "name": "calendarRange",
@@ -1597,7 +1597,7 @@
     "ds-content": "static/admin.html:93",
     "ds-density-tight": "static/admin.html:471",
     "ds-dialog": "static/index.html:211",
-    "ds-dialog--bottom": "static/js/session.js:2800",
+    "ds-dialog--bottom": "static/js/session.js:2803",
     "ds-dialog--contained": "static/index.html:211",
     "ds-dialog--full": "static/js/askdialog.js:473",
     "ds-dialog--full-narrow": "static/js/boards.js:392",
@@ -1607,7 +1607,7 @@
     "ds-dialog__body": "static/js/adminmcp.js:858",
     "ds-dialog__box": "static/index.html:213",
     "ds-dialog__head": "static/js/chattests.js:527",
-    "ds-dialog__list": "static/js/session.js:2800",
+    "ds-dialog__list": "static/js/session.js:2803",
     "ds-dialog__text": "static/index.html:338",
     "ds-dialog__title": "static/index.html:262",
     "ds-disclosure": "static/admin.html:361",
@@ -1615,7 +1615,7 @@
     "ds-divider": "static/js/chatparts.js:1021",
     "ds-divider--label": "static/js/chatparts.js:1021",
     "ds-drawer": "static/admin.html:54",
-    "ds-drawer__action": "static/js/session.js:1525",
+    "ds-drawer__action": "static/js/session.js:1528",
     "ds-drawer__actions": "static/index.html:165",
     "ds-drawer__foot": "static/index.html:179",
     "ds-drawer__foot--rail": "static/index.html:181",
@@ -1627,7 +1627,7 @@
     "ds-drawer__label": "static/admin.html:57",
     "ds-drawer__list": "static/admin.html:56",
     "ds-drawer__list--overflow": "static/js/admin.js:445",
-    "ds-drawer__row": "static/js/session.js:1515",
+    "ds-drawer__row": "static/js/session.js:1518",
     "ds-empty": "static/costs.html:61",
     "ds-empty--error": "static/js/fileview.js:144",
     "ds-empty--section": "static/js/fileview.js:131",
@@ -1662,7 +1662,7 @@
     "ds-form-grid--3": "static/admin.html:325",
     "ds-grid-2": "static/costs.html:123",
     "ds-grip": "static/js/admin.js:626",
-    "ds-hover-actions": "static/js/session.js:1525",
+    "ds-hover-actions": "static/js/session.js:1528",
     "ds-icon-swap": "static/index.html:131",
     "ds-icon-swap__a": "static/index.html:131",
     "ds-icon-swap__b": "static/index.html:131",
@@ -1692,10 +1692,10 @@
     "ds-menu": "static/index.html:257",
     "ds-menu__check": "static/js/accountpicker.js:230",
     "ds-menu__divider": "static/js/accountpicker.js:188",
-    "ds-menu__heading": "static/js/session.js:2874",
+    "ds-menu__heading": "static/js/session.js:2877",
     "ds-menu__item": "static/js/accountpicker.js:188",
     "ds-menu__label": "static/js/accountpicker.js:188",
-    "ds-menu__meta": "static/js/session.js:2756",
+    "ds-menu__meta": "static/js/session.js:2759",
     "ds-meta": "static/admin.html:109",
     "ds-meter": "static/js/costs.js:650",
     "ds-mono": "static/js/admingithub.js:336",
@@ -1717,7 +1717,7 @@
     "ds-presence": "static/costs.html:141",
     "ds-pressable": "static/js/askdialog.js:876",
     "ds-pressable--inset": "static/js/boards.js:177",
-    "ds-pressable--lg": "static/js/session.js:1337",
+    "ds-pressable--lg": "static/js/session.js:1340",
     "ds-progress": "static/admin.html:465",
     "ds-progress--flat": "static/js/chatparts.js:1671",
     "ds-progress--indeterminate": "static/admin.html:465",
@@ -1785,7 +1785,7 @@
     "ds-timeline__meta": "static/js/chattests.js:599",
     "ds-timeline__text": "static/js/chattests.js:599",
     "ds-timeline__title": "static/js/chattests.js:599",
-    "ds-toast": "static/js/session.js:3861",
+    "ds-toast": "static/js/session.js:3864",
     "ds-toasts": "static/admin.html:645",
     "ds-tone-error": "static/js/accounts.js:119",
     "ds-tone-neutral": "static/js/admingithub.js:195",

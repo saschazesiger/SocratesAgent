@@ -609,6 +609,23 @@
   overflow: visible;
 }
 
+/* The notes' earlier versions, folded under them. */
+.so-task__versions > summary {
+  --ds-pressable-radius: var(--ds-radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ds-space-2);
+  min-height: var(--so-chat-row-height);
+  color: var(--ds-text-2);
+  font: var(--ds-font-label);
+  list-style: none;
+}
+
+.so-task__versions > summary::-webkit-details-marker {
+  display: none;
+}
+
 .so-task__said {
   display: -webkit-box;
   overflow: hidden;

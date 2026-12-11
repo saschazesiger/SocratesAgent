@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/saschazesiger/SocratesAgent/internal/agent"
 	"github.com/saschazesiger/SocratesAgent/internal/agent/chattools"
@@ -970,5 +972,104 @@ func TestATaskWithoutOnUpdateWakesAndThePersonMayQuietIt(t *testing.T) {
 	c.do(t, c.client, "PATCH", "/api/tasks/"+tasks[0].ID, `{"title":"Plainer"}`)
 	if again, _ := c.srv.store.GetTask(tasks[0].ID); !again.Quiet || again.Title != "Plainer" {
 		t.Fatalf("after another change: %+v", again)
+	}
+}
+
+// A task's notes (tasknotes.go): what a run leaves in NOTES.md is kept as a
+// version of that run's and is in the next run's first message; the person
+// corrects them through the dialog's form, the chat's agent through its
+// tool, each kept as a version of its own; the list tells the agent what
+// they say.
+func TestATasksNotesGoFromRunToRunAndThePersonMayCorrectThem(t *testing.T) {
+	c, parent := newTaskEnv(t)
+	task := c.makeTask(t, parent, "Python watch", "Check whether Python 3.16 is out.")
+	c.srv.tasks.pass(context.Background())
+	task = c.runEnded(t, task.ID)
+	notes := filepath.Join(task.Workdir, chattools.NotesFile)
+	// What the first run wrote down (the scripted agent writes no files).
+	written := "## Last seen\n- 3.16.0b2, python.org, 2026-12-11\n## Reported\n- nothing yet\n"
+	if err := os.WriteFile(notes, []byte(written), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !c.srv.keepNotesVersion(&task, "run-1") || c.srv.keepNotesVersion(&task, "run-1") {
+		t.Fatal("a version is kept once, and only when the notes changed")
+	}
+	// The second run starts from them.
+	c.srv.tasks.setNow(func() time.Time { return time.Now().Add(7 * time.Hour) })
+	c.srv.tasks.pass(context.Background())
+	started, _ := c.srv.store.GetTask(task.ID)
+	runEvs := c.waitJournal(t, started.Run.Chat, 15*time.Second, "the second run", turnsEnded(1))
+	prompt := ""
+	for _, ev := range runEvs {
+		if ev.Type == agent.TypeMessage && ev.Role == agent.RoleUser && prompt == "" {
+			prompt = ev.Text
+		}
+	}
+	for _, want := range []string{"## The task's notes (NOTES.md)", "last changed by run 1", "<notes>\n## Last seen\n- 3.16.0b2",
+		`"## Reported"`, "Keep them under 4000 characters"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("the second run's message lacks %q:\n%s", want, prompt)
+		}
+	}
+	task = c.runEnded(t, task.ID)
+
+	// The person corrects them in the task's form.
+	res, body := c.do(t, c.client, "PATCH", "/api/tasks/"+task.ID, `{"notes":"## Reported\n- 3.16.0b2 (the person knows it)"}`)
+	view, _ := body["task"].(map[string]any)
+	if res.StatusCode != http.StatusOK || !strings.Contains(fmt.Sprint(view["notes"]), "the person knows it") {
+		t.Fatalf("the person's correction: %d %v", res.StatusCode, body)
+	}
+	versions, _ := view["notes_versions"].([]any)
+	if len(versions) != 2 || versions[0].(map[string]any)["by"] != "the person" || versions[1].(map[string]any)["by"] != "run 1" {
+		t.Fatalf("the versions: %v", versions)
+	}
+	if raw, _ := os.ReadFile(notes); string(raw) != "## Reported\n- 3.16.0b2 (the person knows it)\n" {
+		t.Fatalf("the file: %q", raw)
+	}
+	// The chat's agent sees them, and may replace them.
+	ep, _ := c.srv.chatToolsEndpoint(parent)
+	if res := ep.Call(context.Background(), chattools.ListTasks, nil); res.Error || !strings.Contains(res.Text, "Notes (NOTES.md): ## Reported - 3.16.0b2 (the person knows it)") {
+		t.Fatalf("list_recurring_tasks: %+v", res)
+	}
+	if res := ep.Call(context.Background(), chattools.ChangeTask, json.RawMessage(`{"task":"`+task.ID+`","notes":""}`)); res.Error {
+		t.Fatalf("the agent clears the notes: %+v", res)
+	}
+	if raw, _ := os.ReadFile(notes); len(raw) != 0 {
+		t.Fatalf("the file after the agent cleared it: %q", raw)
+	}
+	again, _ := c.srv.store.GetTask(task.ID)
+	if all := c.srv.taskNotesVersions(&again); len(all) != 3 || all[0].By != "the chat's agent" || all[0].Text != "" {
+		t.Fatalf("the versions after the agent's change: %+v", all)
+	}
+	// Too long is refused, and the versions are bounded.
+	long := strings.Repeat("x", taskNotesWriteMax+1)
+	if res, _ := c.do(t, c.client, "PATCH", "/api/tasks/"+task.ID, `{"notes":"`+long+`"}`); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("notes too long: %d", res.StatusCode)
+	}
+	for i := 0; i < taskNotesVersions+3; i++ {
+		c.do(t, c.client, "PATCH", "/api/tasks/"+task.ID, fmt.Sprintf(`{"notes":"v%d"}`, i))
+	}
+	if n := len(c.srv.taskNotesVersions(&again)); n != taskNotesVersions {
+		t.Fatalf("%d versions kept", n)
+	}
+}
+
+// A run's first message carries the notes cut to what it may hold, and
+// says so.
+func TestNotesForARunAreBounded(t *testing.T) {
+	if got, cut := notesForRun("  short  "); got != "short" || cut {
+		t.Fatalf("short notes: %q %v", got, cut)
+	}
+	long := strings.Repeat("ä", chattools.MaxNotesInPrompt+10)
+	got, cut := notesForRun(long)
+	if !cut || utf8.RuneCountInString(got) != chattools.MaxNotesInPrompt+2 {
+		t.Fatalf("long notes: %d runes, cut %v", utf8.RuneCountInString(got), cut)
+	}
+	prompt := chattools.RunPrompt(chattools.RunBrief{Task: "t", Title: "x", N: 2, Ran: true, Notes: got, NotesCut: true})
+	if !strings.Contains(prompt, "were cut here: shorten them this run") {
+		t.Fatalf("the prompt does not say they were cut")
+	}
+	if p := chattools.RunPrompt(chattools.RunBrief{Task: "t", Title: "x", N: 1}); !strings.Contains(p, "None yet: you start them") {
+		t.Fatalf("no notes yet: %s", p)
 	}
 }

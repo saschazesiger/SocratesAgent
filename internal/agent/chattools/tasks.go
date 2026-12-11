@@ -159,15 +159,15 @@ func taskTools(models []TaskModel) []Def {
 			Name:  ListTasks,
 			Title: "List this chat's recurring tasks",
 			Description: "Lists the recurring tasks this chat made: their id, state, interval, when the next run is due, " +
-				"and what their last runs did and posted.",
+				"what their last runs did and posted, and their notes (what the runs keep for the next one).",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
 			Name:  ChangeTask,
 			Title: "Change a recurring task",
 			Description: "Changes one of this chat's recurring tasks: its title, description (instructions), interval, model, " +
-				"effort or end, what its updates do (on_update), or pauses or resumes it. Only what you pass changes. A run " +
-				"going on keeps what it started with.",
+				"effort or end, what its updates do (on_update), its notes, or pauses or resumes it. Only what you pass " +
+				"changes. A run going on keeps what it started with.",
 			Schema: map[string]any{"type": "object", "properties": map[string]any{
 				"task":         task,
 				"title":        map[string]any{"type": "string", "description": "The new title."},
@@ -178,7 +178,10 @@ func taskTools(models []TaskModel) []Def {
 				"effort":    effort,
 				"ends":      map[string]any{"type": "string", "description": "A new end, as create_recurring_task takes it (a span from now or a date). A task that ended on its end date runs again with a new one: only when the person wants it to go on."},
 				"on_update": onUpdate,
-				"paused":    map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
+				"notes": map[string]any{"type": "string", "description": "The task's notes (" + NotesFile + "), complete: they " +
+					"replace what its runs wrote down, and the next run starts from them. For a correction the person asks for " +
+					"(\"it already told me about 3.13.1\", \"forget the beta\"); \"\" clears them."},
+				"paused": map[string]any{"type": "boolean", "description": "true pauses the task, false resumes it (its next run starts at once)."},
 			}, "required": []string{"task"}},
 		},
 		{
@@ -306,6 +309,12 @@ type RunBrief struct {
 	// Quiet says the task's updates go straight to the person
 	// (OnUpdateNotify), not through the agent of the chat that made it.
 	Quiet bool
+	// Notes is the task's NOTES.md as the run starts (NotesFile), cut to
+	// MaxNotesInPrompt; NotesCut says it was longer, NotesBy who changed it
+	// last ("run 3", "the person"), "" for notes nobody wrote yet.
+	Notes    string
+	NotesCut bool
+	NotesBy  string
 	// Ran says a run went before; Posts are the updates posted so far and
 	// Runs the last runs, each a line, oldest first.
 	Ran   bool
@@ -345,10 +354,22 @@ func RunPrompt(r RunBrief) string {
 			b.WriteString("- " + line + "\n")
 		}
 	}
+	b.WriteString("\n## The task's notes (" + NotesFile + ")\n\n")
+	if strings.TrimSpace(r.Notes) == "" {
+		b.WriteString("None yet: you start them (below).\n")
+	} else {
+		b.WriteString("What the runs before you wrote down for you")
+		if r.NotesBy != "" {
+			b.WriteString(", last changed by " + r.NotesBy)
+		}
+		b.WriteString(". The person may have corrected them: what they say goes before your own guess.\n\n")
+		b.WriteString("<notes>\n" + strings.TrimSpace(r.Notes) + "\n</notes>\n")
+		if r.NotesCut {
+			fmt.Fprintf(&b, "\nThey are longer than %d characters and were cut here: shorten them this run.\n", MaxNotesInPrompt)
+		}
+	}
 	fmt.Fprintf(&b, "\n## How to do it\n\n"+
-		"- This folder (%s) stays from run to run, and nothing else does. Read NOTES.md in it first if it is there. "+
-		"Before you end, write into it, briefly, what the next run needs to know: what you checked, what you found, "+
-		"versions and dates.\n"+
+		"- This folder (%s) stays from run to run, and nothing else does. "+NotesGuide+"\n"+
 		"- News goes out only through the tool %s: call it with the news itself. Post only what the instructions ask "+
 		"to be told and what is new since the updates above. When "+
 		"nothing is, call no tool of the task at all: no \"nothing changed\" update.\n%[6]s"+
@@ -363,6 +384,28 @@ func RunPrompt(r RunBrief) string {
 		r.Workdir, PostUpdate, FinishTask, NothingNew, r.Next, postStyle(r.Quiet))
 	return b.String()
 }
+
+// NotesFile is a task's notes, in its folder: what one run leaves for the
+// next, which the person reads and edits in the task's dialog. MaxNotes is
+// how long they should be, MaxNotesInPrompt how much of them a run's first
+// message carries.
+const (
+	NotesFile        = "NOTES.md"
+	MaxNotes         = 4000
+	MaxNotesInPrompt = 8000
+)
+
+// NotesGuide is how a run keeps the task's notes: the state now, not a log,
+// in four sections, each fact with its date and source, and bounded - what
+// Cursor's MEMORIES.md, Devin's notes and Letta's memory blocks have in
+// common (TASKS.md, "Notes").
+var NotesGuide = "Its " + NotesFile + " are the task's notes, shown above: the next run starts from them, and the " +
+	"person reads and may edit them. Before you end, rewrite them (edit the file) so that they say how things stand " +
+	"now - not a log of runs - in these sections: \"## Watching\" (what is checked, where, how), \"## Last seen\" " +
+	"(the values, versions, IDs and dates the next run compares against, each with where and when you saw it), " +
+	"\"## Reported\" (what the person was already told, so that it is never posted twice) and \"## Open\" (what is " +
+	"unclear or to try next time). Delete what is no longer true. Keep them under " + fmt.Sprint(MaxNotes) +
+	" characters. Do not write secrets into them."
 
 // postStyle is how a run writes an update, by who reads it: the person
 // themselves (a quiet task), or the agent of the chat that made the task.

@@ -81,6 +81,7 @@ function body(task, now) {
   return html`<div class="so-task">
     <dl class="ds-facts">${facts.map(([label, value]) => html`<div><dt>${label}</dt><dd class="so-break">${value}</dd></div>`)}</dl>
     <section class="so-task__group"><h3 class="ds-card__subtitle">Description</h3><div class="so-md so-task__text">${markdown(task.instructions || '')}</div></section>
+    ${notesHtml(task)}
     ${posts.length ? html`<section class="so-task__group"><h3 class="ds-card__subtitle">Last updates</h3><ul class="so-jobs">${posts.map((post) => html`<li class="so-job" data-ds-key="${'post:' + post.at}"><span class="so-job__icon" aria-hidden="true">${raw(icon('chat', 18))}</span><span class="so-job__main"><span class="so-job__summary">${day(post.at) + ' · run ' + post.run}</span><div class="so-md so-task__text">${markdown(post.text)}</div></span></li>`)}</ul></section>` : ''}
     <section class="so-task__group"><h3 class="ds-card__subtitle">Runs</h3>${
       runs.length
@@ -88,6 +89,23 @@ function body(task, now) {
         : html`<p class="ds-meta">No run yet.</p>`
     }</section>
   </div>`;
+}
+
+// notesHtml is the task's notes (the server's tasknotes.go): what its runs
+// keep for the next one, who changed them last, and the versions kept
+// before, folded under them, each with who left it.
+function notesHtml(task) {
+  const versions = task.notes_versions || [];
+  const last = versions[0];
+  const about = last ? 'Changed by ' + last.by + ', ' + day(last.at) : '';
+  const earlier = versions.slice(1);
+  return html`<section class="so-task__group so-task__notes"><h3 class="ds-card__subtitle">Notes</h3>${
+    task.notes && task.notes.trim()
+      ? html`${about ? html`<p class="ds-meta">${about}</p>` : ''}<div class="so-md so-task__text">${markdown(task.notes)}</div>`
+      : html`<p class="ds-meta">None yet. Every run reads them first and writes down what the next one needs to know: what it watches, what it last saw, what was already reported, what is open.</p>`
+  }${
+    earlier.length ? html`<details class="ds-collapsible so-task__versions"><summary class="ds-pressable so-task__versions-head"><span>${'Earlier versions (' + earlier.length + ')'}</span>${raw(icon('chevronDown', 20, 'ds-chevron'))}</summary><ul class="so-jobs">${earlier.map((v) => html`<li class="so-job" data-ds-key="${'notes:' + v.at}"><span class="so-job__main"><span class="so-job__summary">${day(v.at) + ' · ' + v.by}</span><div class="so-md so-task__text">${v.text.trim() ? markdown(v.text) : html`<p class="ds-meta">Empty</p>`}</div></span></li>`)}</ul></details>` : ''
+  }</section>`;
 }
 
 // What an update of a task does (the server's store.Task.Quiet): it goes
@@ -117,6 +135,8 @@ function editForm(task) {
   const title = el('input', { class: 'ds-input', id: 'taskTitle', type: 'text', value: task.title, autocomplete: 'off', maxlength: 80 });
   const description = el('textarea', { class: 'ds-input so-task__description', id: 'taskDescription', rows: 8, spellcheck: 'true' });
   description.value = task.instructions || '';
+  const notes = el('textarea', { class: 'ds-input so-task__description', id: 'taskNotes', rows: 6, spellcheck: 'true' });
+  notes.value = task.notes || '';
   const every = el('input', {
     class: 'ds-input', id: 'taskEvery', type: 'text', value: everyText(task.every_s), autocomplete: 'off', spellcheck: 'false',
   });
@@ -154,6 +174,7 @@ function editForm(task) {
   const node = el('div', { class: 'so-task so-task--edit' },
     field('Title', title),
     field('Description', description, 'What every run does, complete on its own: a run knows nothing of the chat.'),
+    field('Notes', notes, 'What the runs keep for the next one. Correct them here - “it already told me about 3.13.1” - and the next run starts from that. Empty clears them.'),
     field('How often', every, 'A number and a unit: 30m, 6h, 1d, 1h30m. At least 5 minutes, at most 30 days.'),
     field('Ends on', ends, expired ? 'It ended on its end date: a new day runs it again.' : 'It stops by itself at the end of this day, at most a year ahead.'),
     updatesField,
@@ -165,6 +186,9 @@ function editForm(task) {
     value: () => ({
       title: title.value, instructions: description.value, every: every.value, model: pick.model, effort: pick.effort,
       quiet: pick.updates === 'notify',
+      // Only notes that changed are sent: a run may have rewritten them
+      // while the form was open.
+      ...(notes.value !== (task.notes || '') ? { notes: notes.value } : {}),
       // Only a day that changed is sent, as the end of that day here: the
       // server's clock may be in another time zone.
       ends: ends.value && ends.value !== (expired ? '' : isoDay(task.ends_at)) ? endOfDay(ends.value) : '',

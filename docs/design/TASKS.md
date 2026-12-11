@@ -11,7 +11,7 @@ reusing as much as there is, and reliable for a long time.
 | Who makes a task | The agent of any chat, with its tool `create_recurring_task` (title, instructions, interval, first run, model). The chat is the task's **parent**: its updates go there, it lists and manages its tasks, and a task goes when its chat is deleted |
 | What a run is | An **ordinary chat** of its own (a session row of kind chat): the same agent host, harness, account choice, MCP servers (the parent's choices), journal, automatic retry, automatic switch at a limit and Stop as any other chat. Its options say `{"task": {"id", "run"}}`; it is filed **background** (no push, the other chats do not see it) and no list shows it |
 | How a run learns its job | Its first message (`chattools.RunPrompt`), sent by Socrates: the instructions, the updates posted so far, the last five runs (how they ended, what they said last), its folder, and how a run goes about it |
-| Memory between runs | A folder per task (`<workspace>/task-<date>-<id>`), every run's working directory, kept from run to run: a run reads and writes `NOTES.md` there. The parent chat's repository is not a run's (a run has no worktree) |
+| Memory between runs | A folder per task (`<workspace>/task-<date>-<id>`), every run's working directory, kept from run to run, and in it the task's **notes**, `NOTES.md` (2026-12-11, "Notes" below): in every run's first message, kept in four sections, bounded, versioned, and read and corrected by the person and the chat's agent. The parent chat's repository is not a run's (a run has no worktree) |
 | What a run may do | Two tools of its own, and no other chat tool: `post_task_update` (a message into the parent chat) and `finish_recurring_task` (the task is done, with a last update). It is told not to ask the person: nobody answers there. Its instructions are its run (`RunGuidance`) and its task list only, without how to ask, the pages folder or how to link a file, which only a person reading a chat needs (`agent.RunOfTask`; ~1,900 tokens less in every run, all of them written to a fresh cache). Claude Code and OpenCode only: Codex keeps its full instructions, because without them gpt-5.4-nano ended or posted to a task with nothing new in 3 of 3 live runs (2026-12-01) |
 | How an update arrives | By what the task's `on_update` says (2026-12-11, next section). **wake**: as a message into the parent chat from the task (`agent.Sender` with `task` and `run`), with a note to its agent: not from your person; tell them what they need to know, do what they asked for once this happened. It wakes the parent's agent, which may act on it (the person's "when it is out, do X"); the parent's turn end is the push. **notify** (a quiet task): straight to the person, as the task's line in the chat and a push, without a turn of the parent's agent |
 | Where it is stored | A JSON document per task in the kv table (`task:<id>`, `store.Task`), like a board: no schema version raised, so a rollback to an older build loses nothing it knew; in every backup |
@@ -72,6 +72,28 @@ the person wants to hear of.
 | A host of an older build | does not know `OpPost`. The server sends it the send a post replaces (`agenthost.ForProto`), so the update wakes its agent as before; the ack says which it was, and only a post is told to the person by the server - the other is told by its turn's end |
 | "Update", not "Finished" | A turn of the parent's agent that an update started (a wake task) ends as **Update · ** and the first line of its answer, in the push, on the page and on Home (`chatfeed.go` `turnNews`, `updateTurn`, `chatBrief.Update`, the digest's `update`). Every one is news: the push and the page's notifier tell it also in a chat that was unread already (`push.go` `observe`, `notify.js` `completed`), which no other turn's end is. A verdict that says no more than complete leaves those words; one that asks something of the person (work left, a question, stuck) replaces them |
 
+## Notes (2026-12-11)
+
+The owner asked on 2026-12-11 for notes per task that its runs write, update and delete, so that a later run
+starts from the latest context. Runs had a `NOTES.md` already, which they were told to read and write; nothing
+else knew of it. What other products do (researched 2026-12-11): ChatGPT Tasks and `/loop` go on in one
+conversation, which grows until it is cut (ChatGPT moves to a new chat at its length limit); Perplexity starts
+every run from nothing; Cursor's automations (`MEMORIES.md`, shown and edited in its UI), Devin's notes (which
+keep what was already reported, so that only changes are told) and Claude Projects' `MEMORY.md` keep a file the
+agent writes and the person sees; Letta keeps labelled memory blocks with a size limit each; GitHub Copilot's
+memory keeps facts with their source and lets go of unused ones. Socrates keeps the file, and adds what those do
+around it (`internal/server/tasknotes.go`, `chattools.NotesGuide`):
+
+| Topic | Decision |
+|---|---|
+| Where | `NOTES.md` in the task's folder: a run edits it with the tools it edits any file with, on every agent, so no tool of its own is needed |
+| In the run's first message | The notes as they are, between `<notes>` tags, with who changed them last ("run 3", "the person") and that the person's corrections go first; at most 8,000 characters, with a word that they were cut and are to be shortened. A run no longer has to think of reading them |
+| What goes in | Four sections, the state now and not a log: **Watching** (what is checked, where, how), **Last seen** (the values, versions, IDs and dates the next run compares against, each with where and when it was seen), **Reported** (what the person was told, so that nothing is posted twice) and **Open**. What is no longer true is deleted; under 4,000 characters; no secrets |
+| Versions | After every run the server keeps a copy of the notes in `.notes/` when they differ from the last copy, named by who left them, the last 10. A change by the person or the agent is kept the same way, the run's version before it first |
+| The person | The task's dialog shows them under the description, with who changed them last and the earlier versions folded under them; **Edit** has a field for them (`PATCH /api/tasks/{id}` `notes`, at most 20,000 characters, empty clears them). For a correction: "it already told me about 3.13.1" |
+| The chat's agent | `list_recurring_tasks` says what they say (the first 800 characters); `change_recurring_task` `notes` replaces them, for a correction the person asks for |
+| Not done | No size cut when a run writes them (it is told the bound, and the next run's message is cut); no diff between versions in the dialog - each is shown whole |
+
 ## The task clock (`internal/server/tasks.go`)
 
 A loop like the chats' clock (DESIGN.md §L.4): a pass at start, then one at least every 10 s, and at once
@@ -127,7 +149,7 @@ ScheduleWakeup, /loop), which die with the CLI.
 |---|---|---|
 | `create_recurring_task` | a chat | `title`, `instructions` (the description), `every`, `model` (from the list the tool gives), `ends` (the person's span, else "30d"; the server takes it left out as 30 days), `on_update` ("notify" or "wake"; left out it is wake, and the answer says so), `effort`?, `first_run_in`? (the harness is the chat's) |
 | `list_recurring_tasks` | a chat | its tasks: state, interval, next run, last run and update, instructions |
-| `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `effort`, `ends`, `on_update`, `paused` |
+| `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `effort`, `ends`, `on_update`, `notes`, `paused` |
 | `stop_recurring_task` | a chat | `task`, `reason`?: for good; a run going on is stopped |
 | `post_task_update` | a run | `text`: into the parent chat, to its agent or straight to the person (`on_update`) |
 | `finish_recurring_task` | a run | `reason`, `update`?: the task is done, the parent is told. A run's first call ends nothing and asks whether the whole job is really done; its second ends the task. The news that ends the task goes in `update`, not first through `post_task_update`: finishing always tells the parent, and a post before it would wake the parent's agent twice |
@@ -141,11 +163,13 @@ ScheduleWakeup, /loop), which die with the CLI.
   comes next; opened, a row each alike - what it is about, how often and when, how it stands - soonest first.
   A task's row opens the task, with how often, its runs and updates and the day it ends. A task that ended
   stays there for three days.
-- **The task, opened** (`js/tasks.js`): its facts (how it stands, how often, model and effort, runs and
-  updates, the day it ends, the reason it ended or paused, its folder), its description, its last updates and
+- **The task, opened** (`js/tasks.js`): its facts (how it stands, how often, model and effort, what its updates
+  do, runs and updates, the day it ends, the reason it ended or paused, its folder), its description, its notes
+  with their earlier versions, its last updates and
   its runs - a run whose chat is still there opens it - with **Edit**, **Run now**, **Pause** / **Resume**,
   **Stop** and **Delete** (the task, the chats of its runs and its folder), and **Extend** for a task that
-  reached its end date. **Edit** turns it into fields: the title, the description, how often, the day it ends,
+  reached its end date. **Edit** turns it into fields: the title, the description, the notes, how often, the day it ends, what its
+  updates do,
   the model (the new-chat sheet's picker, the agent's models) and its effort.
 - **An update** is a quiet line from the task (`chatparts.js` `taskCard`), not a card: "Update from" the
   task by its title (it opens the task) and the run with a link to its chat, and under it the text as
@@ -162,8 +186,8 @@ moves the store's revision, so every page gets it with the next list.
 
 ```
 GET    /api/tasks?chat=<id>        {"tasks": [taskView…]}
-GET    /api/tasks/{id}             {"task": taskView}   with its instructions, posts and runs
-PATCH  /api/tasks/{id}             {"task"}   any of title, instructions, every, model, effort, ends, quiet
+GET    /api/tasks/{id}             {"task": taskView}   with its instructions, posts, runs, notes and their versions
+PATCH  /api/tasks/{id}             {"task"}   any of title, instructions, every, model, effort, ends, quiet, notes
                                                         (ends runs a task that expired again);
                                                         400 for one it does not take, 409 for a task that ended
 POST   /api/tasks/{id}/run|pause|resume|stop            {"task"}; 409 for a task that ended,
@@ -201,7 +225,12 @@ DELETE /api/tasks/{id}             204
   repeat it when asked something else (`aside`). On Claude Code with haiku, after the tool's words on when to
   wake were made exact (an action a run can do itself goes into its instructions): all of them, `notify` and
   `act` 3 of 3 each. Before that, haiku chose notify for "write the new title into a file once it changes"
-  in 2 of 3 runs, putting the writing into the run's instructions - which is right. Results of
+  in 2 of 3 runs, putting the writing into the run's instructions - which is right. Codex on gpt-5.4-nano chose
+  wake for that case in 3 of 9 runs even with the words that a promise to act or answer later is wake (all
+  other cases 2 of 2, `quiet` 1 of 2 as before); OpenCode on deepseek-v4-flash passed every case, 2 of 2. A wrong
+  notify costs the agent's word on the update, never the update. The notes (`notes`: a run whose notes say the
+  news was reported posts nothing and keeps the four sections; `quiet` now also checks that a first run starts
+  them) passed 2 of 2 on haiku. Results of
   2026-11-30, on the smallest models:
 
   | Agent, model | Last round | What the rounds before taught |

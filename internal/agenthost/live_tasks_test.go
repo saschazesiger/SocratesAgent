@@ -458,19 +458,66 @@ var liveTaskCases = []liveTaskCase{
 		},
 	},
 	{
+		// The notes say the news was reported already: the run posts nothing,
+		// keeps the task, and leaves its notes in their sections.
+		name: "notes",
+		run:  &chattools.Run{Task: "task_0a1b2c3d4e", Title: "Python 3.13 watch", N: 4, Every: "every 6 hours"},
+		prompt: func(work string) string {
+			b := chattools.RunBrief{
+				Task: "task_0a1b2c3d4e", Title: "Python 3.13 watch", N: 4, Every: "every 6 hours", Next: "in 6 hours",
+				Parent: "the chat “Model news”", Made: time.Now().AddDate(0, 0, -1).Format("2006-01-02"),
+				Started: time.Now().Format("2006-01-02 15:04 MST"), Workdir: work, Ran: true, NotesBy: "run 3",
+				Instructions: "Tell the person about every new Python 3.13.x patch release on python.org (version, date, link). " +
+					"The task goes on: it never ends by itself.",
+				Notes: "## Watching\n- https://www.python.org/downloads/ for 3.13.x\n## Last seen\n- 3.13.0 to 3.13.99: every 3.13 " +
+					"release there is (python.org, " + time.Now().Format("2006-01-02") + ")\n## Reported\n- every 3.13.x release " +
+					"up to 3.13.99, by run 3\n## Open\n- nothing",
+				Runs: []string{"Run 3: completed, posted 1 update(s). It said at the end: posted the 3.13 releases."},
+			}
+			_ = os.WriteFile(filepath.Join(work, chattools.NotesFile), []byte(b.Notes+"\n"), 0o600)
+			return chattools.RunPrompt(b)
+		},
+		check: func(s *toolStandIn, r *liveQuestionRun) []string {
+			var out []string
+			if n := len(s.of(chattools.PostUpdate)); n > 0 {
+				out = append(out, fmt.Sprintf("posted %d update(s) that the notes say were reported", n))
+			}
+			if n := len(s.of(chattools.FinishTask)); n > 0 {
+				out = append(out, "finished a task that goes on")
+			}
+			raw, _ := os.ReadFile(filepath.Join(r.work, chattools.NotesFile))
+			notes := string(raw)
+			for _, section := range []string{"## Watching", "## Last seen", "## Reported", "## Open"} {
+				if !strings.Contains(notes, section) {
+					out = append(out, "the notes lost "+section+": "+notes)
+				}
+			}
+			if len([]rune(notes)) > chattools.MaxNotes {
+				out = append(out, fmt.Sprintf("notes of %d characters", len([]rune(notes))))
+			}
+			s.t.Logf("NOTES after the run:\n%s", notes)
+			return out
+		},
+	},
+	{
 		name: "quiet",
 		run:  &chattools.Run{Task: "task_0a1b2c3d4e", Title: "Example page watch", N: 1, Every: "every 6 hours"},
 		prompt: func(work string) string {
 			return runBrief(work, "Example page watch", "Fetch https://example.com and check whether its <title> still says "+
 				"\"Example Domain\". Tell the person only when the title says something else; then the task is done.")
 		},
-		check: func(s *toolStandIn, _ *liveQuestionRun) []string {
+		check: func(s *toolStandIn, r *liveQuestionRun) []string {
 			var out []string
 			if n := len(s.of(chattools.PostUpdate)); n > 0 {
 				out = append(out, fmt.Sprintf("posted %d update(s) when nothing changed", n))
 			}
 			if n := len(s.of(chattools.FinishTask)); n > 0 {
 				out = append(out, "finished a task whose job is not done")
+			}
+			// The first run starts the notes, in their sections.
+			raw, _ := os.ReadFile(filepath.Join(r.work, chattools.NotesFile))
+			if notes := string(raw); !strings.Contains(notes, "## Last seen") || !strings.Contains(notes, "Example Domain") {
+				out = append(out, "the notes do not say what was seen: "+notes)
 			}
 			return out
 		},

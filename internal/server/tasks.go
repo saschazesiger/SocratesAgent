@@ -615,6 +615,10 @@ func (tc *taskClock) endRun(ctx context.Context, taskID, chatID, outcome, summar
 		return
 	}
 	log.Printf("tasks: %s: run in chat %s ended: %s %s", taskID, chatID, outcome, failure)
+	// What the run left in the task's notes is kept as a version of its own.
+	if n := lastRunN(&t); n > 0 {
+		srv.keepNotesVersion(&t, "run-"+strconv.Itoa(n))
+	}
 	if row, err := srv.store.GetSession(chatID); err == nil {
 		if row.Status != store.StatusDone {
 			if err := srv.store.SetSessionStatus(chatID, store.StatusDone); err != nil {
@@ -731,7 +735,9 @@ func (s *Server) runPrompt(t *store.Task) string {
 		Parent: parent, Made: time.UnixMilli(t.CreatedAt).Format("2006-01-02"),
 		Started:      time.UnixMilli(t.Run.StartedAt).Format("2006-01-02 15:04 MST"),
 		Instructions: t.Instructions, Workdir: t.Workdir, Ran: len(t.History) > 0, Ends: endWords(t.EndsAt), Quiet: t.Quiet,
+		NotesBy: s.notesBy(t),
 	}
+	b.Notes, b.NotesCut = notesForRun(s.taskNotes(t))
 	for _, post := range t.Posts {
 		b.Posts = append(b.Posts, fmt.Sprintf("%s, run %d: %s", time.UnixMilli(post.At).Format("2006-01-02 15:04"), post.Run,
 			flat(cutRunes(post.Text, 1500))))
@@ -936,19 +942,20 @@ func newTaskID() string {
 
 // taskArgs is the arguments of the task tools.
 type taskArgs struct {
-	Task         string `json:"task"`
-	Title        string `json:"title"`
-	Instructions string `json:"instructions"`
-	Every        string `json:"every"`
-	FirstRunIn   string `json:"first_run_in"`
-	Model        string `json:"model"`
-	Effort       string `json:"effort"`
-	Ends         string `json:"ends"`
-	OnUpdate     string `json:"on_update"`
-	Paused       *bool  `json:"paused"`
-	Reason       string `json:"reason"`
-	Text         string `json:"text"`
-	Update       string `json:"update"`
+	Task         string  `json:"task"`
+	Title        string  `json:"title"`
+	Instructions string  `json:"instructions"`
+	Every        string  `json:"every"`
+	FirstRunIn   string  `json:"first_run_in"`
+	Model        string  `json:"model"`
+	Effort       string  `json:"effort"`
+	Ends         string  `json:"ends"`
+	OnUpdate     string  `json:"on_update"`
+	Notes        *string `json:"notes"`
+	Paused       *bool   `json:"paused"`
+	Reason       string  `json:"reason"`
+	Text         string  `json:"text"`
+	Update       string  `json:"update"`
 }
 
 // taskTool answers a call of one of the task tools; ok is false for a tool
@@ -1200,6 +1207,9 @@ func (s *Server) listTasks(row *store.Session) chattools.Response {
 			fmt.Fprintf(&b, ". Last update (%s): %s", time.UnixMilli(post.At).Format("2006-01-02 15:04"), flat(cutRunes(post.Text, 300)))
 		}
 		b.WriteString("\n  Instructions: " + flat(cutRunes(t.Instructions, 500)))
+		if notes := strings.TrimSpace(s.taskNotes(&t)); notes != "" {
+			b.WriteString("\n  Notes (" + chattools.NotesFile + "): " + flat(cutRunes(notes, 800)))
+		}
 	}
 	if n == 0 {
 		return chattools.Response{Text: "This chat has no recurring tasks."}
@@ -1255,7 +1265,7 @@ func (s *Server) changeTask(row *store.Session, a taskArgs) chattools.Response {
 			"what failed, or leave it to the person (they resume it in the chat).")
 	}
 	edit := taskEdit{Title: a.Title, Instructions: a.Instructions, Every: a.Every, Model: a.Model,
-		Effort: a.Effort, Ends: a.Ends, Paused: a.Paused}
+		Effort: a.Effort, Ends: a.Ends, Paused: a.Paused, Notes: a.Notes, notesBy: "agent"}
 	if strings.TrimSpace(a.OnUpdate) != "" {
 		quiet, err := quietOf(a.OnUpdate, current.Quiet)
 		if err != nil {
@@ -1285,6 +1295,10 @@ type taskEdit struct {
 	// Quiet is whether the task's updates go to the person alone
 	// (store.Task.Quiet); nil leaves it.
 	Quiet *bool `json:"quiet"`
+	// Notes replaces the task's notes (tasknotes.go), "" clears them; nil
+	// leaves them. notesBy is who wrote them: "person" or "agent".
+	Notes   *string `json:"notes"`
+	notesBy string
 }
 
 // errEdit is a change refused for what it asks, in words for whoever asked.
@@ -1382,6 +1396,15 @@ func (s *Server) editTask(id string, e taskEdit, pausedBy string) (store.Task, e
 	})
 	if err != nil {
 		return t, err
+	}
+	if e.Notes != nil {
+		by := e.notesBy
+		if by == "" {
+			by = "person"
+		}
+		if err := s.writeTaskNotes(&t, *e.Notes, by); err != nil {
+			return t, err
+		}
 	}
 	s.tasks.poke()
 	s.events.poke()
@@ -1887,6 +1910,10 @@ type taskView struct {
 	Workdir      string           `json:"workdir,omitempty"`
 	History      []runView        `json:"history,omitempty"`
 	Posts        []store.TaskPost `json:"posts,omitempty"`
+	// Notes is the task's notes now, and NotesVersions the kept versions,
+	// newest first (tasknotes.go).
+	Notes         string         `json:"notes,omitempty"`
+	NotesVersions []notesVersion `json:"notes_versions,omitempty"`
 }
 
 // runView is a run as the page sees it: Open says its chat is still there.
@@ -1914,6 +1941,7 @@ func (s *Server) viewTask(t *store.Task, full bool, chats map[string]bool) taskV
 	}
 	if full {
 		v.Instructions, v.Workdir, v.Posts = t.Instructions, t.Workdir, t.Posts
+		v.Notes, v.NotesVersions = s.taskNotes(t), s.taskNotesVersions(t)
 		for i := len(t.History) - 1; i >= 0; i-- {
 			v.History = append(v.History, *run(t.History[i]))
 		}
