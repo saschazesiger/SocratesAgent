@@ -1131,7 +1131,9 @@ func updatesWords(quiet, unsaid bool) string {
 	switch {
 	case quiet:
 		return "Its updates go straight to the person, as a notification and into this chat, without waking you (on_update " +
-			chattools.OnUpdateNotify + "): you read them with the next message you get"
+			chattools.OnUpdateNotify + "): you read them with the next message you get. If you told the person you would do " +
+			"or say something once it happens, make it " + chattools.OnUpdateWake + " now with " + chattools.ChangeTask +
+			", or you will not be woken to do it"
 	case unsaid:
 		return "Every update starts a turn of yours (on_update " + chattools.OnUpdateWake + ", as none was given): if the " +
 			"person only wants to be told, make it " + chattools.OnUpdateNotify + " now with " + chattools.ChangeTask

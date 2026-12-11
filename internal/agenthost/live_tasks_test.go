@@ -95,7 +95,8 @@ func (s *toolStandIn) serve(t *testing.T, sock string) {
 			switch args["on_update"] {
 			case chattools.OnUpdateNotify:
 				updates = "Its updates go straight to the person, as a notification and into this chat, without waking you " +
-					"(on_update notify): you read them with the next message you get"
+					"(on_update notify): you read them with the next message you get. If you told the person you would do " +
+					"or say something once it happens, make it wake now with change_recurring_task, or you will not be woken to do it"
 			case chattools.OnUpdateWake:
 				updates = "Every update arrives here as a message and starts a turn of yours (on_update wake)"
 			}

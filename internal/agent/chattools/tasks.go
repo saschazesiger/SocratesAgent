@@ -122,7 +122,8 @@ func taskTools(models []TaskModel) []Def {
 		"wants to be told (\"tell me when X is out\", \"watch this page\"): most tasks. \"" + OnUpdateWake + "\": every " +
 		"update arrives as a message that starts a turn of yours - take it when the update needs you: work that " +
 		"builds on this conversation or on this chat's repository and its credentials (\"when the build is green, go " +
-		"on with step 2 and push\"), a question to the person, or the person wants your own word on each update. What " +
+		"on with step 2 and push\"), a question to the person, or the person wants your own word on each update. If you tell the person you will " +
+		"do or say something once it happens, that is \"" + OnUpdateWake + "\": with \"" + OnUpdateNotify + "\" you are never woken to do it. What " +
 		"a run can do by itself (fetch, check, write files in its folder), put into its instructions instead. A turn " +
 		"of yours costs far more than a notification: wake only when there is something for you to do."}
 	return []Def{
