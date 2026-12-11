@@ -52,6 +52,7 @@ const STOPPED_STATES = new Set(['needs_resume', 'exited', 'failed']);
 const CARDS = [
   { key: 'running', label: 'Running', glyph: 'activity', none: 'Nothing is working' },
   { key: 'tasks', label: 'Background tasks', glyph: 'background', none: 'No background work' },
+  { key: 'recurring', label: 'Recurring', glyph: RECURRING_ICON, none: 'No recurring task runs' },
   { key: 'finished', label: 'Finished', glyph: 'checkCircle', none: 'Nothing unread' },
   { key: 'ready', label: 'Ready', glyph: 'compose', none: 'Nothing is idle' },
   { key: 'review', label: 'Review pending', glyph: 'review', none: 'Nothing to review' },
@@ -153,16 +154,47 @@ export function cardsOf(ctx, session) {
   if (!act) return cards;
   if (act.state === 'waiting') cards.push(background ? 'ready' : 'questions');
   else if (act.state === 'busy') cards.push('running');
-  else if (act.state === 'tasks') cards.push('tasks');
+  else if (act.state === 'tasks') {
+    // Work of the agent's own behind a finished turn; a chat whose
+    // recurring task runs on is Recurring with it.
+    cards.push('tasks');
+    if (recurringRest(ctx, session)) cards.push('recurring');
+  }
   // A turn whose verdict is still being read is over, with something about
   // it still going on, as background work is - and it is counted there until
   // the verdict is in.
   else if (act.state === 'idle' && ctx.checking && ctx.checking(session)) cards.push('tasks');
-  // A chat at rest whose subagents or recurring task work on has work in
-  // the background.
-  else if (act.state === 'idle') cards.push(unread ? 'finished' : restsOn(ctx, session, act) ? 'tasks' : 'ready');
-  else if (unread) cards.push('finished');
+  else if (act.state === 'idle') {
+    // A chat at rest whose recurring task runs on is Recurring, read or
+    // not; one whose subagents work on has work in the background.
+    const rest = restsOn(ctx, session, act);
+    if (unread) cards.push('finished');
+    if (rest === 'recurring') cards.push('recurring');
+    else if (!unread) cards.push(rest ? 'tasks' : 'ready');
+  } else if (unread) cards.push('finished');
   return cards;
+}
+
+/**
+ * recurringRest says whether a chat is at rest while its recurring task
+ * runs on: what the sidebar keeps on its Recurring shelf and Home counts
+ * under Recurring. Its agent runs, its turn is over - work of the agent's
+ * own in the background (a shell, a subagent) is no turn - and nothing
+ * about it waits on the person: no question, no verdict being read, no
+ * limit, a verdict that asks nothing (none, or complete). Read or not: an
+ * update nobody has read stays where the task is. A chat filed done is
+ * Done. An activity not known yet counts as rest, which a chat with a task
+ * mostly is, so a page that loads does not move its rows a moment later.
+ */
+export function recurringRest(ctx, session) {
+  if (!recurringOf(session) || !LIVE_STATES.has(session.state)) return false;
+  if (ctx.statusOf(session) === 'done') return false;
+  const act = ctx.activityOf(session);
+  if (act && (act.state === 'busy' || act.state === 'waiting')) return false;
+  if (ctx.checking && ctx.checking(session)) return false;
+  if (limitOf(ctx.digestOf ? ctx.digestOf(session.id) : null)) return false;
+  const kind = outcomeMark(ctx.outcomeOf ? ctx.outcomeOf(session) : null);
+  return !kind || kind === 'complete';
 }
 
 // restsOn is what a chat at rest stands for while work it handed over goes
@@ -206,7 +238,7 @@ function urgencyOf(ctx, session, cards) {
   if (cards.includes('done')) return URGENCY.done;
   if (cards.includes('questions')) return URGENCY.questions;
   if (cards.includes('finished') || cards.includes('review') || waitsOnYou(ctx, session)) return URGENCY.needs;
-  if (cards.includes('running') || cards.includes('tasks')) return URGENCY.running;
+  if (cards.includes('running') || cards.includes('tasks') || cards.includes('recurring')) return URGENCY.running;
   if (cards.includes('unstarted')) return URGENCY.unstarted;
   if (cards.includes('stopped')) return URGENCY.stopped;
   return URGENCY.ready;
@@ -785,22 +817,26 @@ export function mountHome(ctx) {
   // ordinary.
   function stateWords(session, cards, act, now) {
     const words = ctx.words;
+    // What nobody has read: an update of a recurring task, which goes on,
+    // or a turn that finished.
+    const digest = ctx.digestOf ? ctx.digestOf(session.id) : null;
+    const news = digest && digest.update ? 'Update' : 'Finished';
     // Filed done while a subagent of its works on: both.
     if (cards.includes('done')) return restShown(session, cards, act, false) ? 'Done · ' + restLine(restsOn(ctx, session, act), session, now) : 'Done';
     let said = '';
     if (cards.includes('stopped')) {
       // Not running, and what it finished before it stopped is unread.
       said = words.state[session.state] || '';
-      if (cards.includes('finished')) said = said ? said + ' · Finished' : 'Finished';
+      if (cards.includes('finished')) said = said ? said + ' · ' + news : news;
     } else if (cards.includes('questions')) said = words.activity.waiting;
     else if (cards.includes('running')) said = words.activity.busy;
     else if (restShown(session, cards, act, false)) {
-      said = (cards.includes('finished') ? 'Finished · ' : '') + restLine(restsOn(ctx, session, act), session, now);
+      said = (cards.includes('finished') ? news + ' · ' : '') + restLine(restsOn(ctx, session, act), session, now);
     } else if (cards.includes('tasks')) {
       // The sidebar's words for the same.
-      said = act && act.state === 'idle' ? (act.unread ? 'Finished · ' : '') + CHECKING_WORDS
+      said = act && act.state === 'idle' ? (act.unread ? news + ' · ' : '') + CHECKING_WORDS
         : words.activity.tasks;
-    } else if (cards.includes('finished')) said = 'Finished';
+    } else if (cards.includes('finished')) said = news;
     else if (cards.includes('ready')) said = words.activity.idle;
     else if (cards.includes('unstarted')) {
       const at = Number(session.start_at) || 0;
@@ -813,7 +849,7 @@ export function mountHome(ctx) {
       && (cards.includes('finished') || cards.includes('ready'))
       && !(outcome.kind === 'complete' && restShown(session, cards, act, false))) {
       const todos = Array.isArray(outcome.todos) ? outcome.todos.length : 0;
-      said = (cards.includes('finished') ? 'Finished · ' : '') + OUTCOME_WORDS[outcome.kind]
+      said = (cards.includes('finished') ? news + ' · ' : '') + OUTCOME_WORDS[outcome.kind]
         + (outcome.kind === 'partial' && todos ? ': ' + todos + ' open' : '');
     }
     if (cards.includes('review')) said = said ? said + ' · Review pending' : 'Review pending';

@@ -109,6 +109,12 @@ type Task struct {
 	EndReason string `json:"end_reason,omitempty"`
 	// EndRun is the run that finished the task (finish_recurring_task).
 	EndRun int `json:"end_run,omitempty"`
+	// Quiet says the task's updates go to the person alone: shown in the
+	// chat and pushed, without waking the chat's agent, which reads them
+	// with its next message (TASKS.md, quiet updates). False - also in a
+	// task of the builds before it - is an update that starts a turn of the
+	// chat's agent.
+	Quiet bool `json:"quiet,omitempty"`
 	// AutoPaused says Socrates paused it after failed runs, and AutoPauses
 	// counts how often it did.
 	AutoPaused bool `json:"auto_paused,omitempty"`

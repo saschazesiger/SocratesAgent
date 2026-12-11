@@ -1771,9 +1771,14 @@ type taskView struct {
 	EndsAt    int64  `json:"ends_at,omitempty"`
 	EndedAt   int64  `json:"ended_at,omitempty"`
 	EndReason string `json:"end_reason,omitempty"`
+	// Quiet is a task whose updates go to the person without waking the
+	// chat's agent (store.Task.Quiet).
+	Quiet bool `json:"quiet,omitempty"`
 	// Run is the run going on, Last the last that ended.
 	Run  *runView `json:"run,omitempty"`
 	Last *runView `json:"last,omitempty"`
+	// LastPost is the last update a run posted, its text cut to a line.
+	LastPost *store.TaskPost `json:"last_post,omitempty"`
 	// Instructions, History and Posts come with one task (GET
 	// /api/tasks/{id}), not with the lists.
 	Instructions string           `json:"instructions,omitempty"`
@@ -1792,13 +1797,18 @@ func (s *Server) viewTask(t *store.Task, full bool, chats map[string]bool) taskV
 	v := taskView{ID: t.ID, Chat: t.Chat, Title: t.Title, EveryS: t.EveryS, Every: everyWords(t.EveryS), Model: t.Model,
 		Effort: t.Effort, Harness: t.Harness,
 		State: t.State, CreatedAt: t.CreatedAt, NextRunAt: t.NextRunAt, Runs: t.Runs, Posted: t.Posted,
-		Failures: t.Failures, EndsAt: t.EndsAt, EndedAt: t.EndedAt, EndReason: t.EndReason}
+		Failures: t.Failures, EndsAt: t.EndsAt, EndedAt: t.EndedAt, EndReason: t.EndReason, Quiet: t.Quiet}
 	run := func(r store.TaskRun) *runView { return &runView{TaskRun: r, Open: chats[r.Chat]} }
 	if t.Run != nil {
 		v.Run = run(*t.Run)
 	}
 	if n := len(t.History); n > 0 {
 		v.Last = run(t.History[n-1])
+	}
+	if n := len(t.Posts); n > 0 {
+		last := t.Posts[n-1]
+		last.Text = firstLine(last.Text)
+		v.LastPost = &last
 	}
 	if full {
 		v.Instructions, v.Workdir, v.Posts = t.Instructions, t.Workdir, t.Posts

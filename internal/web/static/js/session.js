@@ -40,7 +40,7 @@ import {
 import { mountEvents } from './events.js';
 import { forgetDraft } from './composer.js';
 import * as mcpView from './mcpview.js';
-import { mountHome, questionQueue, connectionLine } from './home.js';
+import { mountHome, questionQueue, connectionLine, recurringRest } from './home.js';
 import {
   OUTCOME_WORDS, CHECKING_WORDS, outcomeCurrent, outcomeMark, outcomeLine, outcomeIconHtml, limitOf, limitLine,
 } from './outcome.js';
@@ -1123,17 +1123,23 @@ let glideList = false;
 
 // placeOf is the shelf a session is on, or '' for its folder's rows: what
 // is filed in the background or done by its status, else a chat nobody has
-// sent anything yet.
+// sent anything yet, else a chat at rest whose recurring task runs on
+// (home.js recurringRest). Recurring is nothing the person files: the chat
+// goes there by itself when its turn is over and comes back to the rows the
+// moment its agent works again or something of it waits on the person. A
+// chat filed for a review or as pending stays a row: what the person filed
+// goes first.
 function placeOf(session) {
   const status = statusOf(session);
   if (status === 'background' || status === 'done') return status;
-  return notStarted(session, activityOf(session)) ? 'unstarted' : '';
+  if (notStarted(session, activityOf(session))) return 'unstarted';
+  return status === 'in_progress' && recurringRest(homeCtx(), session) ? 'recurring' : '';
 }
 
 // folderHtml is one project: the shelf of chats not started yet at its top,
 // where what is about to be begun is found first, then its rows, then the
-// shelves of background and done sessions - all inside the same folder, so
-// that shutting it puts them away with everything else.
+// shelves of recurring, background and done sessions - all inside the same
+// folder, so that shutting it puts them away with everything else.
 function folderHtml(folder) {
   const shelf = (status) => {
     const filed = folder.shelves[status];
@@ -1169,11 +1175,13 @@ function cssId(id) { return String(id).replace(/\\/g, '\\\\').replace(/"/g, '\\"
 const FOLDERS_KEY = 'socrates.folders';
 const closedFolders = new Set();
 
-// The shelves inside each folder: chats not started yet, background and done
-// sessions below its rows. Not started is open, like a folder: a draft is
-// about to be work. The other two start shut - a service is meant to run
-// unseen, and what is done is finished - so for them the set records the
-// opposite: being in it means the person opened it. Done is shut again at
+// The shelves inside each folder: chats not started yet above its rows,
+// recurring, background and done sessions below them. Not started is open,
+// like a folder: a draft is about to be work. So is Recurring: a task that
+// reports is there to be seen, with when it runs next. Background and Done
+// start shut - a service is meant to run unseen, and what is done is
+// finished - so for them the set records the opposite: being in it means
+// the person opened it. Done is shut again at
 // every start of the page: an opened one is not written down, and so is the
 // Finished fold at the bottom of the list. A shelf's key
 // is its folder's and its status, joined by a character no path and no
@@ -1183,10 +1191,11 @@ function shelfOf(key) {
   const at = key.lastIndexOf('\u0000');
   return at < 0 ? '' : key.slice(at + 1);
 }
-const SHELF_WORDS = { unstarted: 'Not started', background: 'Background', done: 'Done' };
+const SHELF_WORDS = { unstarted: 'Not started', recurring: 'Recurring', background: 'Background', done: 'Done' };
 const FINISHED_TITLE = 'Finished: projects with nothing left to do, only done sessions';
 const SHELF_TITLES = {
   unstarted: 'Not started: chats nobody has sent anything yet',
+  recurring: 'Recurring: chats at rest whose recurring task runs on; back in the list when the agent works again',
   background: 'Background sessions: services left running on purpose, never deleted',
   done: 'Done sessions: their terminals are closed, and each is deleted a day after it was marked done',
 };
@@ -1496,11 +1505,19 @@ function rowHtml(session) {
   const badge = limit ? 'limited' : recurring ? 'recurring' : subagents ? 'subagents' : kind || (judging ? 'checking' : tasks ? 'tasks' : '');
   const badgeIcon = limit || kind || recurring || subagents ? outcomeIconHtml(badge, 16) : badge ? TASKS_SVG : '';
   const unread = !!act && !!act.unread && !attached;
+  // On the Recurring shelf a row says when its task runs next, by the clock
+  // as a chat that starts by itself does: a row is drawn when news comes,
+  // not by the minute.
+  const shelved = recurring && placeOf(session) === 'recurring' ? recurring : null;
+  const nextWords = shelved ? recurringLine(shelved) : '';
+  const nextShort = !shelved ? '' : shelved.running ? 'now' : shelved.next ? whenShort(shelved.next) : '';
 
   return html`<div class="so-row ds-drawer__row" data-ds-key="${'row:' + id}" data-id="${id}" data-status="${status}"${unread ? html` data-unread` : ''}><a class="ds-drawer__item so-row__open" href="${'#' + id}"${attached ? html` aria-current="page"` : ''}><span class="so-mark" data-tip="${word}"${ring ? html` data-ring="${ring}"` : ''}>${raw(agentMarkHtml(session.harness, 20))}${
     badge ? html`<span class="so-mark__badge" data-kind="${badge}" aria-hidden="true">${raw(badgeIcon)}</span>` : ''
   }</span><span class="so-row__text"><span class="so-row__label" data-tip="${session.title}"${state.titling.has(id) ? html` data-titling` : ''}>${session.title}</span></span>${
     startAt ? html`<span class="so-row__when" aria-label="${startWords}" data-tip="${startWords}">${raw(icon('clock', 16))}<span class="so-row__time">${whenShort(startAt)}</span></span>` : ''
+  }${
+    nextShort ? html`<span class="so-row__when" data-next-run aria-label="${nextWords}" data-tip="${nextWords}">${raw(icon('clock', 16))}<span class="so-row__time">${nextShort}</span></span>` : ''
   }${
     STATUS_GLYPH[status] ? html`<span class="so-row__status" data-status="${status}" role="img" aria-label="${said}" data-tip="${said}">${raw(icon(STATUS_GLYPH[status], 16))}</span>` : ''
   }</a>${

@@ -181,13 +181,13 @@ function nameRepos(groups) {
 
 /**
  * SHELVES are what takes a session out of its folder's list and onto a shelf
- * at the bottom of the same folder: a chat nobody has started yet, a service
- * left running on purpose, and work that is finished. They are still that
- * project's, so they stay in its folder - out of the way, not somewhere else.
- * Not started is drawn above the folder's rows, the other two below them, in
- * this order.
+ * of the same folder: a chat nobody has started yet, a chat at rest whose
+ * recurring task runs on, a service left running on purpose, and work that
+ * is finished. They are still that project's, so they stay in its folder -
+ * out of the way, not somewhere else. Not started is drawn above the
+ * folder's rows, the others below them, in this order.
  */
-export const SHELVES = ['unstarted', 'background', 'done'];
+export const SHELVES = ['unstarted', 'recurring', 'background', 'done'];
 
 /**
  * notStarted says whether a session is a chat nobody has sent anything yet:
@@ -238,8 +238,9 @@ export const FINISHED_LABEL = 'Finished';
 
 /**
  * isFinished says whether a folder has nothing left to do in it: no rows,
- * no chat about to be started, no service left running in the background
- * and no editor open - only done sessions, if anything. Such a project is
+ * no chat about to be started, no chat whose recurring task runs on, no
+ * service left running in the background and no editor open - only done
+ * sessions, if anything. Such a project is
  * history, and a list of ten of them is ten heads between the person and
  * the work, so the sidebar puts them away together, in one fold that is
  * shut. A done session is still a click away there, and the folder comes
@@ -247,7 +248,8 @@ export const FINISHED_LABEL = 'Finished';
  */
 export function isFinished(folder) {
   if (!folder) return false;
-  if (folder.sessions.length || folder.shelves.unstarted.length || folder.shelves.background.length) return false;
+  if (folder.sessions.length || folder.shelves.unstarted.length || folder.shelves.recurring.length
+    || folder.shelves.background.length) return false;
   const ide = folder.ide;
   return !(ide && (ide.state === 'running' || ide.state === 'starting'));
 }
@@ -301,12 +303,12 @@ export function foldersOf(sessions, shelfOf = shelfByStatus, names = null) {
     }
     delete folder.all;
     folder.sessions.sort((a, b) => momentOf(b) - momentOf(a));
-    folder.shelves.unstarted.sort((a, b) => momentOf(b) - momentOf(a));
+    for (const status of ['unstarted', 'recurring']) folder.shelves[status].sort((a, b) => momentOf(b) - momentOf(a));
     for (const status of ['background', 'done']) {
       folder.shelves[status].sort((a, b) => (Number(b.status_at) || 0) - (Number(a.status_at) || 0));
     }
     const work = [...folder.sessions, ...folder.shelves.unstarted];
-    const rest = [folder.ide, folder.shelves.background, folder.shelves.done].flat();
+    const rest = [folder.ide, folder.shelves.recurring, folder.shelves.background, folder.shelves.done].flat();
     folder.at = work.length ? Math.max(...work.map(momentOf)) : Math.max(0, ...rest.map(momentOf));
   }
   nameFolders(folders, names);
