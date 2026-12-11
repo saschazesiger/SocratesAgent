@@ -4869,6 +4869,9 @@ async function boot() {
   state.home = mountHome({
     host: dom.home,
     ...homeCtx(),
+    // After Run now, Pause or Resume in Home's list of recurring tasks:
+    // the list is read again without waiting for the stream to say so.
+    refresh: () => refreshSoon(),
     words: { state: STATE_WORDS, activity: ACTIVITY_WORDS },
     connection: streamConnection,
     serverNow: () => (state.events ? state.events.serverNow() : Date.now()),

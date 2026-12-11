@@ -108,15 +108,50 @@ export async function tasks() {
     ok(!!shelved && shelved.open && /^Recurring/.test(shelved.head) && /\d/.test(shelved.next),
       'at rest, the chat is on its folder’s Recurring shelf, open, with its next run on the row', JSON.stringify(shelved));
     await shot(page, 'tasks-shelf');
-    // Home counts it with the background work, with the same mark.
+    // Home's Recurring tile is the tasks of every chat: it counts this one,
+    // and with it chosen the list is the tasks, a row each, with what the
+    // person does to a task in the row. Background tasks no longer counts
+    // the chat.
     await page.evaluate(() => { location.hash = '#home'; });
     const tile = await page.waitForFunction(() => {
-      const all = [...document.querySelectorAll('#home *')].find((n) => n.children.length === 0 && n.textContent.trim() === 'Background tasks');
-      const box = all && all.closest('button, a, [role="button"], .ds-card');
-      const text = box ? box.innerText.replace(/\s+/g, ' ').trim() : '';
-      return /Background tasks 1 /.test(text) ? text : null;
+      const n = document.querySelector('#home .so-home__tile[data-card="recurring"]');
+      const other = document.querySelector('#home .so-home__tile[data-card="tasks"]');
+      const text = n ? n.innerText.replace(/\s+/g, ' ').trim() : '';
+      return n && n.dataset.value === '1' && /^Recurring 1 /.test(text) ? { text, background: other ? other.dataset.value : '' } : null;
+    }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => null);
+    ok(!!tile && /^Recurring 1 Qwen watch · next in/.test(tile.text) && tile.background === '0',
+      'Home’s Recurring tile counts the task and says when it runs next; Background tasks does not count its chat', JSON.stringify(tile));
+    await page.click('#home .so-home__tile[data-card="recurring"]');
+    const taskRow = await page.waitForFunction(() => {
+      const n = document.querySelector('#home .so-home__task');
+      if (!n) return null;
+      const run = n.querySelector('[data-action="task-run"]');
+      return {
+        text: n.innerText.replace(/\s+/g, ' ').trim(), state: n.dataset.state,
+        chip: (n.querySelector('.so-home__task-chip')?.innerText || '').trim(),
+        run: !!run && run.getAttribute('aria-disabled') !== 'true', pause: !!n.querySelector('[data-action="task-pause"]'),
+        cards: document.querySelectorAll('#home .so-home__card').length,
+      };
+    }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => null);
+    ok(!!taskRow && /Qwen watch/.test(taskRow.text) && /In Model news · Every 6 hours/.test(taskRow.text) && /Qwen 4 is out/.test(taskRow.text)
+      && /^Next in/.test(taskRow.chip) && taskRow.run && taskRow.pause && taskRow.cards === 0,
+      'its list is the tasks: the task, its chat, how often, its last update, when it runs next, Run now and Pause', JSON.stringify(taskRow));
+    await shot(page, 'tasks-overview');
+    // Pause and Resume from the row; Resume runs it at once.
+    await page.click('#home .so-home__task [data-action="task-pause"]');
+    const pausedRow = await page.waitForFunction(() => {
+      const n = document.querySelector('#home .so-home__task');
+      return n && n.dataset.state === 'paused' && n.querySelector('[data-action="task-resume"]')
+        ? (n.querySelector('.so-home__task-chip')?.innerText || '').trim() : null;
     }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
-    ok(/Background tasks 1 Model news/.test(tile), 'Home counts the chat with the background work', tile);
+    const [pausedNow] = await tasksOf(s, chat);
+    ok(/Paused/.test(pausedRow) && pausedNow.state === 'paused', 'Pause in the row pauses the task, and offers Resume', pausedRow + ' ' + pausedNow.state);
+    await page.click('#home .so-home__task [data-action="task-resume"]');
+    const resumedRow = await until(async () => {
+      const [t] = await tasksOf(s, chat);
+      return t && t.state === 'active' && t.runs >= 2 && !t.run ? t : null;
+    }, 40000);
+    ok(!!resumedRow, 'Resume in the row runs it again', JSON.stringify(resumedRow && { state: resumedRow.state, runs: resumedRow.runs }));
     await page.locator('#home button', { hasText: /^All$/ }).first().click();
     const homeCard = await page.waitForFunction((id) => {
       const n = document.querySelector(`.so-home__card[data-id="${id}"]`);
@@ -164,7 +199,7 @@ export async function tasks() {
     await page.click('#chat .so-footfold[data-kind="scheduled"] > summary');
     await page.waitForSelector('#chat .so-footfold[data-kind="scheduled"] [data-action="task"]', { timeout: 10000 });
     const row = await foldText(page);
-    ok(/1 scheduled job/.test(row) && /Qwen watch/.test(row) && /Every 6 hours/.test(row) && /1 run/.test(row) && /1 update/.test(row) && /Next in/.test(row),
+    ok(/1 scheduled job/.test(row) && /Qwen watch/.test(row) && /Every 6 hours/.test(row) && /2 runs/.test(row) && /2 updates/.test(row) && /Next in/.test(row),
       'opened, the scheduled jobs’ fold says how often it runs, its runs and updates, and when it runs next', row);
     await page.click('#chat .so-footfold[data-kind="scheduled"] [data-action="task"]');
     await page.waitForSelector('.so-task-dialog[open] .so-task', { timeout: 10000 });
@@ -216,7 +251,7 @@ export async function tasks() {
     await page.click('.so-task-dialog [data-task-act="resume"]');
     const second = await until(async () => {
       const t = await taskOf(s, task.id);
-      return t && t.runs >= 2 && !t.run ? t : null;
+      return t && t.runs >= 3 && !t.run ? t : null;
     }, 40000);
     ok(!!second && second.state === 'active', 'Resume runs it again at once', JSON.stringify(second && { runs: second.runs, state: second.state }));
 
@@ -227,10 +262,10 @@ export async function tasks() {
       const n = document.querySelector('#chat .ds-alert[data-ds-key="taskrun"]');
       return n ? n.innerText.replace(/\s+/g, ' ').trim() : null;
     }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
-    ok(/Run 2 of a recurring task, started by Socrates/.test(banner) && /“Model news”/.test(banner), 'a run opened from its task says what it is', banner);
+    ok(/Run 3 of a recurring task, started by Socrates/.test(banner) && /“Model news”/.test(banner), 'a run opened from its task says what it is', banner);
     const runLog = await page.waitForFunction(() => {
       const text = document.querySelector('#chat .so-chat__log')?.innerText || '';
-      return /Run 2 of “Qwen 4 watch” started/.test(text) ? text : null;
+      return /Run 3 of “Qwen 4 watch” started/.test(text) ? text : null;
     }, null, { timeout: 15000 }).then((h) => h.jsonValue(), () => logText(page));
     const start = await page.$eval('#chat .so-msg[data-from="socrates"][data-why="task"]', (n) => ({
       line: !!n.querySelector('.so-peer__head') && !n.querySelector('.ds-divider') && getComputedStyle(n.querySelector('.so-peer')).borderLeftStyle === 'solid',
@@ -238,7 +273,7 @@ export async function tasks() {
       toggle: !!n.querySelector('.ds-expandable__toggle:not([hidden])'),
       mine: !!document.querySelector('#chat .so-msg[data-role="user"]'),
     })).catch((e) => ({ error: String(e) }));
-    ok(/Run 2 of “Qwen 4 watch” started/.test(runLog) && start.line && start.state === 'closed' && start.toggle && !start.mine,
+    ok(/Run 3 of “Qwen 4 watch” started/.test(runLog) && start.line && start.state === 'closed' && start.toggle && !start.mine,
       'its instructions are a line of Socrates’, shut under it, not the person’s', JSON.stringify(start) + ' ' + runLog.slice(0, 200));
     await shot(page, 'tasks-run');
     await page.click('#chat .so-msg[data-why="task"] .ds-expandable__toggle');
