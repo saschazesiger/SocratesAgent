@@ -1508,19 +1508,21 @@ function rowHtml(session) {
   const badge = limit ? 'limited' : recurring ? 'recurring' : subagents ? 'subagents' : kind || (judging ? 'checking' : tasks ? 'tasks' : '');
   const badgeIcon = limit || kind || recurring || subagents ? outcomeIconHtml(badge, 16) : badge ? TASKS_SVG : '';
   const unread = !!act && !!act.unread && !attached;
-  // On the Recurring shelf a row says when its task runs next, by the clock
-  // as a chat that starts by itself does: a row is drawn when news comes,
-  // not by the minute.
-  const shelved = recurring && placeOf(session) === 'recurring' ? recurring : null;
-  const nextWords = shelved ? recurringLine(shelved) : '';
-  const nextShort = !shelved ? '' : shelved.running ? 'now' : shelved.next ? runShort(shelved.next) : '';
+  // The line under the name: on the Recurring shelf when the task runs
+  // next, with its date - a row is drawn when news comes, not by the minute,
+  // so it is a moment and not a countdown; on the Background shelf what the
+  // chat is at, as Socrates or the person wrote it (server subtitle.go).
+  const place = placeOf(session);
+  const shelved = recurring && place === 'recurring' ? recurring : null;
+  const sub = shelved ? nextRunLine(shelved) : status === 'background' ? (session.subtitle || '') : '';
+  const subTip = shelved ? recurringLine(shelved) : sub;
 
   return html`<div class="so-row ds-drawer__row" data-ds-key="${'row:' + id}" data-id="${id}" data-status="${status}"${unread ? html` data-unread` : ''}><a class="ds-drawer__item so-row__open" href="${'#' + id}"${attached ? html` aria-current="page"` : ''}><span class="so-mark" data-tip="${word}"${ring ? html` data-ring="${ring}"` : ''}>${raw(agentMarkHtml(session.harness, 20))}${
     badge ? html`<span class="so-mark__badge" data-kind="${badge}" aria-hidden="true">${raw(badgeIcon)}</span>` : ''
-  }</span><span class="so-row__text"><span class="so-row__label" data-tip="${session.title}"${state.titling.has(id) ? html` data-titling` : ''}>${session.title}</span></span>${
+  }</span><span class="so-row__text"><span class="so-row__label" data-tip="${session.title}"${state.titling.has(id) ? html` data-titling` : ''}>${session.title}</span>${
+    sub ? html`<span class="so-row__sub"${shelved ? html` data-next-run` : html` data-by="${session.subtitle_source || 'auto'}"`} data-tip="${subTip}">${sub}</span>` : ''
+  }</span>${
     startAt ? html`<span class="so-row__when" aria-label="${startWords}" data-tip="${startWords}">${raw(icon('clock', 16))}<span class="so-row__time">${whenShort(startAt)}</span></span>` : ''
-  }${
-    nextShort ? html`<span class="so-row__when" data-next-run aria-label="${nextWords}" data-tip="${nextWords}"><span class="so-row__time">${nextShort}</span></span>` : ''
   }${
     STATUS_GLYPH[status] ? html`<span class="so-row__status" data-status="${status}" role="img" aria-label="${said}" data-tip="${said}">${raw(icon(STATUS_GLYPH[status], 16))}</span>` : ''
   }</a>${
@@ -1541,18 +1543,24 @@ function whenShort(at, now = Date.now()) {
   return when.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + clock;
 }
 
-// runShort is when a recurring task runs next, for a row on the Recurring
-// shelf, as short as it can be said - the row's name needs the room, and
-// the mark on the row already says what the time is of: the time of day when
-// it is today, else the weekday, the date beyond the week. The row's tip
-// has it in words.
-function runShort(at, now = Date.now()) {
-  const when = new Date(at);
+// nextRunLine is when a chat's recurring task runs next, as the line under
+// its name on the Recurring shelf: the date and the time, with the weekday
+// within the week ahead - "Next run today, 14:30", "Next run Fri 12 Dec,
+// 09:00" - or that a run is going.
+function nextRunLine(r, now = Date.now()) {
+  if (r.running) return 'Running now';
+  if (!r.next) return '';
+  if (r.next <= now) return 'Next run starting';
+  const when = new Date(r.next);
   if (Number.isNaN(when.getTime())) return '';
-  if (when.toDateString() === new Date(now).toDateString()) return when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const days = (at - now) / 86400000;
-  if (days > -1 && days < 6) return when.toLocaleDateString([], { weekday: 'short' });
-  return when.toLocaleDateString([], { day: 'numeric', month: 'short' });
+  const clock = when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const today = new Date(now);
+  const tomorrow = new Date(now + 86400000);
+  let day;
+  if (when.toDateString() === today.toDateString()) day = 'today';
+  else if (when.toDateString() === tomorrow.toDateString()) day = 'tomorrow';
+  else day = when.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: when.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  return 'Next run ' + day + ', ' + clock;
 }
 
 // The technical detail of a session - what it runs, where it works, what it
@@ -2361,6 +2369,27 @@ async function pointFolder(session, opener) {
   }
 }
 
+// editSubtitle is "Edit subtitle": the person's own line under the name of
+// a chat on the Background shelf. It stands until the chat's state changes;
+// left empty, Socrates writes one.
+async function editSubtitle(session, opener) {
+  const line = await promptLine({
+    current: session.subtitle || '', opener, id: 'subtitle', heading: 'Edit the subtitle', action: 'Save', empty: true,
+    hint: 'Shown under the name in Background. When the chat starts or stops working, Socrates writes it again. Leave it empty to have Socrates write it now.',
+  });
+  if (line === null || (line === (session.subtitle || '') && session.subtitle_source === 'user')) return;
+  try {
+    const data = await api('/api/sessions/' + encodeURIComponent(session.id) + '/subtitle', {
+      method: 'PUT', body: { subtitle: line },
+    });
+    replaceSession(data.session);
+  } catch (err) { toast(errorMessage(err), 'error'); }
+}
+
+// subtitled is whether a session has a subtitle to edit: a chat filed
+// Background.
+function subtitled(session) { return isChat(session) && statusOf(session) === 'background'; }
+
 async function renameSession(session, opener) {
   const title = await promptTitle(session.title, opener, session);
   if (title === null || title === session.title) return;
@@ -2379,30 +2408,38 @@ async function renameSession(session, opener) {
 // ask for a name from what the session is about and put it in the field,
 // saving nothing: the person still decides with Rename.
 function promptTitle(current, opener, session) {
+  return promptLine({ current, opener, session, id: 'rename', heading: 'Rename this session', action: 'Rename' });
+}
+
+// promptLine is that dialog for one line of words: a name (promptTitle), or
+// a subtitle, which may be left empty (empty) and says what it is for
+// (hint).
+function promptLine({ current, opener, session = null, id, heading, action, empty = false, hint = '' }) {
   return new Promise((resolve) => {
     const input = el('input', {
-      class: 'ds-input', type: 'text', id: 'renameInput', value: current, autofocus: true,
-      'aria-labelledby': 'renameTitle', enterkeyhint: 'done',
+      class: 'ds-input', type: 'text', id: id + 'Input', value: current, autofocus: true,
+      'aria-labelledby': id + 'Title', enterkeyhint: 'done',
+      ...(hint ? { 'aria-describedby': id + 'Hint' } : {}),
     });
     const cancel = el('button', { class: 'ds-btn ds-btn--text', type: 'button', 'data-ds-close': true, text: 'Cancel' });
-    const accept = el('button', { class: 'ds-btn ds-btn--filled', type: 'button', text: 'Rename' });
+    const accept = el('button', { class: 'ds-btn ds-btn--filled', type: 'button', text: action });
     // One row: the field, its microphone and - with a session - the
     // sparkles, side by side (DS's field row), not a row inside a row.
     const row = dictated(input, input);
     if (session) row.append(suggestButton(session, input));
-    const dialog = el('dialog', { class: 'ds-dialog so-rename', 'aria-labelledby': 'renameTitle' },
+    const dialog = el('dialog', { class: 'ds-dialog so-rename', 'aria-labelledby': id + 'Title' },
       el('div', { class: 'ds-dialog__backdrop', 'data-ds-close': true }),
       el('div', { class: 'ds-dialog__box' },
-        el('h2', { class: 'ds-dialog__title', id: 'renameTitle', text: 'Rename this session' }),
+        el('h2', { class: 'ds-dialog__title', id: id + 'Title', text: heading }),
         // A name is a sentence somebody says about a session, so it is one of
         // the fields that can be spoken instead of typed - and with the
         // keyboard put away it is the only way this dialog can be answered.
-        el('div', { class: 'ds-field' }, row),
+        el('div', { class: 'ds-field' }, row, ...(hint ? [el('p', { class: 'ds-field__hint', id: id + 'Hint', text: hint })] : [])),
         el('div', { class: 'ds-dialog__actions' }, cancel, accept)));
     let answer = null;
     const was = opener && opener.isConnected ? opener : document.activeElement;
     const accepted = () => {
-      answer = input.value.trim() || current;
+      answer = input.value.trim() || (empty ? '' : current);
       hideOverlay(dialog);
     };
     accept.addEventListener('click', accepted);
@@ -2895,7 +2932,15 @@ async function openStatusMenu(anchor, id) {
   const menu = dom.sessionMenu;
   if (!session || !menu || session.harness === IDE) return;
   if (!(await menuReady(anchor, menu))) return;
-  showMenu(anchor, session.title, [statusGroupHtml(session)], 'Status');
+  // A row on the Background shelf has its subtitle to edit, and the
+  // sidebar is the one place it is shown.
+  const items = [];
+  if (subtitled(session)) {
+    menuActions.set('subtitle', () => editSubtitle(session, anchor));
+    menuInTap.add('subtitle');
+    items.push(menuItemHtml('subtitle', 'Edit subtitle', 'wrapText'), html`<div class="ds-menu__divider" role="separator"></div>`);
+  }
+  showMenu(anchor, session.title, [...items, statusGroupHtml(session)], 'Status');
 }
 
 // openSessionMenu is the top bar's ⋮ with a session on the stage: everything
@@ -2934,6 +2979,10 @@ async function openSessionMenu(anchor, id) {
   // iOS raises one for only inside the tap; from the action sheet's close,
   // a moment later, it got a focused field and no keyboard.
   menuInTap.add('rename');
+  if (subtitled(session)) {
+    add('subtitle', 'Edit subtitle', 'wrapText', () => editSubtitle(session, anchor));
+    menuInTap.add('subtitle');
+  }
   // A chat in a repository has its worktree, made again by the server when
   // it is gone: there is no folder to point it to.
   if (!editor && !session.repo && session.workdir_missing) add('folder', 'Point to folder', 'folder', () => pointFolder(session, anchor));

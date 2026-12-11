@@ -36,9 +36,11 @@ once only its recurring task runs on, and leaves by itself when its agent works 
 - **The sidebar** (`folders.js` `SHELVES`, `session.js` `placeOf`): a shelf "Recurring" in the chat's folder,
   under its rows and over Background and Done. It is open by default, unlike those two: a task that reports
   is there to be seen. Shut, its head counts its chats and says, as every shut folder does, that one is
-  unread or asks. A row there says when its task runs next, by the clock and as short as it can be said (the
-  time of day today, else the weekday, the date beyond the week, "now" while a run goes on; its tip has it
-  in words) - the same place a chat that starts by itself says when. An update nobody has read leaves
+  unread or asks. A row there says when its task runs next on a line under its name (`nextRunLine`,
+  2026-12-11): the day and the time - "Next run today, 14:30", "tomorrow", else the weekday and the date
+  ("Fri 12 Dec"), the year when it is not this one - or "Running now"; the line may take two lines, so the
+  date is read whole in a narrow drawer, and its tip says it in words ("next in 5 h"). It is the same line a
+  chat in Background has for its state ([SUBTITLES.md](SUBTITLES.md)). An update nobody has read leaves
   the chat on the shelf, in the label weight: the row moves only when a turn starts or ends, never because
   something was read. A folder with a chat on this shelf is not finished.
 - **Home** (`home.js`): a tile **Recurring** of its own, which a chat at rest with a task no longer shares

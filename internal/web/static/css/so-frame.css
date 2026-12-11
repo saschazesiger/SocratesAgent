@@ -557,6 +557,26 @@
   }
 }
 
+/* The line under the name: when a recurring task runs next, or what a chat
+   in Background is at. It may take two lines, so the date of a run or the
+   state of a job is read whole in a narrow drawer; a row with one keeps a
+   little air above and below, like a name of two lines on a phone. */
+.so-row__sub {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: var(--ds-font-meta);
+  color: var(--ds-text-3);
+}
+
+.so-row__open:has(.so-row__sub) {
+  padding-block: var(--ds-space-1);
+}
+
 /* News nobody has seen: the label weight and the full ink. The open row is
    never unread. */
 .so-row[data-unread] .so-row__label {

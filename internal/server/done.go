@@ -58,6 +58,7 @@ func (s *Server) park(ctx context.Context, id string) error {
 func (s *Server) deleteSession(ctx context.Context, id string) error {
 	// A title run writing into a row that is being removed is nothing good.
 	s.titles.forget(id)
+	s.subtitles.forget(id)
 	s.push.forget(id)
 	row, err := s.store.GetSession(id)
 	if err == nil && row.IsChat() {

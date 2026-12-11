@@ -7024,6 +7024,121 @@ async function sessiontitle() {
   }
 }
 
+// A chat filed into Background says where it stands, on a line under its
+// name that Socrates writes (server subtitle.go) and writes again each time
+// the chat starts or stops working. The person may write the line by hand
+// from the ⋮; theirs goes with the next change of state too.
+async function sessionsubtitle() {
+  // until polls fn until it answers something true, and answers that (or
+  // null at the deadline).
+  const until = async (fn, timeout) => {
+    const end = Date.now() + timeout;
+    for (;;) {
+      const got = await fn();
+      if (got || Date.now() > end) return got || null;
+      await wait(150);
+    }
+  };
+  let line = 'Waiting for the next message';
+  const stub = await openRouterStub({
+    answer: (json) => {
+      const prompt = String((json.messages || []).at(-1)?.content || '');
+      return prompt.includes('the one line shown under its title') ? line : 'Parser work';
+    },
+  });
+  const lines = () => stub.calls.filter((c) => String(c.path).includes('chat/completions')
+    && String((c.json?.messages || []).at(-1)?.content || '').includes('the one line shown under its title')).length;
+  const s = await start({ viewport: { width: 1280, height: 720 } });
+  try {
+    await setup(s.page, s.url);
+    await useDomRenderer(s);
+    await pointGateway(s, stub);
+    await signIn(s);
+    await open(s);
+    const id = await startChat(s.page, 'claude');
+    await awaitRow(s.page, id, (r) => !r.busy, 20000);
+    await keepBusy(s.page, 1000);
+    await awaitRow(s.page, id, (r) => r.busy, 10000);
+    await awaitRow(s.page, id, (r) => !r.busy, 20000);
+    const subOf = () => s.page.evaluate((chat) => {
+      const row = document.querySelector(`#sessionList .so-row[data-id="${chat}"]`);
+      const sub = row && row.querySelector('.so-row__text .so-row__sub');
+      const shelf = row && row.closest('.so-folder--shelf');
+      return { text: sub ? sub.textContent.trim() : '', by: sub ? sub.dataset.by || '' : '', shelf: shelf ? shelf.dataset.shelf : '' };
+    }, id);
+    await wait(1500);
+    const before = await subOf();
+    ok(!before.text && lines() === 0, 'a chat in progress has no line under its name', JSON.stringify(before) + ', ' + lines() + ' asked');
+
+    // Filed into Background: Socrates writes the line.
+    const filed = await s.context.request.post(s.url + '/api/sessions/' + id + '/file', { data: { status: 'background' } });
+    ok(filed.ok(), 'the chat is filed into Background', String(filed.status()));
+    const written = await until(async () => {
+      const at = await subOf();
+      return at.text === line ? at : null;
+    }, 20000);
+    ok(!!written && written.shelf === 'background' && written.by === 'auto',
+      'on the Background shelf, the line under its name says where it stands', JSON.stringify(written || await subOf()));
+
+    // Written by hand from the ⋮ of the header.
+    await sessionMenu(s.page, id);
+    await s.page.click(MENU + ' [data-action="subtitle"]');
+    await s.page.waitForSelector('#subtitleInput', { timeout: 5000 });
+    const hint = await s.page.$eval('#subtitleHint', (n) => n.textContent);
+    ok(/Socrates writes it again/.test(hint), 'the dialog says the line is written again once the state changes', hint);
+    await s.page.fill('#subtitleInput', 'Ask Anna about the keys');
+    await s.page.click('dialog.ds-dialog[open] .ds-dialog__actions .ds-btn--filled');
+    const mine = await until(async () => {
+      const at = await subOf();
+      return at.text === 'Ask Anna about the keys' ? at : null;
+    }, 10000);
+    ok(!!mine && mine.by === 'user', 'the person’s own line stands under the name', JSON.stringify(mine || await subOf()));
+    // The shelf starts shut: opened, the row shows its two lines.
+    await s.page.waitForSelector('dialog.ds-dialog[open]', { state: 'detached', timeout: 5000 }).catch(() => {});
+    const shelfHead = '#sessionList .so-folder--shelf[data-shelf="background"] .so-folder__head';
+    if (await s.page.$eval(shelfHead, (n) => n.getAttribute('aria-expanded') === 'false')) await s.page.click(shelfHead);
+    const shown = await s.page.waitForFunction((chat) => document.querySelector(`#sessionList .so-row[data-id="${chat}"] .so-row__sub`)?.checkVisibility(),
+      id, { timeout: 5000 }).then(() => true, () => false);
+    const box = await s.page.$eval(`#sessionList .so-row[data-id="${id}"] .so-row__open`, (n) => {
+      const label = n.querySelector('.so-row__label').getBoundingClientRect();
+      const sub = n.querySelector('.so-row__sub').getBoundingClientRect();
+      return { below: sub.top >= label.bottom - 1, left: Math.abs(sub.left - label.left) < 1 };
+    });
+    ok(shown && box.below && box.left, 'the line stands under the name, aligned with it', JSON.stringify(box));
+    await shot(s.page, 'session-subtitle');
+
+    // The chat works again: the person's line goes, and a new one is
+    // written once it rests.
+    line = 'Parser fixed, two warnings left';
+    await keepBusy(s.page, 1500);
+    const gone = await until(async () => {
+      const at = await subOf();
+      return at.text !== 'Ask Anna about the keys' ? at : null;
+    }, 15000);
+    ok(!!gone, 'when it starts working, the person’s line goes', JSON.stringify(gone || await subOf()));
+    const again = await until(async () => {
+      const at = await subOf();
+      return at.text === line ? at : null;
+    }, 30000);
+    ok(!!again && again.by === 'auto', 'and at rest again, Socrates writes a new one', JSON.stringify(again || await subOf()));
+
+    // Out of Background, no line.
+    const back = await s.context.request.post(s.url + '/api/sessions/' + id + '/file', { data: { status: 'in_progress' } });
+    ok(back.ok(), 'the chat is filed in progress again', String(back.status()));
+    const none = await until(async () => {
+      const at = await subOf();
+      return !at.text && at.shelf === '' ? at : null;
+    }, 10000);
+    ok(!!none, 'out of Background, it has no line under its name', JSON.stringify(none || await subOf()));
+
+    ok(unexpected(s.errors).length === 0, 'no console errors',
+      unexpected(s.errors).join(' | ') || '0');
+  } finally {
+    await s.stop();
+    await stub.close();
+  }
+}
+
 // pointGateway saves the key and the stub's address the way the dashboard
 // would, which is the only supported way to make this app talk to a mock.
 async function pointGateway(s, stub) {
@@ -17768,6 +17883,7 @@ const ALL = [
   ['unread', 'bold when nobody saw it, gone when the chat is opened or sent a message', unread],
   ['notify', 'a chime and a notification when a chat stops working, and two switches in the options menu', notify],
   ['session-title', 'a chat that names itself on its first message, again by the arrow, and not while that is being written', sessiontitle],
+  ['session-subtitle', 'a chat in Background with a line under its name that follows its state, written by hand until the next change', sessionsubtitle],
   ['status-speak', 'Status says what a chat did, on the page and out loud', statusspeak],
   ['status-ticker', 'a chat\'s Status opens its modal at once, and says nothing in the chat', statusticker],
   ['passage', 'a passage of a chat selected and asked about beside it, with a follow-up, and nothing in the chat', passage],

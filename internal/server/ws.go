@@ -1599,6 +1599,11 @@ func (s *Server) onSessionActivity(sessionID string, a termux.Activity) {
 	}
 	// The first prompt being taken up is what gives a session its name.
 	s.titles.observe(sessionID, a)
+	// A chat in Background has its subtitle follow its state. Not on the
+	// detector's tick: the driver reads the store and the activity.
+	if s.subtitles != nil {
+		go s.subtitles.observe(sessionID)
+	}
 }
 
 // emitTitle tells every open socket where the automatic naming of a session

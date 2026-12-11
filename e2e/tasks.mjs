@@ -97,7 +97,7 @@ export async function tasks() {
       return {
         shelf: shelf ? shelf.dataset.shelf : '', open: !!(shelf && shelf.hasAttribute('data-open')),
         head: shelf ? shelf.querySelector('.so-folder__head').innerText.replace(/\s+/g, ' ').trim() : '',
-        next: row ? (row.querySelector('[data-next-run]')?.innerText || '').trim() : '',
+        next: row ? (row.querySelector('.so-row__text .so-row__sub[data-next-run]')?.innerText || '').trim() : '',
         unread: !!(row && row.hasAttribute('data-unread')),
       };
     }, id);
@@ -105,8 +105,8 @@ export async function tasks() {
       const at = await shelfOf(chat);
       return at.shelf === 'recurring' ? at : null;
     }, 15000);
-    ok(!!shelved && shelved.open && /^Recurring/.test(shelved.head) && /\d/.test(shelved.next),
-      'at rest, the chat is on its folder’s Recurring shelf, open, with its next run on the row', JSON.stringify(shelved));
+    ok(!!shelved && shelved.open && /^Recurring/.test(shelved.head) && /^(Next run (today|tomorrow|\w{3}, \d+ \w{3}|\w{3} \d+ \w{3}|\w{3}, \w{3} \d+).*\d|Running now|Next run starting)/.test(shelved.next),
+      'at rest, the chat is on its folder’s Recurring shelf, open, with its next run and its date under its name', JSON.stringify(shelved));
     await shot(page, 'tasks-shelf');
     // Home's Recurring tile is the tasks of every chat: it counts this one,
     // and with it chosen the list is the tasks, a row each, with what the

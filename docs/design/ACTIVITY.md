@@ -352,6 +352,8 @@ A session names itself when its first prompt is sent, so that the sidebar stops 
 
 **The frame.** `{"t":"title","id":"<sessionID>","phase":"start|done|error","title":"…","text":"…"}` on `broadcastAll` — the name is in the sidebar of *every* browser. `start` is sent when the model is asked, and the name pulses (`.titling`, in the row and, for the attached session, the header) until `done` (with `title`, or without one when a hand rename got there first) or `error` (with `text`: the reason, e.g. `modelProblem`'s "OpenRouter rejected the API key…"). `session.js` handles it before the "is this my session" guard in `onControl`, and an `error` opens an alert dialog (`alertDialog`): a name that silently never arrives is a sidebar nobody can explain.
 
+<!-- rev: subtitles --> A chat filed Background also gets a line under its name from the same model, written again on every change of its state there ([SUBTITLES.md](SUBTITLES.md)).
+
 ## B.7 The chat
 
 The Agent button was a form with one field. It is now a conversation, because

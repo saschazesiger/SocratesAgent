@@ -153,7 +153,22 @@ type Session struct {
 	Repo   string `json:"repo,omitempty"`
 	Base   string `json:"base,omitempty"`
 	Branch string `json:"branch,omitempty"`
+	// Subtitle is the line under a chat's name while it is filed Background:
+	// what it is at or what is still open. SubtitleSource is SubtitleAuto
+	// for one Socrates wrote and SubtitleUser for one the person set, and
+	// SubtitleFor the state of the chat it was written for (the server's
+	// subtitleKey): a change of that state takes the line away, the
+	// person's too, and Socrates writes a new one.
+	Subtitle       string `json:"subtitle,omitempty"`
+	SubtitleSource string `json:"subtitle_source,omitempty"`
+	SubtitleFor    string `json:"-"`
 }
+
+// Who a subtitle came from.
+const (
+	SubtitleAuto = "auto"
+	SubtitleUser = "user"
+)
 
 // IsChat reports whether the row is a chat rather than a terminal.
 func (s *Session) IsChat() bool { return s.Kind == KindChat }
@@ -197,7 +212,7 @@ const sessionCols = `id, client_id, title, title_source, harness, model, effort,
                      options, tmux_name, cli_session_id, cli_session_state, state, exit_status,
                      fail_reason, resumed, resume_count, cols, rows,
                      created_at, updated_at, last_attached, active_at, status, status_at, start_at, kind,
-                     repo, base, branch`
+                     repo, base, branch, subtitle, subtitle_source, subtitle_for`
 
 func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 	s := &Session{}
@@ -207,7 +222,7 @@ func scanSession(row interface{ Scan(...any) error }) (*Session, error) {
 		&s.Workdir, &s.WorkdirMode, &options, &s.TmuxName, &s.CLISessionID, &s.CLISessionState,
 		&s.State, &s.ExitStatus, &s.FailReason, &resumed, &s.ResumeCount, &s.Cols, &s.Rows,
 		&s.CreatedAt, &s.UpdatedAt, &s.LastAttached, &s.ActiveAt, &s.Status, &s.StatusAt, &s.StartAt, &s.Kind,
-		&s.Repo, &s.Base, &s.Branch)
+		&s.Repo, &s.Base, &s.Branch, &s.Subtitle, &s.SubtitleSource, &s.SubtitleFor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -270,12 +285,13 @@ func (s *Store) CreateSession(sess *Session) error {
 		sess.StartAt = 0
 	}
 	_, err := s.db.Exec(`INSERT INTO sessions(`+sessionCols+`)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		sess.ID, sess.ClientID, sess.Title, sess.TitleSource, sess.Harness, sess.Model, sess.Effort,
 		sess.Workdir, sess.WorkdirMode, options, sess.TmuxName, sess.CLISessionID,
 		sess.CLISessionState, sess.State, sess.ExitStatus, sess.FailReason, 0,
 		sess.ResumeCount, sess.Cols, sess.Rows, sess.CreatedAt, sess.UpdatedAt, 0, sess.ActiveAt,
-		sess.Status, sess.StatusAt, sess.StartAt, sess.Kind, sess.Repo, sess.Base, sess.Branch)
+		sess.Status, sess.StatusAt, sess.StartAt, sess.Kind, sess.Repo, sess.Base, sess.Branch,
+		sess.Subtitle, sess.SubtitleSource, sess.SubtitleFor)
 	if err != nil && sess.ClientID != "" && isUniqueViolation(err) {
 		existing, lookupErr := s.sessionByClientID(sess.ClientID)
 		if lookupErr != nil {
@@ -520,7 +536,56 @@ func (s *Store) SetSessionStatus(id, status string) error {
 	if !ValidStatus(status) {
 		return fmt.Errorf("%q is not a session status", status)
 	}
-	return s.update(id, `status = ?, status_at = ?`, status, now())
+	if err := s.update(id, `status = ?, status_at = ?`, status, now()); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	hook := s.onStatus
+	s.mu.Unlock()
+	if hook != nil {
+		hook(id, status)
+	}
+	return nil
+}
+
+// OnStatus sets what is told, after the write, each time a session is
+// filed: the subtitles follow a chat into Background and out of it.
+func (s *Store) OnStatus(fn func(id, status string)) {
+	s.mu.Lock()
+	s.onStatus = fn
+	s.mu.Unlock()
+}
+
+// ResetSubtitle takes a session's subtitle away, whoever wrote it, and
+// records the state it now stands for. It is what a change of the chat's
+// state does; for is "" for a session that has no subtitle to have.
+func (s *Store) ResetSubtitle(id, forKey string) error {
+	return s.update(id, `subtitle = '', subtitle_source = '', subtitle_for = ?`, forKey)
+}
+
+// SetAutoSubtitle records the subtitle Socrates wrote for the state forKey.
+// It applies only while the session still stands for that state and the
+// person has not written one meanwhile; ErrNotFound back means it did not.
+func (s *Store) SetAutoSubtitle(id, forKey, text string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`UPDATE sessions SET subtitle = ?, subtitle_source = ?, updated_at = ?
+		WHERE id = ? AND subtitle_for = ? AND subtitle_source <> ?`,
+		text, SubtitleAuto, now(), id, forKey, SubtitleUser)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err == nil && n == 0 {
+		return ErrNotFound
+	}
+	s.bump()
+	return nil
+}
+
+// SetUserSubtitle records the subtitle the person wrote, for the state
+// forKey. It stays until the chat's state changes (ResetSubtitle).
+func (s *Store) SetUserSubtitle(id, text, forKey string) error {
+	return s.update(id, `subtitle = ?, subtitle_source = ?, subtitle_for = ?`, text, SubtitleUser, forKey)
 }
 
 // SetSessionCLI records the program's own session id and how much is known

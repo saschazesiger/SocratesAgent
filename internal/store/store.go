@@ -49,7 +49,11 @@ var ErrNotFound = errors.New("not found")
 // Version 14 adds accounts.auto_switch: whether Socrates may use the account
 // by itself (store.Account.Automatic; at first only the switch at a limit),
 // which replaces the agent-wide setting (addAccountColumns).
-const SchemaVersion = 14
+// Version 15 adds a chat's subtitle (subtitle, subtitle_source,
+// subtitle_for): the line under its name on the Background shelf, which
+// Socrates writes and keeps current, or the person sets until the chat's
+// state changes (docs/design/SUBTITLES.md).
+const SchemaVersion = 15
 
 // accountsVersion is the schema that brought accounts. A database brought up
 // to it from an older one is of a build whose agents ran on their own
@@ -72,6 +76,9 @@ type Store struct {
 	// to. It is guarded by mu, like every other write.
 	revMark int64
 	mu      sync.Mutex // serialises writes; SQLite has a single writer anyway
+	// onStatus is told each time a session is filed (OnStatus). Guarded by
+	// mu.
+	onStatus func(id, status string)
 }
 
 const schema = `
@@ -117,7 +124,10 @@ CREATE TABLE IF NOT EXISTS sessions (
   kind           TEXT NOT NULL DEFAULT 'terminal',
   repo           TEXT NOT NULL DEFAULT '',
   base           TEXT NOT NULL DEFAULT '',
-  branch         TEXT NOT NULL DEFAULT ''
+  branch         TEXT NOT NULL DEFAULT '',
+  subtitle       TEXT NOT NULL DEFAULT '',
+  subtitle_source TEXT NOT NULL DEFAULT '',
+  subtitle_for   TEXT NOT NULL DEFAULT ''
 );
 
 -- The prompt a prepared session will be started with. It is a table of its
@@ -551,6 +561,9 @@ func addSessionColumns(db *sql.DB) error {
 		{"repo", `TEXT NOT NULL DEFAULT ''`},
 		{"base", `TEXT NOT NULL DEFAULT ''`},
 		{"branch", `TEXT NOT NULL DEFAULT ''`},
+		{"subtitle", `TEXT NOT NULL DEFAULT ''`},
+		{"subtitle_source", `TEXT NOT NULL DEFAULT ''`},
+		{"subtitle_for", `TEXT NOT NULL DEFAULT ''`},
 	} {
 		has, err := hasColumn(db, "sessions", col[0])
 		if err != nil {

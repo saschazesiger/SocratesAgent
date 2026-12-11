@@ -78,6 +78,9 @@ type Server struct {
 	settings config.Settings
 	// titles names a session once, the first time it has answered anything.
 	titles *titleDriver
+	// subtitles keeps the line under the name of a chat in Background
+	// current (subtitle.go).
+	subtitles *subtitleDriver
 	// spoken keeps a chat's answers said for the ear (chatspoken.go).
 	spoken *spokenCache
 	// push is Web Push: the notification that reaches a phone whose page is
@@ -213,6 +216,11 @@ func New(st *store.Store, dataDir, addr string) (*Server, error) {
 	// The namer is built before the manager, because the manager is what
 	// calls into it.
 	s.titles = newTitleDriver(s)
+	s.subtitles = newSubtitleDriver(s)
+	// A chat filed into Background or out of it gets its subtitle or loses
+	// it. Told from a goroutine: a filing can happen under a lock of the
+	// caller's, and the driver reads the activity.
+	st.OnStatus(func(id, _ string) { go s.subtitles.observe(id) })
 	s.spoken = newSpokenCache()
 	s.push = newPusher(st)
 	// Every push says how many sessions are asking (the app icon's badge),
@@ -437,6 +445,7 @@ func (s *Server) routes() {
 	private("GET /api/sessions/{id}/mcp", s.handleSessionMCP)
 	// A new name, from a model, because somebody asked for one.
 	private("POST /api/sessions/{id}/title", s.handleRetitleSession)
+	private("PUT /api/sessions/{id}/subtitle", s.handleSetSubtitle)
 	private("DELETE /api/sessions/{id}", s.endingViewers(s.handleDeleteSession))
 	private("POST /api/sessions/{id}/file", s.handleSetStatus)
 	private("POST /api/sessions/{id}/resume", s.terminal(s.handleResumeSession))

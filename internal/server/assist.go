@@ -410,6 +410,12 @@ func (s *Server) titleNamer() (titleNamer, bool) {
 // ask has the model answer a naming instruction. It answers with a title or
 // with a sentence saying why there is none.
 func (n titleNamer) ask(ctx context.Context, instruction string) (string, string) {
+	return n.askFor(ctx, instruction, cleanTitle)
+}
+
+// askFor is ask with the cleaning of the answer given: a title's, or a
+// subtitle's.
+func (n titleNamer) askFor(ctx context.Context, instruction string, clean func(string) string) (string, string) {
 	temperature := 0.3
 	client := openrouter.New(n.baseURL, n.key)
 	res, err := client.Chat(ctx, openrouter.ChatRequest{
@@ -425,7 +431,7 @@ func (n titleNamer) ask(ctx context.Context, instruction string) (string, string
 		_, why := modelProblem(err, n.model, "title")
 		return "", why
 	}
-	title := cleanTitle(res.Content)
+	title := clean(res.Content)
 	if title == "" {
 		why := "the title model " + n.model + " answered with nothing usable"
 		if res.FinishReason == "length" {
