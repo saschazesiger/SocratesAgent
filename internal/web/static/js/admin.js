@@ -21,7 +21,7 @@
 // a status chip with its word, the technical detail behind the "i".
 
 import {
-  api, el, toast, isOffline, errorMessage, onWake, infoTip, confirmDialog, alertDialog, promptDialog, openDialog,
+  api, el, toast, isOffline, errorMessage, onWake, infoTip, confirmDialog, alertDialog, openDialog,
 } from './api.js';
 import { DS, M, html, raw, icon, iconEl, morph, flipMorph, ms, faces, tone } from './ui.js';
 import { agentMark } from './logos.js';
@@ -723,9 +723,9 @@ function accountRow(account) {
   }
   actions.push(infoTip(accounts.facts(account), { label: 'About ' + account.label }));
   actions.push(el('button', {
-    class: 'ds-btn ds-btn--quiet ds-btn--icon ds-sm', type: 'button', 'data-action': 'rename',
-    'aria-label': 'Rename ' + account.label, 'data-tip': 'Rename',
-    onclick: (event) => renameAccount(account, event.currentTarget),
+    class: 'ds-btn ds-btn--quiet ds-btn--icon ds-sm', type: 'button', 'data-action': 'edit',
+    'aria-label': 'Edit ' + account.label, 'data-tip': 'Edit',
+    onclick: (event) => editAccount(account, event.currentTarget),
   }, iconEl('pencil', 18)));
   actions.push(el('button', {
     class: 'ds-btn ds-btn--quiet ds-btn--icon ds-sm', type: 'button', 'data-action': 'delete',
@@ -734,28 +734,8 @@ function accountRow(account) {
   }, iconEl('trash', 18)));
   const grip = gripButton('Move ' + account.label);
   return el('div', { class: 'so-account', 'data-id': account.id, 'data-account-state': account.state },
-    grip, el('div', { class: 'so-account__main' }, name, state, meters, autoSwitchCheck(account)),
+    grip, el('div', { class: 'so-account__main' }, name, state, meters),
     el('div', { class: 'so-account__actions' }, actions));
-}
-
-// autoSwitchCheck is the account's own "a chat may switch to it by itself
-// when its account reaches a limit", saved the moment it is ticked. Off, the
-// account is still in every account picker and a limit card's Continue
-// with: only the automatic switch leaves it out.
-function autoSwitchCheck(account) {
-  const input = el('input', { type: 'checkbox', 'data-action': 'account-auto-switch', 'aria-label': 'A chat may switch to ' + account.label + ' by itself at a limit' });
-  input.checked = !!account.auto_switch;
-  input.addEventListener('change', async () => {
-    try {
-      await accounts.setAccountAutoSwitch(account.id, input.checked);
-      await accounts.load();
-    } catch (err) {
-      toast(errorMessage(err), 'error');
-      await loadAccounts();
-    }
-  });
-  return el('label', { class: 'ds-check' }, input,
-    el('span', { text: 'A chat may switch to it by itself at a limit' }));
 }
 
 // signInAccount runs a subscription's sign-in, or takes a new key for an
@@ -799,12 +779,48 @@ async function promptSecret(title, opener) {
   return answer || '';
 }
 
-async function renameAccount(account, opener) {
-  const next = await promptDialog({ title: 'Rename ' + account.label, label: 'Name', value: account.label, confirmLabel: 'Rename', opener });
-  if (!next || next === account.label) return;
+// editAccount is the pencil's dialog: the account's name, and whether a
+// chat may switch to it by itself when the account it runs on reaches a
+// limit. Off, the account is still in every account picker and a limit
+// card's Continue with: only the automatic switch leaves it out.
+async function editAccount(account, opener) {
+  const name = el('input', {
+    class: 'ds-input', type: 'text', id: 'accountEditName', value: account.label, autocomplete: 'off',
+    spellcheck: 'false', autofocus: true, enterkeyhint: 'done',
+  });
+  const auto = el('input', { type: 'checkbox', id: 'accountEditAutoSwitch', 'aria-describedby': 'accountEditAutoSwitchHint' });
+  auto.checked = !!account.auto_switch;
+  const field = el('div', { class: 'ds-form' },
+    el('div', { class: 'ds-field' }, el('label', { class: 'ds-field__label', for: 'accountEditName', text: 'Name' }), name),
+    el('div', { class: 'ds-field' },
+      el('label', { class: 'ds-check' }, auto, el('span', { text: 'A chat may switch to it by itself at a limit' })),
+      el('small', {
+        class: 'ds-field__hint', id: 'accountEditAutoSwitchHint',
+        text: 'When the account a chat runs on reaches its limit, the chat goes on with this one. Choosing it by hand is always possible.',
+      })));
+  const cancel = el('button', { class: 'ds-btn ds-btn--text', type: 'button', 'data-ds-close': true, text: 'Cancel' });
+  const save = el('button', { class: 'ds-btn ds-btn--filled', type: 'button', text: 'Save' });
+  const { dialog, shown } = openDialog({ title: 'Edit ' + account.label, field, actions: [cancel, save], opener });
+  const done = () => {
+    dialog.answer({ label: name.value.trim(), autoSwitch: auto.checked });
+    DS.overlay.close(dialog);
+  };
+  save.addEventListener('click', done);
+  name.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) {
+      event.preventDefault();
+      done();
+    }
+  });
+  const answer = await shown;
+  if (!answer) return;
+  const body = {};
+  if (answer.label && answer.label !== account.label) body.label = answer.label;
+  if (answer.autoSwitch !== !!account.auto_switch) body.auto_switch = answer.autoSwitch;
+  if (!Object.keys(body).length) return;
   try {
-    await api('/api/accounts/' + encodeURIComponent(account.id), { method: 'PATCH', body: { label: next } });
-    toast('Renamed to ' + next + '.', 'success');
+    await api('/api/accounts/' + encodeURIComponent(account.id), { method: 'PATCH', body });
+    toast(body.label ? 'Renamed to ' + body.label + '.' : 'Saved.', 'success');
   } catch (err) {
     toast(errorMessage(err), 'error');
   }

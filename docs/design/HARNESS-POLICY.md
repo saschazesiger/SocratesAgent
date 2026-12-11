@@ -293,7 +293,8 @@ a quota. Antigravity has the same account settings as every agent with accounts 
 
 - **A chat may switch to it by itself at a limit: off** for every Antigravity account (since
   2026-12-11 each account's own setting, `store.DefaultAutoSwitch`): no chat, task run or
-  subagent moves to another Google account by itself until the person ticks that account's box.
+  subagent moves to another Google account by itself until the person ticks that account's box
+  (its pencil in Admin → Accounts).
 - **A new chat starts on: the first account.** A new chat that names no account, every run of a
   recurring task and an automatic switch take the first signed-in Antigravity account in the
   person's order, whatever its usage (`recommendAccount`). An automatic switch, once an account
@@ -337,8 +338,8 @@ agent, and each account one of its own:
 | `continue_with`: what a limit card's "Continue with…" offers | `any`, `api_keys` | `any` | `api_keys` |
 
 **Which accounts a chat switches to by itself is each account's own setting** (decided
-2026-12-11; it was one switch per agent before). Admin → Accounts has a box on each account,
-"A chat may switch to it by itself at a limit" (`accounts.auto_switch`, `PATCH /api/accounts/{id}
+2026-12-11; it was one switch per agent before). In Admin → Accounts, each account's pencil opens
+its Edit dialog: its name and the box "A chat may switch to it by itself at a limit" (`accounts.auto_switch`, `PATCH /api/accounts/{id}
 {auto_switch}`, live at once). A new account starts with its agent's default
 (`store.DefaultAutoSwitch`: off for Antigravity, on for the others); the upgrade to schema 14 gave
 every account of an agent what that agent's old `auto_switch` setting said. At a limit the

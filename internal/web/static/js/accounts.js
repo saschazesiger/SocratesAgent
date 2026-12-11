@@ -576,11 +576,6 @@ export async function switchChat(chatId, accountId, { when = 'now', goOn = false
  */
 export function switchTargets(agent) { return forAgent(agent).filter((a) => a.auto_switch); }
 
-/** setAccountAutoSwitch says whether chats may switch to an account by themselves at a limit. */
-export async function setAccountAutoSwitch(accountId, on) {
-  return api('/api/accounts/' + encodeURIComponent(accountId), { method: 'PATCH', body: { auto_switch: !!on } });
-}
-
 /** setAutoSwitch turns a chat's automatic switch on a limit on or off. */
 export async function setAutoSwitch(chatId, on) {
   return api('/api/chats/' + encodeURIComponent(chatId) + '/auto-switch', { method: 'PUT', body: { on }, attempts: 2 });

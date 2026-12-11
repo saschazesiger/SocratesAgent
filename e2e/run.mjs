@@ -16861,7 +16861,7 @@ async function chatultracode() {
 // its address and its windows, the note on Google's terms; the account
 // settings every agent has in Admin, Antigravity's defaults keeping to those
 // terms; no Antigravity account one a chat switches to by itself (each
-// account's own box in Admin); a chat that answers over ACP, with no
+// account's own box in its pencil's dialog in Admin); a chat that answers over ACP, with no
 // automatic switch in its menu; at its limit a "Continue with" that offers an API key, never the other Google
 // account; and set to "every other account" in Admin, Google B too.
 async function antigravityscenario() {
@@ -16943,17 +16943,28 @@ async function antigravityscenario() {
     let list = await accountsOf(s);
     ok(list.filter((x) => x.agent === 'antigravity' && x.state === 'signed_in').length === 3, 'two Google accounts and a key, all usable',
       list.map((x) => x.label + ':' + x.state).join(','));
-    // None of them is one a chat switches to by itself, and Admin's row
-    // says so with each account's own box.
+    // None of them is one a chat switches to by itself, and the pencil's
+    // dialog says so with the account's own box, which saves when ticked.
     ok(list.filter((x) => x.agent === 'antigravity').every((x) => x.auto_switch === false),
       'no Antigravity account is one a chat switches to by itself', list.map((x) => x.label + ':' + x.auto_switch).join(','));
     await page.goto(s.url + '/admin', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector(accountRowSel(b.id) + ' [data-action="account-auto-switch"]', { timeout: 20000 });
-    const boxes = await page.$$eval('#accountList .so-account-group[data-agent="antigravity"] [data-action="account-auto-switch"]',
-      (n) => n.map((x) => x.checked));
-    ok(boxes.length === 3 && boxes.every((x) => !x), 'Admin → Accounts has each account’s switch at a limit, off for Antigravity', JSON.stringify(boxes));
-    await page.$eval(accountRowSel(b.id), (n) => n.scrollIntoView({ block: 'center' }));
-    await shot(page, 'antigravity-account-auto-switch');
+    await page.waitForSelector(accountRowSel(key.id) + ' [data-action="edit"]', { timeout: 20000 });
+    await page.click(accountRowSel(key.id) + ' [data-action="edit"]');
+    await page.waitForSelector('dialog.ds-dialog #accountEditAutoSwitch', { timeout: 5000 });
+    const boxOff = await page.$eval('dialog.ds-dialog #accountEditAutoSwitch', (n) => !n.checked);
+    ok(boxOff, 'the pencil’s dialog has the account’s switch at a limit, off for Antigravity', String(boxOff));
+    await shot(page, 'antigravity-account-edit');
+    await page.click('dialog.ds-dialog #accountEditAutoSwitch');
+    await page.click('dialog.ds-dialog .ds-btn--filled');
+    await page.waitForSelector('dialog.ds-dialog', { state: 'detached', timeout: 10000 });
+    let keyOn = false;
+    for (let i = 0; i < 50 && !keyOn; i++) {
+      keyOn = ((await accountsOf(s)).find((x) => x.id === key.id) || {}).auto_switch === true;
+      if (!keyOn) await wait(100);
+    }
+    ok(keyOn, 'and ticked there it is saved', String(keyOn));
+    // Back off: the steps below are about a chat that has nowhere to go.
+    await s.context.request.patch(s.url + '/api/accounts/' + key.id, { data: { auto_switch: false }, headers: { 'X-Z-Dash': '1' } });
 
     // A chat on Google A answers over ACP.
     const made = await post('/api/chats', { client_id: 'e2e-agy-chat', harness: 'antigravity', account: a.id, workdir_mode: 'dynamic' });
@@ -17226,10 +17237,10 @@ async function accountsscenario() {
     await page.goto(s.url + '/admin', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector(accountRowSel(opencode.id) + ' [data-state="signed_in"]', { timeout: 15000 });
 
-    // Rename.
-    await page.click(accountRowSel(keyed.id) + ' [data-action="rename"]');
-    await page.waitForSelector('dialog.ds-dialog .ds-input', { timeout: 5000 });
-    await page.fill('dialog.ds-dialog .ds-input', 'Renamed key');
+    // Rename, in the pencil's dialog.
+    await page.click(accountRowSel(keyed.id) + ' [data-action="edit"]');
+    await page.waitForSelector('dialog.ds-dialog #accountEditName', { timeout: 5000 });
+    await page.fill('dialog.ds-dialog #accountEditName', 'Renamed key');
     await page.click('dialog.ds-dialog .ds-btn--filled');
     await page.waitForFunction((id) => document.querySelector('#accountList .so-account[data-id="' + id + '"] .so-account__name')?.textContent.includes('Renamed key'),
       keyed.id, { timeout: 10000 });
