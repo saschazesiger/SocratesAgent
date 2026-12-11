@@ -89,6 +89,25 @@ export async function tasks() {
       return badge && badge.dataset.kind === 'recurring' ? tip : null;
     }, chat, { timeout: 15000 }).then((h) => h.jsonValue(), () => '');
     ok(/Recurring task “Qwen watch” · next in/.test(mark), 'its row wears the recurring mark and says when it runs next', mark);
+    // And it is put away by itself: on its folder's Recurring shelf, which
+    // is open, with the time of its next run on the row.
+    const shelfOf = (id) => page.evaluate((chatId) => {
+      const row = document.querySelector(`#sessionList .so-row[data-id="${chatId}"]`);
+      const shelf = row && row.closest('.so-folder--shelf');
+      return {
+        shelf: shelf ? shelf.dataset.shelf : '', open: !!(shelf && shelf.hasAttribute('data-open')),
+        head: shelf ? shelf.querySelector('.so-folder__head').innerText.replace(/\s+/g, ' ').trim() : '',
+        next: row ? (row.querySelector('[data-next-run]')?.innerText || '').trim() : '',
+        unread: !!(row && row.hasAttribute('data-unread')),
+      };
+    }, id);
+    const shelved = await until(async () => {
+      const at = await shelfOf(chat);
+      return at.shelf === 'recurring' ? at : null;
+    }, 15000);
+    ok(!!shelved && shelved.open && /^Recurring/.test(shelved.head) && /\d/.test(shelved.next),
+      'at rest, the chat is on its folder’s Recurring shelf, open, with its next run on the row', JSON.stringify(shelved));
+    await shot(page, 'tasks-shelf');
     // Home counts it with the background work, with the same mark.
     await page.evaluate(() => { location.hash = '#home'; });
     const tile = await page.waitForFunction(() => {
@@ -120,7 +139,14 @@ export async function tasks() {
       return b.ring === 'busy' ? b : null;
     }, 15000);
     ok(!!busy && busy.kind === 'recurring', 'at work, the chat’s row turns its ring and keeps the recurring mark', JSON.stringify(busy));
+    const working = await shelfOf(chat);
+    ok(working.shelf === '' && working.next === '', 'and is back among its folder’s rows while its agent works', JSON.stringify(working));
     await until(async () => ((await badgeOf(chat)).ring === '' ? true : null), 20000);
+    const rested = await until(async () => {
+      const at = await shelfOf(chat);
+      return at.shelf === 'recurring' ? at : null;
+    }, 15000);
+    ok(!!rested, 'its turn over, it goes back to the Recurring shelf by itself', JSON.stringify(rested || await shelfOf(chat)));
     const filed = await s.context.request.post(s.url + '/api/sessions/' + encodeURIComponent(chat) + '/file', { data: { status: 'done' } });
     const doneMark = await until(async () => {
       const b = await badgeOf(chat);
@@ -143,8 +169,9 @@ export async function tasks() {
     await page.click('#chat .so-footfold[data-kind="scheduled"] [data-action="task"]');
     await page.waitForSelector('.so-task-dialog[open] .so-task', { timeout: 10000 });
     const dialog = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ').trim());
-    ok(/Description/.test(dialog) && /Check whether Qwen 4 is out/.test(dialog) && /Last updates/.test(dialog) && /Run 1/.test(dialog) && /Completed/.test(dialog) && /Ends .* in (29|30) days/.test(dialog),
-      'the task, opened: its instructions, its last update and its run', dialog.slice(0, 300));
+    ok(/Description/.test(dialog) && /Check whether Qwen 4 is out/.test(dialog) && /Last updates/.test(dialog) && /Run 1/.test(dialog) && /Completed/.test(dialog) && /Ends .* in (29|30) days/.test(dialog)
+      && /Updates Wake the chat’s agent/.test(dialog),
+      'the task, opened: its instructions, what its updates do, its last update and its run', dialog.slice(0, 300));
     await wait(600);
     await shot(page, 'tasks-dialog');
 
@@ -154,9 +181,12 @@ export async function tasks() {
     const form = await page.evaluate(() => ({
       title: document.getElementById('taskTitle').value, every: document.getElementById('taskEvery').value,
       description: document.getElementById('taskDescription').value,
+      updates: document.querySelector('#taskUpdates input:checked')?.value || '',
     }));
-    ok(form.title === 'Qwen watch' && form.every === '6h' && /Check whether Qwen 4 is out/.test(form.description),
-      'Edit shows the title, how often and the description as fields', JSON.stringify(form).slice(0, 160));
+    ok(form.title === 'Qwen watch' && form.every === '6h' && /Check whether Qwen 4 is out/.test(form.description) && form.updates === 'wake',
+      'Edit shows the title, how often, the description and what its updates do as fields', JSON.stringify(form).slice(0, 200));
+    // The person makes it quiet: its updates go to them, not to the agent.
+    await page.click('#taskUpdates label[data-value="notify"]');
     await page.fill('#taskTitle', 'Qwen 4 watch');
     await page.fill('#taskEvery', '1d');
     const endDay = new Date(Date.now() + 10 * 24 * 3600 * 1000);
@@ -172,10 +202,11 @@ export async function tasks() {
     const edited = await taskOf(s, task.id);
     const endsOn = new Date(edited.ends_at);
     ok(endsOn.getDate() === endDay.getDate() && endsOn.getHours() === 23, 'the end is the end of the day chosen', new Date(edited.ends_at).toString());
-    ok(saved && edited.title === 'Qwen 4 watch' && edited.every_s === 86400 && /on Hugging Face too/.test(edited.instructions),
-      'Save keeps the change, and the dialog shows it', JSON.stringify({ saved, title: edited.title, every: edited.every_s }));
+    ok(saved && edited.title === 'Qwen 4 watch' && edited.every_s === 86400 && /on Hugging Face too/.test(edited.instructions) && edited.quiet === true,
+      'Save keeps the change, and the dialog shows it', JSON.stringify({ saved, title: edited.title, every: edited.every_s, quiet: edited.quiet }));
     const shown = await page.$eval('.so-task-dialog .so-task', (n) => n.innerText.replace(/\s+/g, ' ')).catch(() => '');
-    ok(/Every day/.test(shown) && /on Hugging Face too/.test(shown), 'the task reads as edited', shown.slice(0, 200));
+    ok(/Every day/.test(shown) && /on Hugging Face too/.test(shown) && /Updates Notify you, without waking the chat’s agent/.test(shown),
+      'the task reads as edited', shown.slice(0, 260));
 
     await page.click('.so-task-dialog [data-task-act="pause"]');
     const paused = await page.waitForFunction(() => !!document.querySelector('.so-task-dialog [data-task-act="resume"]'), null, { timeout: 10000 })
@@ -216,6 +247,47 @@ export async function tasks() {
     null, { timeout: 5000 }).then(() => true, () => false);
     ok(opened, 'Show more opens them whole', String(opened));
     await shot(page, 'tasks-run-open');
+
+    // A quiet task's update goes to the person, not to the agent. With the
+    // chat off screen (Home), the next run posts: the chat stays on its
+    // Recurring shelf, unread, Home says "Update" with the update's own
+    // words, and the chat shows the task's line with no answer under it.
+    const answersOf = async () => ((await s.context.request.get(s.url + '/api/chats/' + encodeURIComponent(chat) + '/events?since=0').then((r) => r.text()).catch(() => ''))
+      .match(/"type":"turn\.started"/g) || []).length;
+    await page.evaluate(() => { location.hash = '#home'; });
+    await page.waitForSelector('#home:not([hidden])', { timeout: 15000 });
+    const turnsBefore = await answersOf();
+    const ranBefore = (await taskOf(s, task.id)).runs;
+    await s.context.request.post(s.url + '/api/tasks/' + encodeURIComponent(task.id) + '/run', { headers: { 'X-Z-Dash': '1' } });
+    const third = await until(async () => {
+      const t = await taskOf(s, task.id);
+      return t && t.runs > ranBefore && !t.run ? t : null;
+    }, 40000);
+    ok(!!third && third.history[0].posted === 1, 'Run now runs it, and the run posts its update', JSON.stringify(third && third.history[0]));
+    const quietRow = await until(async () => {
+      const at = await shelfOf(chat);
+      return at.unread ? at : null;
+    }, 15000);
+    ok(!!quietRow && quietRow.shelf === 'recurring', 'the quiet update leaves the chat unread, and on its Recurring shelf', JSON.stringify(quietRow || await shelfOf(chat)));
+    await page.locator('#home button', { hasText: /^All$/ }).first().click().catch(() => {});
+    const updateCard = await page.waitForFunction((id) => {
+      const n = document.querySelector(`.so-home__card[data-id="${id}"]`);
+      const text = n ? n.innerText.replace(/\s+/g, ' ').trim() : '';
+      return /Update · Recurring task/.test(text) ? text : null;
+    }, chat, { timeout: 15000 }).then((h) => h.jsonValue(), () => page.$eval(`.so-home__card[data-id="${chat}"]`, (n) => n.innerText.replace(/\s+/g, ' ').trim()).catch(() => ''));
+    ok(/Update · Recurring task “Qwen 4 watch”/.test(updateCard) && /Qwen 4 is out/.test(updateCard) && !/Finished/.test(updateCard),
+      'Home says Update, not Finished, with the update’s own words', updateCard);
+    await shot(page, 'tasks-update-home');
+    ok(await answersOf() === turnsBefore, 'and the chat’s agent was not woken for it', turnsBefore + ' turns before, ' + await answersOf() + ' after');
+    await page.evaluate((id) => { location.hash = '#' + id; }, chat);
+    const quietLine = await page.waitForFunction(() => {
+      const all = [...document.querySelectorAll('#chat .so-msg[data-from="task"][data-quiet]')];
+      const n = all[all.length - 1];
+      return n ? n.innerText.replace(/\s+/g, ' ').trim() : null;
+    }, null, { timeout: 20000 }).then((h) => h.jsonValue(), () => '');
+    ok(/Update from Qwen 4 watch · run \d/.test(quietLine) && /Not sent to the agent/.test(quietLine) && /Qwen 4 is out/.test(quietLine),
+      'the chat shows the quiet update as the task’s line, saying the agent was not sent it', quietLine);
+    await shot(page, 'tasks-quiet');
 
     // Back in the chat, Delete takes the task and its runs.
     await page.evaluate((id) => { location.hash = '#' + id; }, chat);

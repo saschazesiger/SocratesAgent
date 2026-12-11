@@ -1651,6 +1651,9 @@ func (s *Server) postUpdate(ctx context.Context, row *store.Session, run *runOpt
 		return fail("The update could not be posted: " + msg)
 	}
 	s.events.poke()
+	if t.Quiet {
+		return chattools.Response{Text: "Posted. The person has it, as a notification and in the chat that made the task."}
+	}
 	return chattools.Response{Text: "Posted. The agent of the chat that made the task has it and tells the person."}
 }
 

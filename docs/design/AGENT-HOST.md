@@ -296,7 +296,9 @@ chat goes on). A connection asks for no events with `since` = `NoEvents`
 Version 6 added the `ask` op's `via` and the `questions` and `withdraw_ask` ops, which only
 `socrates mcp-ask` sends; it says so to a host of an older version instead of asking. Version 7
 added the `answer` op's `mcp` (§4.4); a host of an older version is parked before it gets such an
-answer, so the next one has the server.
+answer, so the next one has the server. Version 8 added the `post` op; to a host of an older version
+the server sends the `send` it replaces (`agenthost.ForProto`), so the update wakes its agent as it
+did before.
 
 ### 4.2 Host → client
 
@@ -332,6 +334,7 @@ answer, so the next one has the server.
 | `notice` (version 5) | `notice` (a code), `text` | a line the server has to say in the chat (`agent.NoticeRepository`: a failed setup, a failed push, a worktree that stays after done; REPOS.md §4): journals `notice{code, text}` and acks with its seq. Needs no agent and no `client_id`; the server holds the notices of a chat without a host and sends them first to the next one |
 | `ask` (version 2) | `payload` (an `ask_user` payload), `via`? (version 6) | a local tool's question (`socrates mcp-ask`, §5.3): journals `ask{turn_id: the running turn}` and acks with its `ask_id`. With `via: "message"` (every `ask_user` call) the ask is journaled so and the connection is done; without it the answer comes back on this connection as an `answer` frame (§4.4). Refused (`bad_request`) on a connection that said hello with protocol 1, without a payload, or while no turn runs (the CLI calls tools only inside a turn, so such a question comes from a call already withdrawn), `not_running` without an agent |
 | `questions` (version 6) | none | the chat's `ask_user` questions for `check_questions` (`socrates mcp-ask`): acked with `asks`, journals nothing |
+| `post` (version 8) | `client_id` (required), `text`, `sender` (the task and its run); `notice`, `reason` and `note` only for a host of an older version | a quiet update of one of the chat's recurring tasks (TASKS.md): journals `notice{code: task_post, text, sender, client_id}` and acks with its seq; nothing goes to the agent. The projection keeps it as owed (`Posts`); the next user message the host journals - a `send`, an answer sent as a message, the continue after a switch - carries the owed ones before its own note (`agent.PostsNote`) and says how far in `posts_seen`, and they are let go once the agent has that message |
 | `withdraw_ask` (version 6) | `ask_id`, `reason` | `withdraw_question` (`socrates mcp-ask`): journals `ask.closed{code: withdrawn, text: reason}` for an open `ask_user` question and acks with its seq; `unknown_ask` for a question this chat never asked or that is no longer open |
 
 | `switch_account` | `client_id`, `account`, `env` (required), `secret_env`, `reason`?, `when` (`now`\|`after_turn`), `continue`? | WP7, §11: journals `command{to, reason}`; `after_turn` while a turn runs, background work runs (`tasks` above 0) or a message waits that a limit does not hold keeps it until the turn ends and acks it `pending` at once, then once more without `pending` when it is made or a newer switch replaces it; otherwise interrupts a running turn and waits for its end (30 s), moves the agent to the account, journals `account.switched` and acks. Without `env`: `bad_request` |

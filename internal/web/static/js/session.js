@@ -1510,14 +1510,14 @@ function rowHtml(session) {
   // not by the minute.
   const shelved = recurring && placeOf(session) === 'recurring' ? recurring : null;
   const nextWords = shelved ? recurringLine(shelved) : '';
-  const nextShort = !shelved ? '' : shelved.running ? 'now' : shelved.next ? whenShort(shelved.next) : '';
+  const nextShort = !shelved ? '' : shelved.running ? 'now' : shelved.next ? runShort(shelved.next) : '';
 
   return html`<div class="so-row ds-drawer__row" data-ds-key="${'row:' + id}" data-id="${id}" data-status="${status}"${unread ? html` data-unread` : ''}><a class="ds-drawer__item so-row__open" href="${'#' + id}"${attached ? html` aria-current="page"` : ''}><span class="so-mark" data-tip="${word}"${ring ? html` data-ring="${ring}"` : ''}>${raw(agentMarkHtml(session.harness, 20))}${
     badge ? html`<span class="so-mark__badge" data-kind="${badge}" aria-hidden="true">${raw(badgeIcon)}</span>` : ''
   }</span><span class="so-row__text"><span class="so-row__label" data-tip="${session.title}"${state.titling.has(id) ? html` data-titling` : ''}>${session.title}</span></span>${
     startAt ? html`<span class="so-row__when" aria-label="${startWords}" data-tip="${startWords}">${raw(icon('clock', 16))}<span class="so-row__time">${whenShort(startAt)}</span></span>` : ''
   }${
-    nextShort ? html`<span class="so-row__when" data-next-run aria-label="${nextWords}" data-tip="${nextWords}">${raw(icon('clock', 16))}<span class="so-row__time">${nextShort}</span></span>` : ''
+    nextShort ? html`<span class="so-row__when" data-next-run aria-label="${nextWords}" data-tip="${nextWords}"><span class="so-row__time">${nextShort}</span></span>` : ''
   }${
     STATUS_GLYPH[status] ? html`<span class="so-row__status" data-status="${status}" role="img" aria-label="${said}" data-tip="${said}">${raw(icon(STATUS_GLYPH[status], 16))}</span>` : ''
   }</a>${
@@ -1536,6 +1536,20 @@ function whenShort(at, now = Date.now()) {
   const days = (at - now) / 86400000;
   if (days > -1 && days < 6) return when.toLocaleDateString([], { weekday: 'short' }) + ' ' + clock;
   return when.toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + clock;
+}
+
+// runShort is when a recurring task runs next, for a row on the Recurring
+// shelf, as short as it can be said - the row's name needs the room, and
+// the mark on the row already says what the time is of: the time of day when
+// it is today, else the weekday, the date beyond the week. The row's tip
+// has it in words.
+function runShort(at, now = Date.now()) {
+  const when = new Date(at);
+  if (Number.isNaN(when.getTime())) return '';
+  if (when.toDateString() === new Date(now).toDateString()) return when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const days = (at - now) / 86400000;
+  if (days > -1 && days < 6) return when.toLocaleDateString([], { weekday: 'short' });
+  return when.toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
 // The technical detail of a session - what it runs, where it works, what it

@@ -13,13 +13,55 @@ reusing as much as there is, and reliable for a long time.
 | How a run learns its job | Its first message (`chattools.RunPrompt`), sent by Socrates: the instructions, the updates posted so far, the last five runs (how they ended, what they said last), its folder, and how a run goes about it |
 | Memory between runs | A folder per task (`<workspace>/task-<date>-<id>`), every run's working directory, kept from run to run: a run reads and writes `NOTES.md` there. The parent chat's repository is not a run's (a run has no worktree) |
 | What a run may do | Two tools of its own, and no other chat tool: `post_task_update` (a message into the parent chat) and `finish_recurring_task` (the task is done, with a last update). It is told not to ask the person: nobody answers there. Its instructions are its run (`RunGuidance`) and its task list only, without how to ask, the pages folder or how to link a file, which only a person reading a chat needs (`agent.RunOfTask`; ~1,900 tokens less in every run, all of them written to a fresh cache). Claude Code and OpenCode only: Codex keeps its full instructions, because without them gpt-5.4-nano ended or posted to a task with nothing new in 3 of 3 live runs (2026-12-01) |
-| How an update arrives | As a message into the parent chat from the task (`agent.Sender` with `task` and `run`), with a note to its agent: not from your person; tell them what they need to know, do what they asked for once this happened. It wakes the parent's agent, which may act on it (the person's "when it is out, do X"); the parent's turn end is the push |
+| How an update arrives | By what the task's `on_update` says (2026-12-11, next section). **wake**: as a message into the parent chat from the task (`agent.Sender` with `task` and `run`), with a note to its agent: not from your person; tell them what they need to know, do what they asked for once this happened. It wakes the parent's agent, which may act on it (the person's "when it is out, do X"); the parent's turn end is the push. **notify** (a quiet task): straight to the person, as the task's line in the chat and a push, without a turn of the parent's agent |
 | Where it is stored | A JSON document per task in the kv table (`task:<id>`, `store.Task`), like a board: no schema version raised, so a rollback to an older build loses nothing it knew; in every backup |
 | Interval | 5 minutes to 30 days, written as "30m", "6h", "1d", "1h30m", "2 days" or minutes |
 | End date (third round) | No task runs for ever: every task ends by itself, **30 days** after it was made unless the agent gave it another end (`ends`: a span from now such as "2w", or a day, "2026-12-31", at most a year). The agent sets it when the person says how long ("for the next two weeks"). On that day the clock ends the task (`expired`, after a run going on) and tells its chat; a new end runs it again - the person's **Extend**, or the agent's `ends` when the person wants it to go on. A task of the first builds is given 30 days from when it was made, a day at least |
-| The chat's mark (third round; 2026-12-07) | A chat whose task runs on (active, or a run going) always wears the task's mark (`repeat`, blue) in the sidebar and on Home, whatever else it is: at work (the ring turns beside it), at rest, filed done, or with a verdict - asked for by the owner on 2026-12-07 ("whenever a recurring job runs, the chat should always wear the recurring icon, not another one such as done"). Only the limit a chat stopped at goes before it, which the chat itself waits on. Its line says the task and when it runs next ("Recurring task “Qwen watch” · next in 5 h", "running now") while the chat runs and neither works nor asks, and Home counts it under **Background tasks** while it is at rest. A paused task is no work going on |
+| The chat's mark (third round; 2026-12-07) | A chat whose task runs on (active, or a run going) always wears the task's mark (`repeat`, blue) in the sidebar and on Home, whatever else it is: at work (the ring turns beside it), at rest, filed done, or with a verdict - asked for by the owner on 2026-12-07 ("whenever a recurring job runs, the chat should always wear the recurring icon, not another one such as done"). Only the limit a chat stopped at goes before it, which the chat itself waits on. Its line says the task and when it runs next ("Recurring task “Qwen watch” · next in 5 h", "running now") while the chat runs and neither works nor asks, and while it is at rest it is under **Recurring**, in the sidebar and on Home (2026-12-11, "Recurring" below). A paused task is no work going on |
 | Model (2026-11-30, second round) | The agent chooses it: the tool lists the models of the chat's agent (the person's favourites first, then what the CLI reported: id, name, what it is for, its efforts) and says to take the one the person names ("Sonnet"), else the one that suits the job best. The server takes a model by its id or its name (or a word only one model has, or a full id whose words contain exactly one listed id: `claude-haiku-5-5` is `haiku`), with an effort it offers, and refuses another with the list. A harness that lists no models (Codex) takes any id |
 | Description and the rest | The task's description is its instructions: what every run does. The agent writes it; the person edits it, the title, how often, the model and the effort in the task's dialog (**Edit**), checked as the tool's are. A run going on keeps what it started with |
+
+## Recurring: where a chat with a task is (2026-12-11)
+
+Asked for by the owner on 2026-12-11: a category of its own beside Background, which a chat goes to by itself
+once only its recurring task runs on, and leaves by itself when its agent works again.
+
+- **Not a status.** In progress, Review pending, Pending, Background and Done are what the person files a
+  chat as. Recurring is worked out from the facts (`home.js` `recurringRest`), so it can never be stale and
+  there is nothing to file: the chat has a task that runs on (active, or a run going), its agent runs, its
+  turn is over, and nothing about it waits on the person - no question, no verdict being read, no limit, a
+  verdict that asks nothing (none, or complete). Work of the agent's own behind the turn (a shell, a
+  subagent) does not keep it out. What the person filed goes first: a chat filed Review pending, Pending,
+  Background or Done stays where it was put.
+- **The sidebar** (`folders.js` `SHELVES`, `session.js` `placeOf`): a shelf "Recurring" in the chat's folder,
+  under its rows and over Background and Done. It is open by default, unlike those two: a task that reports
+  is there to be seen. Shut, its head counts its chats and says, as every shut folder does, that one is
+  unread or asks. A row there says when its task runs next, by the clock and as short as it can be said (the
+  time of day today, else the weekday, the date beyond the week, "now" while a run goes on; its tip has it
+  in words) - the same place a chat that starts by itself says when. An update nobody has read leaves
+  the chat on the shelf, in the label weight: the row moves only when a turn starts or ends, never because
+  something was read. A folder with a chat on this shelf is not finished.
+- **Home** (`home.js`): a tile **Recurring** of its own, which a chat at rest with a task no longer shares
+  with Background tasks. The tile counts the live tasks (active, paused, or with a run going) of every
+  chat, and with its filter chosen the list is those tasks, a row each (next section, "The page").
+
+## Updates: notify the person, or wake the agent (2026-12-11)
+
+Until 2026-12-11 every update was a message to the parent chat's agent: it started a turn there, and that
+turn's end was what the person was told - as "Finished" or "Complete", though the task went on, and not at
+all when the chat was still unread from the update before (the push's rule that the unread mark must be new).
+A turn of a chat with a long history is the dearest thing a task does, and most tasks only watch for something
+the person wants to hear of.
+
+| Topic | Decision |
+|---|---|
+| The choice | A task's `on_update`, which its agent gives when it makes it (required in the tool's schema): **notify** - the update goes straight to the person - or **wake** - it starts a turn of the chat's agent, for a task the agent has to act on ("when it is out, switch the config to it") or one whose updates the person wants in the agent's words. Stored as `store.Task.Quiet`. Left out (a call that ignores the schema), and in every task made before, it is wake: an update is never lost on an agent that was meant to act. The agent changes it with `change_recurring_task`, the person in the task's **Edit** ("Updates": Notify me, Wake the agent; `PATCH /api/tasks/{id}` `quiet`) |
+| A quiet update | `tellChat(…, quiet)` sends the chat's host `OpPost` (host protocol 8) instead of a send: the host journals a notice `task_post` with the update as its text and the task and run as its `sender`, and starts no turn. The chat shows it as the task's line, as an update that came as a message, with a chip "Not sent to the agent". The server marks the chat unread (`termux.Manager.MarkUnread`; not a chat at work, whose turn's end marks it), pushes "Update · " and the update's first line and tells the pages the same (`updateNews`, a `news` frame). The chat's reading says it too: its news and Home's line are the update while it is the last thing that happened there (`chatfeed.go` `lastPost`). A chat filed Background is pushed nothing, here as anywhere |
+| The agent reads it later | The projection keeps the quiet updates the agent has not been handed (`agent.Projection.Posts`, the last 10). The next message the host journals for the agent - the person's, another chat's, an answer, the continue after a switch - carries them in its note (`agent.PostsNote`: whose they are, that the person has them and the agent was not woken, each cut to 2,000 characters) and says how far (`posts_seen`). They are let go once the agent has that message (delivered, held in the running turn, or its turn begun), so a message taken back before that loses none |
+| What a run is told | Its first message says who reads its update (`chattools.RunBrief.Quiet`): the person themselves, on their phone - the news in the first line, which is the notification, in the language the instructions ask for, complete on its own. The agent that writes the instructions is told to say the language |
+| What the task's own words do | Socrates' words about a quiet task (it paused, it reached its end) go the same way: to the person, and to the agent with its next message |
+| A host of an older build | does not know `OpPost`. The server sends it the send a post replaces (`agenthost.ForProto`), so the update wakes its agent as before; the ack says which it was, and only a post is told to the person by the server - the other is told by its turn's end |
+| "Update", not "Finished" | A turn of the parent's agent that an update started (a wake task) ends as **Update · ** and the first line of its answer, in the push, on the page and on Home (`chatfeed.go` `turnNews`, `chatBrief.Update`, the digest's `update`). Every one is news: the push and the page's notifier tell it also in a chat that was unread already (`push.go` `observe`, `notify.js` `completed`), which no other turn's end is. A verdict that says no more than complete leaves those words; one that asks something of the person (work left, a question, stuck) replaces them |
 
 ## The task clock (`internal/server/tasks.go`)
 
@@ -74,11 +116,11 @@ ScheduleWakeup, /loop), which die with the CLI.
 
 | Tool | Who | What |
 |---|---|---|
-| `create_recurring_task` | a chat | `title`, `instructions` (the description), `every`, `model` (from the list the tool gives), `ends` (the person's span, else "30d"; the server takes it left out as 30 days), `effort`?, `first_run_in`? (the harness is the chat's) |
+| `create_recurring_task` | a chat | `title`, `instructions` (the description), `every`, `model` (from the list the tool gives), `ends` (the person's span, else "30d"; the server takes it left out as 30 days), `on_update` ("notify" or "wake"; left out it is wake, and the answer says so), `effort`?, `first_run_in`? (the harness is the chat's) |
 | `list_recurring_tasks` | a chat | its tasks: state, interval, next run, last run and update, instructions |
-| `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `effort`, `ends`, `paused` |
+| `change_recurring_task` | a chat | `task` and any of `title`, `instructions`, `every`, `model`, `effort`, `ends`, `on_update`, `paused` |
 | `stop_recurring_task` | a chat | `task`, `reason`?: for good; a run going on is stopped |
-| `post_task_update` | a run | `text`: into the parent chat |
+| `post_task_update` | a run | `text`: into the parent chat, to its agent or straight to the person (`on_update`) |
 | `finish_recurring_task` | a run | `reason`, `update`?: the task is done, the parent is told. A run's first call ends nothing and asks whether the whole job is really done; its second ends the task. The news that ends the task goes in `update`, not first through `post_task_update`: finishing always tells the parent, and a post before it would wake the parent's agent twice |
 
 ## The page
@@ -98,7 +140,8 @@ ScheduleWakeup, /loop), which die with the CLI.
   the model (the new-chat sheet's picker, the agent's models) and its effort.
 - **An update** is a quiet line from the task (`chatparts.js` `taskCard`), not a card: "Update from" the
   task by its title (it opens the task) and the run with a link to its chat, and under it the text as
-  Markdown, shut to its first three lines with Show more.
+  Markdown, shut to its first three lines with Show more. One that went to the person alone (a quiet task;
+  the journal's `task_post` notice, `chatfold.js`) is the same line with a chip "Not sent to the agent".
 - **A run** opened says what it is, above its composer ("Run 2 of a recurring task, started by Socrates"),
   with **Open the task**; its instructions are a line of Socrates' ("Run 2 of “…” started") with them
   shut under it, and the question to a run that said nothing a line "Socrates asked the run for its news"
@@ -111,7 +154,7 @@ moves the store's revision, so every page gets it with the next list.
 ```
 GET    /api/tasks?chat=<id>        {"tasks": [taskView…]}
 GET    /api/tasks/{id}             {"task": taskView}   with its instructions, posts and runs
-PATCH  /api/tasks/{id}             {"task"}   any of title, instructions, every, model, effort, ends
+PATCH  /api/tasks/{id}             {"task"}   any of title, instructions, every, model, effort, ends, quiet
                                                         (ends runs a task that expired again);
                                                         400 for one it does not take, 409 for a task that ended
 POST   /api/tasks/{id}/run|pause|resume|stop            {"task"}; 409 for a task that ended,
@@ -123,7 +166,15 @@ DELETE /api/tasks/{id}             204
 
 - `internal/server/tasks_linux_test.go`: a task made through the tool, its run's chat, the update in the
   parent, the next run told the first one's update; a run that finishes its task; five failures pause it;
-  a run that takes too long; changing, pausing, stopping, and a deleted parent taking its tasks along.
+  a run that takes too long; changing, pausing, stopping, and a deleted parent taking its tasks along. A
+  quiet task: its update is the task's line in the parent with no turn there, the chat unread, the push and
+  the page's news "Update · …", Home's reading; the agent handed it with the person's next message, once;
+  changed to wake, the next update starts a turn. A task without `on_update` wakes, and the person's form
+  makes it quiet.
+- `internal/agent/posts_test.go`, `internal/agenthost/post_test.go`: the posts owed to the agent (a message
+  taken back loses none), the note, the host's post op and what a host of an older build is sent.
+  `internal/server/push_test.go` `TestEveryUpdateOfARecurringTaskIsPushed`, `chatfeed_test.go`
+  `TestTheNewsOfARecurringTasksUpdate`: every update is news, in which words.
 - `e2e/tasks.mjs` (`node e2e/run.mjs chat-tasks`): the same in the browser, with the fold, the dialog and its
   buttons, a run opened from its task, and Delete. The scripted agent calls any chat tool with
   `/calltool NAME JSON` on a line of its message.

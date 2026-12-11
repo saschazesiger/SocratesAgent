@@ -519,7 +519,8 @@ only in the session list and in "Not running". Done sessions count only in Done.
 |---|---|
 | **Questions** | `waiting`, or `idle` with `digest.question.source == "text"`; not for a session filed `background` |
 | **Running** | `busy` |
-| **Background tasks** | `tasks` |
+| **Background tasks** | `tasks`; `idle` while a verdict is read, or while a subagent works on |
+| **Recurring** | the recurring tasks, not sessions (TASKS.md): the tile counts every live task (active, paused, or with a run going) of every chat, and its list is those tasks, a row each with Run now and Pause or Resume. A chat at rest whose task runs on (`recurringRest`) is counted here and no longer under Background tasks or Ready |
 | **Finished** | unread, without a text question: `idle`, `unknown`, and also a stopped session (it counts in Not running too); not for a session filed `background` |
 | **Ready** | `idle`, read (or filed `background`, asking or not), without a text question |
 | **Review pending** | `status == review` (any state) |
@@ -834,7 +835,8 @@ sets no unread mark and so is not pushed, as before; it is judged and shown.
   folder counts a pending one like `tasks`.
 - Header: `#sessionOutcome`, a tag beside `#sessionStatus`, "Checking…" or the word; a tap shows
   the reason and what is open.
-- Home: a pending session is under **Background tasks**, then Finished/Ready; rows carry the
+- Home: a pending session is under **Background tasks**, then Finished/Ready (or Recurring, for a
+  chat whose recurring task runs on); rows carry the
   hourglass or the verdict's mark (`.home-badge`), "Finished · Partly done: 2 open" in the meta
   line, and the reason and todos under the summary. `needs_input` and `blocked` are in
   **Needs you** too, unless the session is filed Done or Background.
