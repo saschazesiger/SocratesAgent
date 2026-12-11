@@ -432,18 +432,20 @@ function flowDialog(account, first, opener) {
 // dialog under the agents when the agent is picked.
 export const AGENT_NOTES = {
   antigravity: 'Google’s terms allow one person’s own Google account per Antigravity login and forbid '
-    + 'switching accounts to get past a limit. Antigravity’s account settings in Admin → Programs keep to that by default.',
+    + 'switching accounts to get past a limit. By default a chat never switches to an Antigravity account by itself, '
+    + 'and Antigravity’s account settings in Admin → Programs keep to that too.',
 };
 
 // A list from a server without account settings, or none yet: what the
 // agents' defaults are (config.DefaultAccountPolicy, AntigravityAccountPolicy).
-const DEFAULT_POLICY = { auto_switch: true, auto_continue: true, pick: 'most_left', continue_with: 'any' };
-const DEFAULT_POLICIES = { antigravity: { auto_switch: false, auto_continue: true, pick: 'first', continue_with: 'api_keys' } };
+const DEFAULT_POLICY = { auto_continue: true, pick: 'most_left', continue_with: 'any' };
+const DEFAULT_POLICIES = { antigravity: { auto_continue: true, pick: 'first', continue_with: 'api_keys' } };
 
 /**
  * policy is how the chats of an agent use its accounts, as Admin → Programs
- * sets it: auto_switch and auto_continue (a new chat's defaults), pick
- * (most_left or first) and continue_with (any or api_keys).
+ * sets it: auto_continue (a new chat's default), pick (most_left or first)
+ * and continue_with (any or api_keys). Which accounts a chat may switch to
+ * by itself at a limit is each account's own auto_switch.
  */
 export function policy(agent) {
   return (cached.policies || {})[agent] || DEFAULT_POLICIES[agent] || DEFAULT_POLICY;
@@ -566,6 +568,17 @@ export async function switchChat(chatId, accountId, { when = 'now', goOn = false
   return api('/api/chats/' + encodeURIComponent(chatId) + '/account', {
     method: 'POST', body: { client_id: clientKey(), account: accountId, when, continue: goOn }, attempts: 2, timeout: 20000,
   });
+}
+
+/**
+ * switchTargets is the accounts of an agent a chat may switch to by itself at
+ * a limit: those whose auto_switch is on (Admin → Accounts).
+ */
+export function switchTargets(agent) { return forAgent(agent).filter((a) => a.auto_switch); }
+
+/** setAccountAutoSwitch says whether chats may switch to an account by themselves at a limit. */
+export async function setAccountAutoSwitch(accountId, on) {
+  return api('/api/accounts/' + encodeURIComponent(accountId), { method: 'PATCH', body: { auto_switch: !!on } });
 }
 
 /** setAutoSwitch turns a chat's automatic switch on a limit on or off. */

@@ -178,3 +178,61 @@ func TestOnlyAnUpgradeMarksTheAccountsMigration(t *testing.T) {
 		t.Fatal("a second open marked it")
 	}
 }
+
+// A new account may be switched to at a limit unless it is Antigravity's,
+// and the setting is kept per account. A database of the build before keeps
+// what the agent-wide setting said: each account of an agent takes it, and
+// an agent the settings never named takes its default.
+func TestAccountAutoSwitchDefaultsAndMigrates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*Account{
+		{ID: "c", Agent: "claude", Label: "C", Kind: "subscription"},
+		{ID: "x", Agent: "codex", Label: "X", Kind: "subscription"},
+		{ID: "o", Agent: "opencode", Label: "O", Kind: "api_key"},
+		{ID: "g", Agent: "antigravity", Label: "G", Kind: "subscription"},
+	} {
+		if err := st.CreateAccount(a); err != nil {
+			t.Fatal(err)
+		}
+		if a.AutoSwitch != DefaultAutoSwitch(a.Agent) {
+			t.Fatalf("%s starts with auto_switch %v", a.ID, a.AutoSwitch)
+		}
+	}
+	if got, _ := st.GetAccount("g"); got.AutoSwitch {
+		t.Fatal("a new Antigravity account may be switched to")
+	}
+	if err := st.SetAccountAutoSwitch("c", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetAccount("c"); got.AutoSwitch {
+		t.Fatal("the switch off did not stay")
+	}
+
+	// The build before: no column, the setting agent-wide. Claude's was
+	// switched off, Antigravity's on, Codex's left out.
+	settings := `{"harnesses":{"claude":{"accounts":{"auto_switch":false}},"antigravity":{"accounts":{"auto_switch":true}},"opencode":{"accounts":{"pick":"first"}}}}`
+	for _, q := range []string{`ALTER TABLE accounts DROP COLUMN auto_switch`, `PRAGMA user_version = 13`} {
+		if _, err := st.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.SetKV("settings", settings); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for id, want := range map[string]bool{"c": false, "x": true, "o": true, "g": true} {
+		got, err := st.GetAccount(id)
+		if err != nil || got.AutoSwitch != want {
+			t.Fatalf("%s after the upgrade: %+v %v, want auto_switch %v", id, got, err, want)
+		}
+	}
+}

@@ -46,7 +46,10 @@ var ErrNotFound = errors.New("not found")
 // Version 13 adds a chat's repository, base and branch (repo, base, branch):
 // a chat in a GitHub repository works in a worktree of its own on a branch
 // of its own (docs/design/REPOS.md §8).
-const SchemaVersion = 13
+// Version 14 adds accounts.auto_switch: whether a chat may switch to the
+// account by itself when its own reaches a limit, which replaces the
+// agent-wide setting (addAccountColumns).
+const SchemaVersion = 14
 
 // accountsVersion is the schema that brought accounts. A database brought up
 // to it from an older one is of a build whose agents ran on their own
@@ -198,6 +201,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   limits        TEXT NOT NULL DEFAULT '',
   limits_at     INTEGER NOT NULL DEFAULT 0,
   limited_until INTEGER NOT NULL DEFAULT 0,
+  auto_switch   INTEGER NOT NULL DEFAULT 1,
   secret        BLOB,
   updated_at    INTEGER NOT NULL
 );
@@ -369,6 +373,9 @@ func migrate(db *sql.DB, path string) error {
 	// CREATE TABLE IF NOT EXISTS does nothing to a table that is already
 	// there, so a column added to an existing table has to be added by hand.
 	if err := addSessionColumns(db); err != nil {
+		return err
+	}
+	if err := addAccountColumns(db); err != nil {
 		return err
 	}
 	if legacy || (version > 0 && version < accountsVersion) {
@@ -607,6 +614,52 @@ func statusFromArchive(db *sql.DB) error {
 		}
 		if _, err := tx.Exec(`ALTER TABLE sessions DROP COLUMN ` + col); err != nil {
 			return fmt.Errorf("drop sessions.%s: %w", col, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// addAccountColumns brings an accounts table from an older build up to the
+// current shape. auto_switch replaced the agent-wide "switch to another
+// account at a limit" (settings.harnesses.<agent>.accounts.auto_switch): each
+// account of an agent starts with what that setting said, and an agent whose
+// setting was never written with what its default was (off for
+// Antigravity, on for the others).
+func addAccountColumns(db *sql.DB) error {
+	has, err := hasColumn(db, "accounts", "auto_switch")
+	if err != nil || has {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`ALTER TABLE accounts ADD COLUMN auto_switch INTEGER NOT NULL DEFAULT 1`); err != nil {
+		return fmt.Errorf("add accounts.auto_switch: %w", err)
+	}
+	var raw string
+	if err := tx.QueryRow(`SELECT value FROM kv WHERE key = 'settings'`).Scan(&raw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read the settings: %w", err)
+	}
+	var settings struct {
+		Harnesses map[string]struct {
+			Accounts struct {
+				AutoSwitch *bool `json:"auto_switch"`
+			} `json:"accounts"`
+		} `json:"harnesses"`
+	}
+	_ = json.Unmarshal([]byte(raw), &settings)
+	for _, agent := range []string{"claude", "codex", "opencode", "antigravity"} {
+		on := agent != "antigravity"
+		if h, ok := settings.Harnesses[agent]; ok && h.Accounts.AutoSwitch != nil {
+			on = *h.Accounts.AutoSwitch
+		}
+		if on {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE accounts SET auto_switch = 0 WHERE agent = ?`, agent); err != nil {
+			return fmt.Errorf("seed accounts.auto_switch: %w", err)
 		}
 	}
 	return tx.Commit()

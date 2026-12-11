@@ -26,7 +26,7 @@ than any agent's built-in one.
 | Storage | One local folder holds everything incl. all chats; S3 = periodic backup only, never used live. |
 | Backup scope | Everything **except working directories** (code lives in git). |
 | Permissions | **Always allow everything** (as today's HARNESS-POLICY). No approval UI for tool use. |
-| Limit reached | Per-chat option "Switch account automatically when a limit is reached", starting from its agent's setting (revised 2026-12-02; it was off for every chat): **on** for Claude Code, Codex and OpenCode, **off** for Antigravity (HARNESS-POLICY.md "Accounts"). Off: the chat stops with a one-tap "Continue with <account>" card and a push. |
+| Limit reached | Per-chat option "Switch account automatically when a limit is reached", on by default; it goes only to accounts that allow it, each account's own setting (revised 2026-12-11; an agent-wide setting from 2026-12-02, off for every chat before): **on** for Claude Code's, Codex's and OpenCode's accounts, **off** for Antigravity's (HARNESS-POLICY.md "Accounts"). Off, or with no such account: the chat stops with a one-tap "Continue with <account>" card and a push. |
 | Existing agent sessions | **Clean cut.** Claude/Codex/OpenCode terminal sessions are not carried over; Shell sessions stay. |
 | `ask_user` | **Never blocks** (revised 2026-11-27; it always waited before). A question goes into the person's queue and the call returns at once; the agent does all the work that does not depend on the answer, then ends its turn, and the answer arrives as a message (§5). |
 | Outside multi-account setups | `~/.codex-multi` and `~/.config/opencode-multi-auth` are **ignored**; accounts are created in Socrates. |
@@ -253,8 +253,9 @@ plan/email (read from the agent, shown behind the info tip), limits snapshot.
   starts a fresh thread seeded with a handoff summary, telling the person.
 - When an account hits its limit mid-turn (`rate_limit` event / error):
   - **Auto-switch on** (per-chat option in the chat's ⋮ and in the new-session sheet, default
-    off): the host switches to the recommended account of the same agent that still has headroom
-    and re-sends the interrupted turn ("continue"); the chat shows an `account.switched` divider
+    on since 2026-12-11): the host switches to the recommended account of the same agent that
+    still has headroom, among the accounts that allow it (each account's own setting in Admin →
+    Accounts), and re-sends the interrupted turn ("continue"); the chat shows an `account.switched` divider
     with the reason. If no account has headroom it behaves as "off".
   - **Off:** the chat stops with a "Limit reached — renews in 2 h 10 min" card and one-tap
     "Continue with <account>" buttons; a push is sent.

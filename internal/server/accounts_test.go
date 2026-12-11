@@ -447,6 +447,20 @@ func TestALimitStopsTheChatOrSwitchesIt(t *testing.T) {
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("auto-switch on: %d", res.StatusCode)
 	}
+	// An account the person said a chat may not switch to by itself is
+	// never the one, however much it has left.
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"auto_switch": false}); code != http.StatusOK ||
+		!strings.Contains(raw, `"auto_switch":false`) {
+		t.Fatalf("B off: %d %s", code, raw)
+	}
+	c.reply(t, id, "m1b", "/limit")
+	time.Sleep(time.Second)
+	if n := count(c.journal(t, id), isEv(agent.TypeAccountSwitched)); n != 0 {
+		t.Fatalf("a switch to an account switched off: %d", n)
+	}
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"auto_switch": true}); code != http.StatusOK {
+		t.Fatalf("B on: %d %s", code, raw)
+	}
 	c.send(t, id, "m2", "/limit")
 	events := c.waitJournal(t, id, 20*time.Second, "the switch and the continue", func(events []agent.Event) bool {
 		return count(events, isEv(agent.TypeAccountSwitched)) == 1 &&

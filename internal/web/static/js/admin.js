@@ -161,8 +161,9 @@ const ACCOUNT_AGENTS = ['claude', 'codex', 'opencode', 'antigravity'];
 // What an agent's account settings mean, where its terms say more.
 const ACCOUNT_NOTES = {
   antigravity: 'Google’s terms allow one person’s own Google account per Antigravity login and forbid switching '
-    + 'accounts to get past a limit. The defaults keep to that: a chat stays on its account, a new one starts on the '
-    + 'first, and Continue with offers API keys only. Changing them is your call.',
+    + 'accounts to get past a limit. The defaults keep to that: a new chat starts on the first account, Continue with '
+    + 'offers API keys only, and in Admin → Accounts no Antigravity account is one a chat switches to by itself. '
+    + 'Changing them is your call.',
 };
 
 // Every option in the catalogue is start-only: a session that is running keeps
@@ -733,8 +734,28 @@ function accountRow(account) {
   }, iconEl('trash', 18)));
   const grip = gripButton('Move ' + account.label);
   return el('div', { class: 'so-account', 'data-id': account.id, 'data-account-state': account.state },
-    grip, el('div', { class: 'so-account__main' }, name, state, meters),
+    grip, el('div', { class: 'so-account__main' }, name, state, meters, autoSwitchCheck(account)),
     el('div', { class: 'so-account__actions' }, actions));
+}
+
+// autoSwitchCheck is the account's own "a chat may switch to it by itself
+// when its account reaches a limit", saved the moment it is ticked. Off, the
+// account is still in every account picker and a limit card's Continue
+// with: only the automatic switch leaves it out.
+function autoSwitchCheck(account) {
+  const input = el('input', { type: 'checkbox', 'data-action': 'account-auto-switch', 'aria-label': 'A chat may switch to ' + account.label + ' by itself at a limit' });
+  input.checked = !!account.auto_switch;
+  input.addEventListener('change', async () => {
+    try {
+      await accounts.setAccountAutoSwitch(account.id, input.checked);
+      await accounts.load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+      await loadAccounts();
+    }
+  });
+  return el('label', { class: 'ds-check' }, input,
+    el('span', { text: 'A chat may switch to it by itself at a limit' }));
 }
 
 // signInAccount runs a subscription's sign-in, or takes a new key for an
@@ -1232,10 +1253,10 @@ function harnessCard(harness) {
 }
 
 // accountSettings is how the chats of an agent use its accounts: whether a
-// chat switches to another account at a limit and goes on by itself when the
-// limit renews (a new chat's defaults, which its menu changes for itself),
-// which account a new chat starts on, and what a limit's Continue with
-// offers.
+// chat goes on by itself when the limit renews (a new chat's default, which
+// its menu changes for itself), which account a new chat starts on, and what
+// a limit's Continue with offers. Which accounts a chat switches to by
+// itself at a limit is each account's own switch (Admin → Accounts).
 function accountSettings(harness) {
   const id = (key) => 'opt-' + harness.id + '-accounts-' + key;
   const check = (key, text) => {
@@ -1255,11 +1276,10 @@ function accountSettings(harness) {
   return el('fieldset', { class: 'ds-fieldset ds-fieldset--outlined', 'data-accounts': harness.id },
     el('legend', { class: 'ds-fieldset__legend', text: 'Accounts' }),
     note ? el('p', { class: 'ds-fieldset__hint', text: note }) : null,
-    check('auto_switch', 'Switch to another account when one reaches its limit'),
     check('auto_continue', 'Go on by itself when the limit renews'),
     el('div', { class: 'ds-form-grid ds-form-grid--2' },
       select('pick', 'A new chat starts on', [['most_left', 'The account with the most left'], ['first', 'The first account']],
-        'Also the account a switch at a limit goes to, and a recurring task’s run starts on.'),
+        'Also which of the accounts allowed for it a switch at a limit goes to, and the account a recurring task’s run starts on.'),
       select('continue_with', 'At a limit, Continue with offers',
         [['any', 'Every other account'], ['api_keys', 'API keys only']], 'The account picker always offers them all.')),
   );

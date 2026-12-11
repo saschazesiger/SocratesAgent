@@ -16860,8 +16860,9 @@ async function chatultracode() {
 // Accounts card by the code Google's page shows (one it refuses asked again),
 // its address and its windows, the note on Google's terms; the account
 // settings every agent has in Admin, Antigravity's defaults keeping to those
-// terms; a chat that answers over ACP, its menu's automatic switch off; at
-// its limit a "Continue with" that offers an API key, never the other Google
+// terms; no Antigravity account one a chat switches to by itself (each
+// account's own box in Admin); a chat that answers over ACP, with no
+// automatic switch in its menu; at its limit a "Continue with" that offers an API key, never the other Google
 // account; and set to "every other account" in Admin, Google B too.
 async function antigravityscenario() {
   const s = await start({ viewport: { width: 1280, height: 900 } });
@@ -16884,16 +16885,18 @@ async function antigravityscenario() {
     // Every agent with accounts has the same account settings in Admin;
     // only the defaults differ.
     const policyOf = (agent) => page.evaluate((id) => ({
-      auto_switch: document.getElementById('opt-' + id + '-accounts-auto_switch').checked,
+      auto_switch: !!document.getElementById('opt-' + id + '-accounts-auto_switch'),
       auto_continue: document.getElementById('opt-' + id + '-accounts-auto_continue').checked,
       pick: document.getElementById('opt-' + id + '-accounts-pick').value,
       continue_with: document.getElementById('opt-' + id + '-accounts-continue_with').value,
     }), agent);
     const policies = {};
     for (const agent of ['claude', 'codex', 'opencode', 'antigravity']) policies[agent] = await policyOf(agent);
-    const best = { auto_switch: true, auto_continue: true, pick: 'most_left', continue_with: 'any' };
+    // Whether a chat switches to an account by itself is no setting of the
+    // agent's but each account's own (below).
+    const best = { auto_switch: false, auto_continue: true, pick: 'most_left', continue_with: 'any' };
     ok(['claude', 'codex', 'opencode'].every((a) => JSON.stringify(policies[a]) === JSON.stringify(best)),
-      'Claude Code, Codex and OpenCode have the same account settings, switching at a limit by default', JSON.stringify(policies));
+      'Claude Code, Codex and OpenCode have the same account settings, with no agent-wide switch at a limit', JSON.stringify(policies));
     ok(JSON.stringify(policies.antigravity) === JSON.stringify({ auto_switch: false, auto_continue: true, pick: 'first', continue_with: 'api_keys' }),
       'and Antigravity the same ones, set to keep a chat on its Google account', JSON.stringify(policies.antigravity));
     await page.$eval('#harness-antigravity [data-accounts]', (n) => n.scrollIntoView({ block: 'center' }));
@@ -16940,6 +16943,17 @@ async function antigravityscenario() {
     let list = await accountsOf(s);
     ok(list.filter((x) => x.agent === 'antigravity' && x.state === 'signed_in').length === 3, 'two Google accounts and a key, all usable',
       list.map((x) => x.label + ':' + x.state).join(','));
+    // None of them is one a chat switches to by itself, and Admin's row
+    // says so with each account's own box.
+    ok(list.filter((x) => x.agent === 'antigravity').every((x) => x.auto_switch === false),
+      'no Antigravity account is one a chat switches to by itself', list.map((x) => x.label + ':' + x.auto_switch).join(','));
+    await page.goto(s.url + '/admin', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector(accountRowSel(b.id) + ' [data-action="account-auto-switch"]', { timeout: 20000 });
+    const boxes = await page.$$eval('#accountList .so-account-group[data-agent="antigravity"] [data-action="account-auto-switch"]',
+      (n) => n.map((x) => x.checked));
+    ok(boxes.length === 3 && boxes.every((x) => !x), 'Admin → Accounts has each account’s switch at a limit, off for Antigravity', JSON.stringify(boxes));
+    await page.$eval(accountRowSel(b.id), (n) => n.scrollIntoView({ block: 'center' }));
+    await shot(page, 'antigravity-account-auto-switch');
 
     // A chat on Google A answers over ACP.
     const made = await post('/api/chats', { client_id: 'e2e-agy-chat', harness: 'antigravity', account: a.id, workdir_mode: 'dynamic' });
@@ -16990,12 +17004,11 @@ async function antigravityscenario() {
     ok(said && !users.includes('/compact') && !added.some((m) => m.role === 'assistant' && !m.parts),
       '/compact says the conversation was compacted, with no bubble of its own and no empty answer', JSON.stringify({ said, added }));
 
-    // Its menu has the automatic switch, off by Antigravity's setting.
+    // Its menu has no automatic switch: no account is one to switch to.
     await sessionMenu(page);
     await page.waitForSelector(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="auto-continue"]', { timeout: 5000 });
-    const autoSwitch = await page.$eval(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="auto-switch"]',
-      (n) => n.getAttribute('aria-checked')).catch(() => null);
-    ok(autoSwitch === 'false', 'its menu has the automatic switch of accounts, off', String(autoSwitch));
+    const autoSwitch = await page.$(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="auto-switch"]');
+    ok(!autoSwitch, 'its menu offers no automatic switch of accounts, with no account to switch to', String(!!autoSwitch));
     await page.keyboard.press('Escape');
 
     // At its limit, Continue with offers the key and not Google B.
@@ -17385,7 +17398,7 @@ async function chataccount() {
     // On by the agent's setting (Admin → Programs); this chat goes without
     // it, so that its limits come to the card.
     const auto = await page.$eval('#nsAutoSwitch', (n) => n.checked && !n.closest('[hidden]'));
-    ok(auto, 'and offers the automatic switch, on as the agent’s setting says', String(auto));
+    ok(auto, 'and offers the automatic switch, on by default', String(auto));
     await page.click('#nsAutoSwitch');
     await page.click('#nsAccount .so-drop__field');
     await page.waitForSelector('#nsAccount .ds-combo__option[data-value="' + alpha.id + '"]', { timeout: 5000 });

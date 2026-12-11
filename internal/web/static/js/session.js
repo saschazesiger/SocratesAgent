@@ -1566,8 +1566,11 @@ function rowFacts(session, running = null, mcp = null) {
     : session.options?.account
       ? accounts.labelOf(session.options.account) || session.options.account
       : '';
-  if (account || session.options?.auto_switch) {
-    facts.push(['Account', [account, session.options?.auto_switch ? 'switches at a limit' : ''].filter(Boolean).join(' · ')]);
+  // It switches only with somewhere to go: another account allowed for it.
+  const switches = !!session.options?.auto_switch
+    && accounts.switchTargets(session.harness).some((a) => a.id !== session.options?.account);
+  if (account || switches) {
+    facts.push(['Account', [account, switches ? 'switches at a limit' : ''].filter(Boolean).join(' · ')]);
   }
   if (session.options?.ultracode) facts.push(['Ultracode', 'On']);
   if (Number(session.start_at)) facts.push(['Starts by itself', new Date(Number(session.start_at)).toLocaleString()]);
@@ -2913,11 +2916,13 @@ async function openSessionMenu(anchor, id) {
     add('mcp', 'MCP servers\u2026', 'server', () => mcpDialog(session, anchor));
     add('compact', 'Compact the conversation', 'archive', () => compactChat(session));
     add('export', 'Download the conversation', 'download', () => exportChat(session));
-    // Per chat, starting from its agent's setting (Admin → Programs): at a
-    // limit the chat goes on with another account instead of stopping
-    // (REBUILD.md §4.3).
-    const on = !!session.options?.auto_switch;
-    add('auto-switch', 'Switch accounts at a limit', '', () => setAutoSwitch(session, !on), on, 'menuitemcheckbox');
+    // Per chat, on unless switched off: at a limit the chat goes on with
+    // another account allowed for that (Admin → Accounts) instead of
+    // stopping (REBUILD.md §4.3). Offered only when there is one to go to.
+    if (accounts.switchTargets(session.harness).some((a) => a.id !== session.options?.account)) {
+      const on = !!session.options?.auto_switch;
+      add('auto-switch', 'Switch accounts at a limit', '', () => setAutoSwitch(session, !on), on, 'menuitemcheckbox');
+    }
     // On unless switched off, per chat: a turn stopped by a limit goes on
     // by itself once the limit has renewed, and a failed one is tried again
     // with a backoff (server retry.go).

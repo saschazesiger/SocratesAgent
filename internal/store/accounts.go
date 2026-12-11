@@ -39,18 +39,22 @@ type Account struct {
 	Limits       json.RawMessage `json:"limits,omitempty"`
 	LimitsAt     int64           `json:"limits_at,omitempty"`
 	LimitedUntil int64           `json:"limited_until,omitempty"`
+	// AutoSwitch is whether a chat of the agent may switch to this account by
+	// itself when the account it runs on reaches a limit. A new account
+	// starts with DefaultAutoSwitch of its agent.
+	AutoSwitch bool `json:"auto_switch"`
 	// Secret is the sealed API key. It is never encoded.
 	Secret []byte `json:"-"`
 }
 
 const accountCols = `id, agent, label, kind, created_at, sort_order, state, state_detail, email, plan,
-                     provider, origin, limits, limits_at, limited_until, secret, updated_at`
+                     provider, origin, limits, limits_at, limited_until, auto_switch, secret, updated_at`
 
 func scanAccount(row interface{ Scan(...any) error }) (*Account, error) {
 	a := &Account{}
 	var limits string
 	err := row.Scan(&a.ID, &a.Agent, &a.Label, &a.Kind, &a.CreatedAt, &a.Order, &a.State, &a.StateDetail,
-		&a.Email, &a.Plan, &a.Provider, &a.Origin, &limits, &a.LimitsAt, &a.LimitedUntil, &a.Secret, &a.UpdatedAt)
+		&a.Email, &a.Plan, &a.Provider, &a.Origin, &limits, &a.LimitsAt, &a.LimitedUntil, &a.AutoSwitch, &a.Secret, &a.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -63,7 +67,15 @@ func scanAccount(row interface{ Scan(...any) error }) (*Account, error) {
 	return a, nil
 }
 
-// CreateAccount inserts an account at the end of the list. An account with
+// DefaultAutoSwitch is whether a new account of the agent may be switched to
+// automatically at a limit: yes, except for Antigravity, whose Google
+// accounts must not be rotated to get past a quota
+// (docs/design/HARNESS-POLICY.md, "Accounts"). The person changes it per
+// account.
+func DefaultAutoSwitch(agent string) bool { return agent != "antigravity" }
+
+// CreateAccount inserts an account at the end of the list, with its agent's
+// DefaultAutoSwitch. An account with
 // the Origin of one already there is not made twice: the caller gets the one
 // that exists, which is what lets an interrupted migration run again.
 func (s *Store) CreateAccount(a *Account) error {
@@ -88,13 +100,14 @@ func (s *Store) CreateAccount(a *Account) error {
 		return err
 	}
 	a.Order = int(last.Int64) + 1
+	a.AutoSwitch = DefaultAutoSwitch(a.Agent)
 	limits := ""
 	if len(a.Limits) > 0 {
 		limits = string(a.Limits)
 	}
-	_, err := s.db.Exec(`INSERT INTO accounts(`+accountCols+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.Exec(`INSERT INTO accounts(`+accountCols+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Agent, a.Label, a.Kind, a.CreatedAt, a.Order, a.State, a.StateDetail, a.Email, a.Plan,
-		a.Provider, a.Origin, limits, a.LimitsAt, a.LimitedUntil, a.Secret, a.UpdatedAt)
+		a.Provider, a.Origin, limits, a.LimitsAt, a.LimitedUntil, a.AutoSwitch, a.Secret, a.UpdatedAt)
 	return err
 }
 
@@ -139,6 +152,12 @@ func (s *Store) updateAccount(id, query string, args ...any) error {
 // RenameAccount gives an account a new label.
 func (s *Store) RenameAccount(id, label string) error {
 	return s.updateAccount(id, `label = ?`, label)
+}
+
+// SetAccountAutoSwitch records whether a chat may switch to the account by
+// itself at a limit.
+func (s *Store) SetAccountAutoSwitch(id string, on bool) error {
+	return s.updateAccount(id, `auto_switch = ?`, on)
 }
 
 // SetAccountState records whether an account can be used, and why not.

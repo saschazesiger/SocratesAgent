@@ -149,13 +149,11 @@ type AntigravityOptions struct {
 }
 
 // AccountPolicy is how the chats of an agent use its accounts. Every agent
-// with accounts has the same four settings; only their defaults differ, each
-// the best one for that agent (DefaultHarnesses).
+// with accounts has the same three settings; only their defaults differ, each
+// the best one for that agent (DefaultHarnesses). Which accounts a chat may
+// switch to by itself at a limit is each account's own setting
+// (store.Account.AutoSwitch), no longer one of the agent's.
 type AccountPolicy struct {
-	// AutoSwitch: a new chat switches to another of the agent's accounts by
-	// itself when its account runs into a limit. The chat's own switch (its
-	// menu, the new-chat sheet) starts from this.
-	AutoSwitch bool `json:"auto_switch"`
 	// AutoContinue: a new chat stopped at a limit goes on by itself once
 	// the limit renews.
 	AutoContinue bool `json:"auto_continue"`
@@ -183,18 +181,18 @@ const (
 )
 
 // DefaultAccountPolicy is what suits Claude Code, Codex and OpenCode: a chat
-// switches to the account with the most left when its own runs into a
-// limit, goes on by itself when the limit renews, starts on the account
-// with the most left, and may be continued on any other account.
+// goes on by itself when the limit renews, starts on the account with the
+// most left (and switches at a limit to the one with the most left), and may
+// be continued on any other account.
 func DefaultAccountPolicy() AccountPolicy {
-	return AccountPolicy{AutoSwitch: true, AutoContinue: true, Pick: PickMostLeft, ContinueWith: ContinueAny}
+	return AccountPolicy{AutoContinue: true, Pick: PickMostLeft, ContinueWith: ContinueAny}
 }
 
 // AntigravityAccountPolicy is Antigravity's: Google's terms let a login be
 // one person's own Google account and forbid rotating accounts to get past a
-// quota (docs/design/research/10-antigravity.md §1), so a chat does not
-// switch by itself, starts on the first account and is continued with API
-// keys only. The person may change
+// quota (docs/design/research/10-antigravity.md §1), so a chat starts on
+// the first account and is continued with API keys only, and its accounts
+// start with "Switch to it at a limit" off (store.DefaultAutoSwitch). The person may change
 // each of these; Admin says what Google's terms say.
 func AntigravityAccountPolicy() AccountPolicy {
 	return AccountPolicy{AutoContinue: true, Pick: PickFirst, ContinueWith: ContinueAPIKeys}

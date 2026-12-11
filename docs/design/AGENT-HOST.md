@@ -1716,7 +1716,7 @@ out `host.json`'s `env` and `secret_env` (`paths.Redacted`), takes `secrets.key`
 |---|---|---|
 | `GET /api/accounts` | – | `{accounts: [<account>], recommended: {<agent>: <id>}, agents}`; each with `limits` (5h/7d windows), `chats` (how many run on it), `recommended`, `rank` (its place among its agent's accounts in the order to take them, from 1: room left, the most first; no reading; at a limit, the soonest renewal first; not signed in - `rankAccounts`, whose first that can be taken is the recommendation), `signin` (a flow under way) |
 | `POST /api/accounts` | `agent`, `kind`, `label`, `key`?, `provider`? | 201 `{account}` |
-| `PATCH /api/accounts/{id}` | `label`?, `key`?, `provider`? | `{account}` |
+| `PATCH /api/accounts/{id}` | `label`?, `key`?, `provider`?, `auto_switch`? (a chat may switch to it by itself at a limit) | `{account}` |
 | `DELETE /api/accounts/{id}` | – | `{ok, chats}`: the chats that ran on it are left without an account (`account_removed`, REBUILD.md §4.5) and parked once idle; its folder goes once none runs on it (a removal that waits is kept in the kv table as `accounts.removals`). 409 for one that holds an agent's own sign-in from HOME (`origin` `~/.claude`, `~/.codex`, `~/.local/share/opencode`); one made of a profile goes, with the link left in the profile's place |
 | `PUT /api/accounts/order` | `order`: every id | `{ok}`; 409 when the list changed |
 | `POST`/`GET`/`DELETE /api/accounts/{id}/signin`, `POST …/signin/code` | above | `{signin: <flow>}` or `{session}` |
@@ -1747,9 +1747,11 @@ the person's first signed-in account in their order, whatever its usage (HARNESS
 **At a limit** (`turn.ended{limited}`): the limit renews when the turn's end says (`resets_at`),
 else when the latest of the account's windows read as used up renews (`limitRenews`, the same time
 the chat's brief keeps for the automatic continue and the limit card says); that is the account's
-`limited_until` (an hour when nothing says). A chat with `auto_switch` (its agent's setting unless
-the sheet or the chat's ⋮ set it: on for Claude Code, Codex and OpenCode, off for Antigravity,
-HARNESS-POLICY.md "Accounts") is switched by the server to the recommended other account, `when:
+`limited_until` (an hour when nothing says). A chat with `auto_switch` (on unless
+the sheet or the chat's ⋮ set it off) is switched by the server to the recommended other account
+among those a chat may switch to by itself (each account's `auto_switch`: on for Claude Code's,
+Codex's and OpenCode's, off for Antigravity's unless the person ticks it, HARNESS-POLICY.md
+"Accounts"; `switchTargets`), `when:
 now`, `continue: true`, `client_id` `auto-<turn>`, reason "The limit of <label> was reached.". A
 chat the
 person already moves to another account (a switch to it in the outbox, as an "After this turn"

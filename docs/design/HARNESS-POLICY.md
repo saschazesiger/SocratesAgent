@@ -291,11 +291,13 @@ a quota. Antigravity has the same account settings as every agent with accounts 
 → Accounts, `config.AccountPolicy`, "Accounts" below), and its defaults
 (`config.AntigravityAccountPolicy`, the owner's "Safe" choice of 2026-12-02) keep to those terms:
 
-- **Switch to another account at a limit: off.** A new chat, a task's run and a subagent start
-  without the automatic switch.
+- **A chat may switch to it by itself at a limit: off** for every Antigravity account (since
+  2026-12-11 each account's own setting, `store.DefaultAutoSwitch`): no chat, task run or
+  subagent moves to another Google account by itself until the person ticks that account's box.
 - **A new chat starts on: the first account.** A new chat that names no account, every run of a
   recurring task and an automatic switch take the first signed-in Antigravity account in the
-  person's order, whatever its usage (`recommendAccount`).
+  person's order, whatever its usage (`recommendAccount`). An automatic switch, once an account
+  is allowed for it, takes the first of those allowed.
 - **Continue with offers: API keys only.** A limit card's "Continue with…" lists only API-key
   accounts besides the chat's own (`accounts.ContinuesWith`, `accounts.js` `continuesWith`). The
   server refuses a continue to another Google sign-in with 409.
@@ -323,21 +325,33 @@ account works again once it is verified there (`antigravity/verify.go`):
 
 ## Accounts
 
-Every agent with accounts (Claude Code, Codex, OpenCode, Antigravity) has the same four account
+Every agent with accounts (Claude Code, Codex, OpenCode, Antigravity) has the same three account
 settings, in `settings.harnesses.<agent>.accounts`, each defaulting to what is best for that
-agent:
+agent, and each account one of its own:
 
 | Setting | Values | Claude Code, Codex, OpenCode | Antigravity |
 |---|---|---|---|
-| `auto_switch`: switch to another account at a limit | on, off | on | off |
+| Per account, `auto_switch`: a chat may switch to it by itself at a limit | on, off | on | off |
 | `auto_continue`: go on by itself when the limit renews | on, off | on | on |
 | `pick`: the account a new chat, a task's run and an automatic switch take | `most_left`, `first` | `most_left` | `first` |
 | `continue_with`: what a limit card's "Continue with…" offers | `any`, `api_keys` | `any` | `api_keys` |
 
-`auto_switch` and `auto_continue` are a new chat's defaults: the new-chat sheet's box and the
-chat's ⋮ change them per chat, and `POST /api/chats` without them takes the setting. A task's run
-and a subagent take `auto_switch` from the setting and always go on by themselves (nobody waits on
-them). `GET /api/accounts` carries every agent's settings as `policies`.
+**Which accounts a chat switches to by itself is each account's own setting** (decided
+2026-12-11; it was one switch per agent before). Admin → Accounts has a box on each account,
+"A chat may switch to it by itself at a limit" (`accounts.auto_switch`, `PATCH /api/accounts/{id}
+{auto_switch}`, live at once). A new account starts with its agent's default
+(`store.DefaultAutoSwitch`: off for Antigravity, on for the others); the upgrade to schema 14 gave
+every account of an agent what that agent's old `auto_switch` setting said. At a limit the
+automatic switch takes, of the accounts with the box on, the one `pick` says (`switchTargets`,
+`recommendAccount`); with none it stops as with the switch off. An account with the box off is
+still in every account picker and in "Continue with…": only the automatic switch leaves it out.
+
+A chat's own switch (the new-chat sheet's box, the chat's ⋮) is on unless the person switches it
+off; the sheet and the ⋮ offer it only when the agent has another account with the box on. A task's
+run and a subagent always have it on. `auto_continue` is a new chat's default: the sheet and the ⋮
+change it per chat, and `POST /api/chats` without it takes the setting; a task's run and a subagent
+always go on by themselves (nobody waits on them). `GET /api/accounts` carries every agent's
+settings as `policies`, and each account its `auto_switch`.
 
 ## MCP servers of a folder
 

@@ -731,9 +731,9 @@ func (s *Server) agentWords(harness, model, effort string) string {
 
 // makeSubChat makes a subagent's chat and sends it its job.
 func (s *Server) makeSubChat(ctx context.Context, parent *store.Session, sub *store.Subagent) error {
-	// It switches accounts at a limit as its agent's setting says, and
+	// It switches at a limit to an account that may be switched to, and
 	// always goes on by itself when the limit renews: its parent waits on it.
-	opts := withChatAccount(nil, "", s.Settings().Harnesses.Accounts(sub.Harness).AutoSwitch)
+	opts := withChatAccount(nil, "", true)
 	opts = withAutoContinue(opts, true)
 	if mcp := chatOption(parent.Options, "mcp"); len(mcp) > 0 && string(mcp) != "null" {
 		opts = withOption(opts, "mcp", mcp)

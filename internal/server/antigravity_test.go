@@ -146,14 +146,13 @@ func TestAnAntigravityChatKeepsItsGoogleAccountByDefault(t *testing.T) {
 	}
 }
 
-// Antigravity's account settings are the person's: switched to switch at a
-// limit and continue with any account, its chat moves to the other Google
-// account by itself, as any agent's does.
+// Antigravity's account settings are the person's: with "Switch to it at a
+// limit" on for the other Google account and continue with any account,
+// its chat moves to it by itself, as any agent's does.
 func TestAntigravityAccountSettingsAreThePersons(t *testing.T) {
 	withFakeAgents(t)
 	c := newChatEnv(t, time.Hour)
 	next := c.srv.Settings()
-	next.Harnesses.Antigravity.Accounts.AutoSwitch = true
 	next.Harnesses.Antigravity.Accounts.ContinueWith = config.ContinueAny
 	next.Harnesses.Antigravity.Accounts.Pick = config.PickMostLeft
 	if err := c.srv.saveSettings(next); err != nil {
@@ -161,6 +160,9 @@ func TestAntigravityAccountSettingsAreThePersons(t *testing.T) {
 	}
 	a := c.agyAccount(t, "Google A", accounts.Subscription, "")
 	b := c.agyAccount(t, "Google B", accounts.Subscription, "")
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"auto_switch": true}); code != http.StatusOK {
+		t.Fatalf("switch B on: %d %s", code, raw)
+	}
 	id := c.createAgentChat(t, accounts.Antigravity, map[string]any{"account": a})
 	c.sendTaken(t, id, "m1", "hello there")
 	c.waitJournal(t, id, 30*time.Second, "the first turn", turnsEnded(1))

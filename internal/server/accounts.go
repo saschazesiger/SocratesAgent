@@ -122,6 +122,9 @@ type accountView struct {
 	StateDetail string `json:"state_detail,omitempty"`
 	Order       int    `json:"order"`
 	CreatedAt   int64  `json:"created_at"`
+	// AutoSwitch is whether a chat of the agent may switch to it by itself
+	// when its own account reaches a limit (onLimit).
+	AutoSwitch bool `json:"auto_switch"`
 	// Email, Plan and Provider are behind the account's "i".
 	Email    string `json:"email,omitempty"`
 	Plan     string `json:"plan,omitempty"`
@@ -268,7 +271,7 @@ func (h *accountHub) views(ctx context.Context) ([]accountView, map[string]strin
 func viewOf(a store.Account, chats int) accountView {
 	return accountView{
 		ID: a.ID, Agent: a.Agent, Label: a.Label, Kind: a.Kind, State: a.State, StateDetail: a.StateDetail,
-		Order: a.Order, CreatedAt: a.CreatedAt, Email: a.Email, Plan: a.Plan, Provider: a.Provider,
+		Order: a.Order, CreatedAt: a.CreatedAt, AutoSwitch: a.AutoSwitch, Email: a.Email, Plan: a.Plan, Provider: a.Provider,
 		Origin: a.Origin, LimitedUntil: a.LimitedUntil, Chats: chats,
 	}
 }
@@ -807,7 +810,8 @@ func (h *accountHub) noteRefused(id string) {
 
 // onLimit is REBUILD.md §4.3's limit: with the chat's automatic switch on,
 // the chat goes on with the recommended account of its agent that still has
-// headroom, telling it to continue; otherwise - or with no such account -
+// headroom among those that may be switched to (switchTargets), telling it
+// to continue; otherwise - or with no such account -
 // it stops with the card, and the person is told. A chat the person already
 // moves to another account ("After this turn", which the host makes at the
 // limit and which carries the turn on) is left to that switch: the automatic
@@ -831,7 +835,7 @@ func (h *accountHub) onLimit(p *chatPeer, from, turnID string, until int64) {
 		views, _, err := h.views(ctx)
 		if err == nil {
 			pick := h.srv.Settings().Harnesses.Accounts(row.Harness).Pick
-			if to := recommendAccount(views, row.Harness, pick, from, time.Now()); to != "" {
+			if to := recommendAccount(switchTargets(views), row.Harness, pick, from, time.Now()); to != "" {
 				target, err := h.srv.store.GetAccount(to)
 				if err == nil {
 					code, answer := h.switchChat(ctx, p, row, target, "auto-"+turnID, agenthost.WhenNow, true,
@@ -865,6 +869,18 @@ func (h *accountHub) onLimit(p *chatPeer, from, turnID string, until int64) {
 	// The page's own notification, on a device without Web Push, says the
 	// same at the same moment: the turn's end was no news (newsOf).
 	h.srv.events.publish(map[string]any{"t": "news", "id": p.id, "body": body, "kind": pushFinished})
+}
+
+// switchTargets is the accounts an automatic switch at a limit may go to:
+// those the person left "Switch to it at a limit" on for.
+func switchTargets(views []accountView) []accountView {
+	var out []accountView
+	for _, v := range views {
+		if v.AutoSwitch {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // movingFrom reports whether the chat is leaving the account from: a switch
@@ -960,6 +976,9 @@ type accountBody struct {
 	Label    *string `json:"label"`
 	Key      *string `json:"key"`
 	Provider *string `json:"provider"`
+	// AutoSwitch is whether a chat may switch to the account by itself at a
+	// limit (PATCH only; a new account starts with its agent's default).
+	AutoSwitch *bool `json:"auto_switch"`
 }
 
 func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
@@ -1077,6 +1096,12 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.store.RenameAccount(a.ID, label); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.AutoSwitch != nil {
+		if err := s.store.SetAccountAutoSwitch(a.ID, *body.AutoSwitch); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

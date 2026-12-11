@@ -958,9 +958,9 @@ type createChatBody struct {
 	// Ultracode is Claude Code's session option (chatUltracode).
 	Ultracode bool `json:"ultracode"`
 	// Account is the account the chat runs on, empty for the recommended
-	// one of its agent; AutoSwitch moves it to another when a limit is
-	// reached (REBUILD.md §4.3). Absent, both it and AutoContinue are the
-	// agent's settings (config.AccountPolicy).
+	// one of its agent; AutoSwitch moves it to another that may be switched
+	// to when a limit is reached (REBUILD.md §4.3), on when absent.
+	// AutoContinue absent is the agent's setting (config.AccountPolicy).
 	Account    string `json:"account"`
 	AutoSwitch *bool  `json:"auto_switch"`
 	// MCP switches MCP servers on or off by name (newChatMCPChoices), as
@@ -1073,8 +1073,7 @@ func (s *Server) handleCreateChat(w http.ResponseWriter, r *http.Request) {
 		_, name, _ := strings.Cut(inRepo.repo, "/")
 		title = label + " · " + name
 	}
-	policy := settings.Harnesses.Accounts(harness)
-	autoSwitch, autoContinue := policy.AutoSwitch, policy.AutoContinue
+	autoSwitch, autoContinue := true, settings.Harnesses.Accounts(harness).AutoContinue
 	if body.AutoSwitch != nil {
 		autoSwitch = *body.AutoSwitch
 	}

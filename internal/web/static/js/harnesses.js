@@ -651,14 +651,14 @@ export function settingsForm(options = {}) {
     el('label', { class: 'ds-field__label', for: id('AccountInput'), text: 'Account' }), accountRow, accountLimits,
     el('div', { class: 'so-settings__note' }, accountHint, accountSignIn));
 
-  // Off unless asked for, on every opening: a chat that moves to another
-  // account by itself spends that account's limits too.
+  // On unless switched off: a chat moves by itself only to the accounts the
+  // person allowed it for (Admin → Accounts, each account's own switch).
   const autoSwitchInput = el('input', { type: 'checkbox', id: id('AutoSwitch'), 'aria-describedby': id('AutoSwitchHint') });
   const autoSwitchField = el('div', { class: 'ds-field', id: id('AutoSwitchField'), hidden: true },
     el('label', { class: 'ds-check' }, autoSwitchInput, el('span', { text: 'Switch accounts at a limit' })),
     el('small', {
       class: 'ds-field__hint', id: id('AutoSwitchHint'),
-      text: 'When the account reaches a limit, the chat goes on with the account that has the most left.',
+      text: 'When the account reaches a limit, the chat goes on with another account allowed for that in Admin → Accounts.',
     }));
 
   // The MCP servers a chat in the chosen folder would have - Admin's and the
@@ -1194,11 +1194,11 @@ export function settingsForm(options = {}) {
     const list = isChat(pick.harness) ? accounts.forAgent(pick.harness) : [];
     accountField.hidden = !isChat(pick.harness);
     accountRow.hidden = !list.length;
-    // Switching needs somewhere to switch to. Until the person ticks it,
-    // it is the agent's setting (Admin → Programs).
-    autoSwitchField.hidden = list.length < 2;
+    // Switching needs somewhere to switch to: a second account, and one a
+    // chat may switch to by itself. Until the person unticks it, it is on.
+    autoSwitchField.hidden = list.length < 2 || !accounts.switchTargets(pick.harness).length;
     if (!pick.autoSwitchChosen) {
-      pick.autoSwitch = !!accounts.policy(pick.harness).auto_switch;
+      pick.autoSwitch = true;
       autoSwitchInput.checked = pick.autoSwitch;
     }
     if (!list.length) {
