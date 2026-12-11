@@ -179,11 +179,11 @@ func TestOnlyAnUpgradeMarksTheAccountsMigration(t *testing.T) {
 	}
 }
 
-// A new account may be switched to at a limit unless it is Antigravity's,
-// and the setting is kept per account. A database of the build before keeps
+// A new account may be used automatically unless it is Antigravity's, and
+// the setting is kept per account. A database of the build before keeps
 // what the agent-wide setting said: each account of an agent takes it, and
 // an agent the settings never named takes its default.
-func TestAccountAutoSwitchDefaultsAndMigrates(t *testing.T) {
+func TestAccountAutomaticDefaultsAndMigrates(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.db")
 	st, err := Open(path)
 	if err != nil {
@@ -198,17 +198,17 @@ func TestAccountAutoSwitchDefaultsAndMigrates(t *testing.T) {
 		if err := st.CreateAccount(a); err != nil {
 			t.Fatal(err)
 		}
-		if a.AutoSwitch != DefaultAutoSwitch(a.Agent) {
-			t.Fatalf("%s starts with auto_switch %v", a.ID, a.AutoSwitch)
+		if a.Automatic != DefaultAutomatic(a.Agent) {
+			t.Fatalf("%s starts with automatic %v", a.ID, a.Automatic)
 		}
 	}
-	if got, _ := st.GetAccount("g"); got.AutoSwitch {
+	if got, _ := st.GetAccount("g"); got.Automatic {
 		t.Fatal("a new Antigravity account may be switched to")
 	}
-	if err := st.SetAccountAutoSwitch("c", false); err != nil {
+	if err := st.SetAccountAutomatic("c", false); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := st.GetAccount("c"); got.AutoSwitch {
+	if got, _ := st.GetAccount("c"); got.Automatic {
 		t.Fatal("the switch off did not stay")
 	}
 
@@ -231,7 +231,7 @@ func TestAccountAutoSwitchDefaultsAndMigrates(t *testing.T) {
 	defer st.Close()
 	for id, want := range map[string]bool{"c": false, "x": true, "o": true, "g": true} {
 		got, err := st.GetAccount(id)
-		if err != nil || got.AutoSwitch != want {
+		if err != nil || got.Automatic != want {
 			t.Fatalf("%s after the upgrade: %+v %v, want auto_switch %v", id, got, err, want)
 		}
 	}

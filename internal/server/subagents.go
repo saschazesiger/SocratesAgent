@@ -238,15 +238,15 @@ func (s *Server) subTools(o *subOptions) *chattools.Sub {
 /* ------------------------------------------------------- the agents */
 
 // subHarnesses is the agents a subagent may run on, from the catalogue:
-// those with a chat, switched on, installed and with an account signed in,
-// the chat's own first.
+// those with a chat, switched on, installed and with an account signed in
+// that may be used automatically, the chat's own first.
 func (s *Server) subHarnesses(own string, wait bool) []catalog.Agent {
 	ready, _ := s.subHarnessesAll(own, wait)
 	return ready
 }
 
 // subHarnessesAll is subHarnesses, and the agents left out only because no
-// account of theirs is signed in.
+// account of theirs that may be used automatically is signed in.
 func (s *Server) subHarnessesAll(own string, wait bool) (ready, signedOut []catalog.Agent) {
 	if s.catalog == nil {
 		return nil, nil
@@ -273,12 +273,13 @@ func (s *Server) subHarnessesAll(own string, wait bool) (ready, signedOut []cata
 	return ready, signedOut
 }
 
-// hasSignedInAccount is whether an account of the agent is signed in: a chat on an
-// agent without one fails at its first turn. The chat's own agent is taken
-// as it is: the chat runs on it.
+// hasSignedInAccount is whether an account of the agent that may be used
+// automatically is signed in: a subagent names no account, and on an agent
+// without one it fails at its first turn. The chat's own agent is taken as
+// it is: the chat runs on it.
 func (s *Server) hasSignedInAccount(list []store.Account, agentName string) bool {
 	for i := range list {
-		if list[i].Agent != agentName {
+		if list[i].Agent != agentName || !list[i].Automatic {
 			continue
 		}
 		if list[i].State == accounts.SignedIn || s.accounts.refreshed(list[i]).State == accounts.SignedIn {
@@ -392,8 +393,8 @@ func (s *Server) subModel(own, wantAgent, wantModel, effort string) (harness, mo
 	case wantAgent != "":
 		a, ok := pickHarness(list, wantAgent)
 		if out, signedOff := pickHarness(signedOut, wantAgent); !ok && signedOff {
-			return "", "", "", fmt.Errorf("agent: %s has no account signed in, so a subagent cannot run on it now. Tell the person "+
-				"(they sign in under Admin → Accounts), or take another agent: %s.", out.ID, harnessIDs(list))
+			return "", "", "", fmt.Errorf("agent: %s has no account signed in that may be used automatically, so a subagent cannot run on it now. Tell the person "+
+				"(they sign in, or allow an account, under Admin → Accounts), or take another agent: %s.", out.ID, harnessIDs(list))
 		}
 		if !ok {
 			return "", "", "", fmt.Errorf("agent: %q is none of the agents a subagent may run on: %s.", wantAgent, harnessIDs(list))
@@ -598,7 +599,7 @@ func (s *Server) listAgentModels(row *store.Session, a subArgs) chattools.Respon
 		}
 	}
 	if len(signedOut) > 0 && strings.TrimSpace(a.Agent) == "" {
-		b.WriteString("\nNot available: " + harnessIDs(signedOut) + " (no account signed in; the person signs in under Admin → Accounts).\n")
+		b.WriteString("\nNot available: " + harnessIDs(signedOut) + " (no account signed in that may be used automatically; the person signs in, or allows one, under Admin → Accounts).\n")
 	}
 	if shown == 0 && len(words) > 0 {
 		b.WriteString("\nNo model matches " + fmt.Sprintf("%q", a.Query) + ": call it without query to see them all.\n")
@@ -731,8 +732,12 @@ func (s *Server) agentWords(harness, model, effort string) string {
 
 // makeSubChat makes a subagent's chat and sends it its job.
 func (s *Server) makeSubChat(ctx context.Context, parent *store.Session, sub *store.Subagent) error {
-	// It switches at a limit to an account that may be switched to, and
-	// always goes on by itself when the limit renews: its parent waits on it.
+	// It names no account, so it needs one Socrates may use by itself
+	// (accountHub.pick); it switches at a limit to another such, and always
+	// goes on by itself when the limit renews: its parent waits on it.
+	if err := s.accounts.automaticRefusal(sub.Harness); err != nil {
+		return err
+	}
 	opts := withChatAccount(nil, "", true)
 	opts = withAutoContinue(opts, true)
 	if mcp := chatOption(parent.Options, "mcp"); len(mcp) > 0 && string(mcp) != "null" {

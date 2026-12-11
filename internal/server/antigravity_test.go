@@ -4,6 +4,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -47,8 +48,9 @@ func (c *chatEnv) agyAccount(t *testing.T, label, kind, key string) string {
 
 // An Antigravity chat runs through its host on the agent's CLI, and with
 // Antigravity's default settings it never moves to another Google account
-// at a limit: no automatic switch, and a limit card's "Continue with" takes
-// an API key only. The account picker still moves it by hand.
+// at a limit: no account of it may be used automatically, so no automatic
+// switch, and a limit card's "Continue with" takes only an account the
+// person allowed (here the key). The account picker still moves it by hand.
 func TestAnAntigravityChatKeepsItsGoogleAccountByDefault(t *testing.T) {
 	withFakeAgents(t)
 	c := newChatEnv(t, time.Hour)
@@ -56,6 +58,16 @@ func TestAnAntigravityChatKeepsItsGoogleAccountByDefault(t *testing.T) {
 	b := c.agyAccount(t, "Google B", accounts.Subscription, "")
 	key := c.agyAccount(t, "Gemini key", accounts.APIKey, "gemini-test-secret")
 	list, _, _ := c.listAccounts(t)
+	for _, v := range list {
+		if v.Automatic {
+			t.Fatalf("%s may be used automatically", v.Label)
+		}
+	}
+	// Without an account chosen there is none to take.
+	if code, body := c.post(t, "/api/chats", map[string]any{"client_id": "agy-none", "harness": accounts.Antigravity,
+		"workdir_mode": "custom", "workdir": c.data}); code != http.StatusConflict || !strings.Contains(fmt.Sprint(body["error"]), "may be used automatically") {
+		t.Fatalf("a chat with no account chosen: %d %v", code, body)
+	}
 	for _, v := range list {
 		if v.State != accounts.SignedIn {
 			t.Fatalf("%s is %s", v.Label, v.State)
@@ -114,11 +126,15 @@ func TestAnAntigravityChatKeepsItsGoogleAccountByDefault(t *testing.T) {
 		t.Fatalf("the chat was moved by itself: %d switches", n)
 	}
 
-	// "Continue with" another Google account is refused; with the key it
-	// goes on.
+	// "Continue with" an account not allowed for it is refused; with the
+	// key, once allowed, it goes on.
 	code, body := c.post(t, "/api/chats/"+id+"/account", map[string]any{"client_id": "cw-b", "account": b, "continue": true})
-	if code != http.StatusConflict || !strings.Contains(body["error"].(string), "API key") {
+	if code != http.StatusConflict || !strings.Contains(body["error"].(string), "may not be used automatically") {
 		t.Fatalf("continue with B: %d %v", code, body)
+	}
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+key, map[string]any{"automatic": true}); code != http.StatusOK ||
+		!strings.Contains(raw, `"automatic":true`) {
+		t.Fatalf("allow the key: %d %s", code, raw)
 	}
 	code, body = c.post(t, "/api/chats/"+id+"/account", map[string]any{"client_id": "cw-key", "account": key, "continue": true})
 	if code >= 300 {
@@ -146,22 +162,21 @@ func TestAnAntigravityChatKeepsItsGoogleAccountByDefault(t *testing.T) {
 	}
 }
 
-// Antigravity's account settings are the person's: with "Switch to it at a
-// limit" on for the other Google account and continue with any account,
-// its chat moves to it by itself, as any agent's does.
+// Antigravity's account settings are the person's: with the other Google
+// account allowed to be used automatically, its chat moves to it by itself
+// at a limit, as any agent's does.
 func TestAntigravityAccountSettingsAreThePersons(t *testing.T) {
 	withFakeAgents(t)
 	c := newChatEnv(t, time.Hour)
 	next := c.srv.Settings()
-	next.Harnesses.Antigravity.Accounts.ContinueWith = config.ContinueAny
 	next.Harnesses.Antigravity.Accounts.Pick = config.PickMostLeft
 	if err := c.srv.saveSettings(next); err != nil {
 		t.Fatal(err)
 	}
 	a := c.agyAccount(t, "Google A", accounts.Subscription, "")
 	b := c.agyAccount(t, "Google B", accounts.Subscription, "")
-	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"auto_switch": true}); code != http.StatusOK {
-		t.Fatalf("switch B on: %d %s", code, raw)
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"automatic": true}); code != http.StatusOK {
+		t.Fatalf("allow B: %d %s", code, raw)
 	}
 	id := c.createAgentChat(t, accounts.Antigravity, map[string]any{"account": a})
 	c.sendTaken(t, id, "m1", "hello there")

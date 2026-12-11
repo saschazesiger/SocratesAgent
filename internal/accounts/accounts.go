@@ -28,7 +28,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"github.com/saschazesiger/SocratesAgent/internal/config"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -122,15 +121,6 @@ const (
 // refused it: its login may still be on disk, but it does not work.
 func Refused(a *store.Account) bool {
 	return a.State == Failed && (a.StateDetail == RefusedDetail || a.StateDetail == KeyRefusedDetail)
-}
-
-// ContinuesWith reports whether a limit card's "Continue with" may carry a
-// chat on with an account, by the agent's setting (config.AccountPolicy
-// ContinueWith): any account, or API keys only (billed by use, so no
-// subscription's quota is stretched). The account picker still switches
-// between all of them by hand.
-func ContinuesWith(continueWith string, a *store.Account) bool {
-	return continueWith != config.ContinueAPIKeys || a.Kind == APIKey
 }
 
 // DefaultLabel is what the account the migration makes of an agent's own

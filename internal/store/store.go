@@ -46,9 +46,9 @@ var ErrNotFound = errors.New("not found")
 // Version 13 adds a chat's repository, base and branch (repo, base, branch):
 // a chat in a GitHub repository works in a worktree of its own on a branch
 // of its own (docs/design/REPOS.md §8).
-// Version 14 adds accounts.auto_switch: whether a chat may switch to the
-// account by itself when its own reaches a limit, which replaces the
-// agent-wide setting (addAccountColumns).
+// Version 14 adds accounts.auto_switch: whether Socrates may use the account
+// by itself (store.Account.Automatic; at first only the switch at a limit),
+// which replaces the agent-wide setting (addAccountColumns).
 const SchemaVersion = 14
 
 // accountsVersion is the schema that brought accounts. A database brought up
@@ -620,7 +620,7 @@ func statusFromArchive(db *sql.DB) error {
 }
 
 // addAccountColumns brings an accounts table from an older build up to the
-// current shape. auto_switch replaced the agent-wide "switch to another
+// current shape. auto_switch (Account.Automatic) replaced the agent-wide "switch to another
 // account at a limit" (settings.harnesses.<agent>.accounts.auto_switch): each
 // account of an agent starts with what that setting said, and an agent whose
 // setting was never written with what its default was (off for

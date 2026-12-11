@@ -74,13 +74,13 @@ func TestRankAccounts(t *testing.T) {
 		return []usageWindow{{Label: "5h", UsedPercent: 0, ResetsAt: at(now, 3*time.Hour)}, {Label: "7d", UsedPercent: used, ResetsAt: at(now, 100*time.Hour)}}
 	}
 	views := []accountView{
-		{ID: "out", Agent: "claude", State: "needs_signin", Order: 1},
-		{ID: "late", Agent: "claude", State: "signed_in", Order: 2, LimitedUntil: now.Add(90 * time.Hour).UnixMilli()},
-		{ID: "key", Agent: "claude", State: "signed_in", Order: 3},
-		{ID: "some", Agent: "claude", State: "signed_in", Order: 4, Limits: week(60)},
-		{ID: "soon", Agent: "claude", State: "signed_in", Order: 5, Limits: []usageWindow{{Label: "5h", UsedPercent: 100, ResetsAt: at(now, time.Hour)}}},
-		{ID: "most", Agent: "claude", State: "signed_in", Order: 6, Limits: week(10)},
-		{ID: "codex", Agent: "codex", State: "signed_in", Order: 7},
+		{ID: "out", Agent: "claude", Automatic: true, State: "needs_signin", Order: 1},
+		{ID: "late", Agent: "claude", Automatic: true, State: "signed_in", Order: 2, LimitedUntil: now.Add(90 * time.Hour).UnixMilli()},
+		{ID: "key", Agent: "claude", Automatic: true, State: "signed_in", Order: 3},
+		{ID: "some", Agent: "claude", Automatic: true, State: "signed_in", Order: 4, Limits: week(60)},
+		{ID: "soon", Agent: "claude", Automatic: true, State: "signed_in", Order: 5, Limits: []usageWindow{{Label: "5h", UsedPercent: 100, ResetsAt: at(now, time.Hour)}}},
+		{ID: "most", Agent: "claude", Automatic: true, State: "signed_in", Order: 6, Limits: week(10)},
+		{ID: "codex", Agent: "codex", Automatic: true, State: "signed_in", Order: 7},
 	}
 	var got []string
 	for _, v := range rankAccounts(views, "claude", now) {
@@ -98,13 +98,19 @@ func TestRankAccounts(t *testing.T) {
 	if r := recommendAccount(views[:2], "claude", config.PickMostLeft, "", now); r != "" {
 		t.Fatalf("an account at its limit was recommended: %q", r)
 	}
+	// One the person keeps for choosing by hand is never the one.
+	views[5].Automatic = false
+	if r := recommendAccount(views, "claude", config.PickMostLeft, "", now); r != "some" {
+		t.Fatalf("recommended past the one not to use automatically: %q", r)
+	}
+	views[5].Automatic = true
 	// With Pick at "first" (Antigravity's default) it is the person's first
 	// signed-in account, at its limit or not: never another Google account
 	// because one ran out.
 	agy := []accountView{
-		{ID: "out", Agent: "antigravity", State: "needs_sign_in", Order: 1},
-		{ID: "first", Agent: "antigravity", State: "signed_in", Order: 2, LimitedUntil: now.Add(time.Hour).UnixMilli()},
-		{ID: "fresh", Agent: "antigravity", State: "signed_in", Order: 3, Limits: week(0)},
+		{ID: "out", Agent: "antigravity", Automatic: true, State: "needs_sign_in", Order: 1},
+		{ID: "first", Agent: "antigravity", Automatic: true, State: "signed_in", Order: 2, LimitedUntil: now.Add(time.Hour).UnixMilli()},
+		{ID: "fresh", Agent: "antigravity", Automatic: true, State: "signed_in", Order: 3, Limits: week(0)},
 	}
 	if r := recommendAccount(agy, "antigravity", config.PickFirst, "", now); r != "first" {
 		t.Fatalf("antigravity recommended %q", r)
@@ -112,6 +118,11 @@ func TestRankAccounts(t *testing.T) {
 	if r := recommendAccount(agy, "antigravity", config.PickFirst, "first", now); r != "fresh" {
 		t.Fatalf("antigravity past the excluded one: %q", r)
 	}
+	agy[1].Automatic = false
+	if r := recommendAccount(agy, "antigravity", config.PickFirst, "", now); r != "fresh" {
+		t.Fatalf("antigravity past the one not to use automatically: %q", r)
+	}
+	agy[1].Automatic = true
 	// Set to "most left", Antigravity picks as every other agent does.
 	if r := recommendAccount(agy, "antigravity", config.PickMostLeft, "", now); r != "fresh" {
 		t.Fatalf("antigravity at most left recommended %q", r)
@@ -143,13 +154,13 @@ func TestAnUnusedAccountIsRecommendedFirst(t *testing.T) {
 		return []usageWindow{{Label: "5h", UsedPercent: five, ResetsAt: at(now, 3*time.Hour)}, {Label: "7d", UsedPercent: week, ResetsAt: at(now, renews)}}
 	}
 	views := []accountView{
-		{ID: "half", Agent: "claude", State: "signed_in", Order: 1, Limits: reading(0, 50, 24*time.Hour)},
-		{ID: "key", Agent: "claude", State: "signed_in", Order: 2},
-		{ID: "touched", Agent: "claude", State: "signed_in", Order: 3, Limits: reading(0, 1, 160*time.Hour)},
-		{ID: "fresh", Agent: "claude", State: "signed_in", Order: 4, Limits: []usageWindow{{Label: "5h", UsedPercent: 0}, {Label: "7d", UsedPercent: 0.2}}},
-		{ID: "burst", Agent: "claude", State: "signed_in", Order: 5, Limits: reading(30, 0, 160*time.Hour)},
-		{ID: "resting", Agent: "claude", State: "signed_in", Order: 6, LimitedUntil: now.Add(time.Hour).UnixMilli(), Limits: reading(0, 0, 160*time.Hour)},
-		{ID: "gone", Agent: "claude", State: "needs_signin", Order: 7, Limits: reading(0, 0, 160*time.Hour)},
+		{ID: "half", Agent: "claude", Automatic: true, State: "signed_in", Order: 1, Limits: reading(0, 50, 24*time.Hour)},
+		{ID: "key", Agent: "claude", Automatic: true, State: "signed_in", Order: 2},
+		{ID: "touched", Agent: "claude", Automatic: true, State: "signed_in", Order: 3, Limits: reading(0, 1, 160*time.Hour)},
+		{ID: "fresh", Agent: "claude", Automatic: true, State: "signed_in", Order: 4, Limits: []usageWindow{{Label: "5h", UsedPercent: 0}, {Label: "7d", UsedPercent: 0.2}}},
+		{ID: "burst", Agent: "claude", Automatic: true, State: "signed_in", Order: 5, Limits: reading(30, 0, 160*time.Hour)},
+		{ID: "resting", Agent: "claude", Automatic: true, State: "signed_in", Order: 6, LimitedUntil: now.Add(time.Hour).UnixMilli(), Limits: reading(0, 0, 160*time.Hour)},
+		{ID: "gone", Agent: "claude", Automatic: true, State: "needs_signin", Order: 7, Limits: reading(0, 0, 160*time.Hour)},
 	}
 	var got []string
 	for _, v := range rankAccounts(views, "claude", now) {
@@ -167,8 +178,8 @@ func TestAnUnusedAccountIsRecommendedFirst(t *testing.T) {
 	// Two unused: the one whose week renews first, whose allowance would
 	// go to waste first.
 	two := []accountView{
-		{ID: "long", Agent: "claude", State: "signed_in", Order: 1, Limits: reading(0, 0, 150*time.Hour)},
-		{ID: "short", Agent: "claude", State: "signed_in", Order: 2, Limits: reading(0, 0, 20*time.Hour)},
+		{ID: "long", Agent: "claude", Automatic: true, State: "signed_in", Order: 1, Limits: reading(0, 0, 150*time.Hour)},
+		{ID: "short", Agent: "claude", Automatic: true, State: "signed_in", Order: 2, Limits: reading(0, 0, 20*time.Hour)},
 	}
 	if r := recommendAccount(two, "claude", config.PickMostLeft, "", now); r != "short" {
 		t.Fatalf("of two unused, recommended %q", r)

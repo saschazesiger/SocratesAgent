@@ -161,9 +161,9 @@ const ACCOUNT_AGENTS = ['claude', 'codex', 'opencode', 'antigravity'];
 // What an agent's account settings mean, where its terms say more.
 const ACCOUNT_NOTES = {
   antigravity: 'Google’s terms allow one person’s own Google account per Antigravity login and forbid switching '
-    + 'accounts to get past a limit. The defaults keep to that: a new chat starts on the first account, Continue with '
-    + 'offers API keys only, and in Admin → Accounts no Antigravity account is one a chat switches to by itself. '
-    + 'Changing them is your call.',
+    + 'accounts to get past a limit. The defaults keep to that: a new chat starts on the first account, and in Admin → '
+    + 'Accounts no Antigravity account may be used automatically, so none is switched to at a limit or offered in '
+    + 'Continue with. Changing them is your call.',
 };
 
 // Every option in the catalogue is start-only: a session that is running keeps
@@ -779,30 +779,32 @@ async function promptSecret(title, opener) {
   return answer || '';
 }
 
-// editAccount is the pencil's dialog: the account's name, and whether a
-// chat may switch to it by itself when the account it runs on reaches a
-// limit. Off, the account is still in every account picker and a limit
-// card's Continue with: only the automatic switch leaves it out.
+// editAccount is the pencil's dialog: the account's name, and whether
+// Socrates may use it by itself - take it for a chat, a recurring task's run
+// or a subagent that names no account, preselect it in the new-chat sheet,
+// switch a chat to it at a limit, offer it in a limit card's Continue with.
+// Off, it is still in every account picker to choose by hand.
 async function editAccount(account, opener) {
   const name = el('input', {
     class: 'ds-input', type: 'text', id: 'accountEditName', value: account.label, autocomplete: 'off',
     spellcheck: 'false', autofocus: true, enterkeyhint: 'done',
   });
-  const auto = el('input', { type: 'checkbox', id: 'accountEditAutoSwitch', 'aria-describedby': 'accountEditAutoSwitchHint' });
-  auto.checked = !!account.auto_switch;
+  const auto = el('input', { type: 'checkbox', id: 'accountEditAutomatic', 'aria-describedby': 'accountEditAutomaticHint' });
+  auto.checked = !!account.automatic;
   const field = el('div', { class: 'ds-form' },
     el('div', { class: 'ds-field' }, el('label', { class: 'ds-field__label', for: 'accountEditName', text: 'Name' }), name),
     el('div', { class: 'ds-field' },
-      el('label', { class: 'ds-check' }, auto, el('span', { text: 'A chat may switch to it by itself at a limit' })),
+      el('label', { class: 'ds-check' }, auto, el('span', { text: 'Socrates may use it automatically' })),
       el('small', {
-        class: 'ds-field__hint', id: 'accountEditAutoSwitchHint',
-        text: 'When the account a chat runs on reaches its limit, the chat goes on with this one. Choosing it by hand is always possible.',
+        class: 'ds-field__hint', id: 'accountEditAutomaticHint',
+        text: 'For a chat, task or subagent with no account chosen, preselected in the new-chat sheet, switched to at a limit, '
+          + 'and offered in Continue with. Choosing it by hand is always possible.',
       })));
   const cancel = el('button', { class: 'ds-btn ds-btn--text', type: 'button', 'data-ds-close': true, text: 'Cancel' });
   const save = el('button', { class: 'ds-btn ds-btn--filled', type: 'button', text: 'Save' });
   const { dialog, shown } = openDialog({ title: 'Edit ' + account.label, field, actions: [cancel, save], opener });
   const done = () => {
-    dialog.answer({ label: name.value.trim(), autoSwitch: auto.checked });
+    dialog.answer({ label: name.value.trim(), automatic: auto.checked });
     DS.overlay.close(dialog);
   };
   save.addEventListener('click', done);
@@ -816,7 +818,7 @@ async function editAccount(account, opener) {
   if (!answer) return;
   const body = {};
   if (answer.label && answer.label !== account.label) body.label = answer.label;
-  if (answer.autoSwitch !== !!account.auto_switch) body.auto_switch = answer.autoSwitch;
+  if (answer.automatic !== !!account.automatic) body.automatic = answer.automatic;
   if (!Object.keys(body).length) return;
   try {
     await api('/api/accounts/' + encodeURIComponent(account.id), { method: 'PATCH', body });
@@ -1270,9 +1272,9 @@ function harnessCard(harness) {
 
 // accountSettings is how the chats of an agent use its accounts: whether a
 // chat goes on by itself when the limit renews (a new chat's default, which
-// its menu changes for itself), which account a new chat starts on, and what
-// a limit's Continue with offers. Which accounts a chat switches to by
-// itself at a limit is each account's own switch (Admin → Accounts).
+// its menu changes for itself), and which account a new chat starts on.
+// Which accounts Socrates may use by itself at all is each account's own
+// setting (its pencil in Admin → Accounts).
 function accountSettings(harness) {
   const id = (key) => 'opt-' + harness.id + '-accounts-' + key;
   const check = (key, text) => {
@@ -1295,9 +1297,8 @@ function accountSettings(harness) {
     check('auto_continue', 'Go on by itself when the limit renews'),
     el('div', { class: 'ds-form-grid ds-form-grid--2' },
       select('pick', 'A new chat starts on', [['most_left', 'The account with the most left'], ['first', 'The first account']],
-        'Also which of the accounts allowed for it a switch at a limit goes to, and the account a recurring task’s run starts on.'),
-      select('continue_with', 'At a limit, Continue with offers',
-        [['any', 'Every other account'], ['api_keys', 'API keys only']], 'The account picker always offers them all.')),
+        'Of the accounts Socrates may use automatically (Admin → Accounts). Also the one a switch at a limit goes to, '
+          + 'and a recurring task’s run starts on.')),
   );
 }
 

@@ -1602,7 +1602,7 @@ function rowFacts(session, running = null, mcp = null) {
       : '';
   // It switches only with somewhere to go: another account allowed for it.
   const switches = !!session.options?.auto_switch
-    && accounts.switchTargets(session.harness).some((a) => a.id !== session.options?.account);
+    && accounts.automaticOf(session.harness).some((a) => a.id !== session.options?.account);
   if (account || switches) {
     facts.push(['Account', [account, switches ? 'switches at a limit' : ''].filter(Boolean).join(' · ')]);
   }
@@ -2953,7 +2953,7 @@ async function openSessionMenu(anchor, id) {
     // Per chat, on unless switched off: at a limit the chat goes on with
     // another account allowed for that (Admin → Accounts) instead of
     // stopping (REBUILD.md §4.3). Offered only when there is one to go to.
-    if (accounts.switchTargets(session.harness).some((a) => a.id !== session.options?.account)) {
+    if (accounts.automaticOf(session.harness).some((a) => a.id !== session.options?.account)) {
       const on = !!session.options?.auto_switch;
       add('auto-switch', 'Switch accounts at a limit', '', () => setAutoSwitch(session, !on), on, 'menuitemcheckbox');
     }

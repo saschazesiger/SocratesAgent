@@ -145,11 +145,13 @@ func TestALostChatFolderIsRebuiltFromTheTranscript(t *testing.T) {
 	for _, harness := range []string{"claude", "codex", "opencode", "antigravity"} {
 		t.Run(harness, func(t *testing.T) {
 			c := newChatEnv(t, time.Hour)
+			var extra map[string]any
 			if harness == "antigravity" {
-				// agy has no sign-in of its own to adopt: a Google one.
-				c.agyAccount(t, "Google", "subscription", "")
+				// agy has no sign-in of its own to adopt: a Google one,
+				// chosen by hand (none is used automatically).
+				extra = map[string]any{"account": c.agyAccount(t, "Google", "subscription", "")}
 			}
-			id := c.createAgentChat(t, harness, nil)
+			id := c.createAgentChat(t, harness, extra)
 			// The chat's first host is starting as the message comes: it may
 			// be queued for it rather than acked, and reaches the agent once
 			// all the same.

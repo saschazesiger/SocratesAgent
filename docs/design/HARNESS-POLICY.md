@@ -291,17 +291,15 @@ a quota. Antigravity has the same account settings as every agent with accounts 
 → Accounts, `config.AccountPolicy`, "Accounts" below), and its defaults
 (`config.AntigravityAccountPolicy`, the owner's "Safe" choice of 2026-12-02) keep to those terms:
 
-- **A chat may switch to it by itself at a limit: off** for every Antigravity account (since
-  2026-12-11 each account's own setting, `store.DefaultAutoSwitch`): no chat, task run or
-  subagent moves to another Google account by itself until the person ticks that account's box
-  (its pencil in Admin → Accounts).
-- **A new chat starts on: the first account.** A new chat that names no account, every run of a
-  recurring task and an automatic switch take the first signed-in Antigravity account in the
-  person's order, whatever its usage (`recommendAccount`). An automatic switch, once an account
-  is allowed for it, takes the first of those allowed.
-- **Continue with offers: API keys only.** A limit card's "Continue with…" lists only API-key
-  accounts besides the chat's own (`accounts.ContinuesWith`, `accounts.js` `continuesWith`). The
-  server refuses a continue to another Google sign-in with 409.
+- **May be used automatically: off** for every Antigravity account (each account's own setting
+  since 2026-12-11, `store.DefaultAutomatic`): no chat, task run or subagent moves to another
+  Google account by itself, the limit card's "Continue with…" offers none, the new-chat sheet
+  preselects none, and a chat, task run or subagent that names no account is refused (409 for
+  `POST /api/chats`), until the person ticks an account's box (its pencil in Admin → Accounts).
+  The server refuses a continue to an account not allowed with 409.
+- **A new chat starts on: the first account.** Of the accounts allowed, a new chat that names
+  no account, every run of a recurring task and an automatic switch take the first signed-in one
+  in the person's order, whatever its usage (`recommendAccount`).
 - **Go on when the limit renews: on**, as for every agent.
 
 The person may change each of them (the owner asked for that on 2026-12-02). Admin's card and the
@@ -326,33 +324,45 @@ account works again once it is verified there (`antigravity/verify.go`):
 
 ## Accounts
 
-Every agent with accounts (Claude Code, Codex, OpenCode, Antigravity) has the same three account
-settings, in `settings.harnesses.<agent>.accounts`, each defaulting to what is best for that
-agent, and each account one of its own:
+Every agent with accounts (Claude Code, Codex, OpenCode, Antigravity) has two account settings, in
+`settings.harnesses.<agent>.accounts`, and each account one of its own, each defaulting to what is
+best for that agent:
 
 | Setting | Values | Claude Code, Codex, OpenCode | Antigravity |
 |---|---|---|---|
-| Per account, `auto_switch`: a chat may switch to it by itself at a limit | on, off | on | off |
+| Per account, `automatic`: Socrates may use it by itself | on, off | on | off |
 | `auto_continue`: go on by itself when the limit renews | on, off | on | on |
-| `pick`: the account a new chat, a task's run and an automatic switch take | `most_left`, `first` | `most_left` | `first` |
-| `continue_with`: what a limit card's "Continue with…" offers | `any`, `api_keys` | `any` | `api_keys` |
+| `pick`: which of the allowed accounts a new chat, a task's run and an automatic switch take | `most_left`, `first` | `most_left` | `first` |
 
-**Which accounts a chat switches to by itself is each account's own setting** (decided
-2026-12-11; it was one switch per agent before). In Admin → Accounts, each account's pencil opens
-its Edit dialog: its name and the box "A chat may switch to it by itself at a limit" (`accounts.auto_switch`, `PATCH /api/accounts/{id}
-{auto_switch}`, live at once). A new account starts with its agent's default
-(`store.DefaultAutoSwitch`: off for Antigravity, on for the others); the upgrade to schema 14 gave
-every account of an agent what that agent's old `auto_switch` setting said. At a limit the
-automatic switch takes, of the accounts with the box on, the one `pick` says (`switchTargets`,
-`recommendAccount`); with none it stops as with the switch off. An account with the box off is
-still in every account picker and in "Continue with…": only the automatic switch leaves it out.
+**Whether Socrates may use an account by itself is the account's own setting** (decided
+2026-12-11, the owner's "one option for all of it"; before, the switch at a limit and what
+"Continue with…" offers, `continue_with`, were settings of the agent). In Admin → Accounts each
+account's pencil opens its Edit dialog: its name and the box "Socrates may use it automatically"
+(`automatic` in `GET /api/accounts` and `PATCH /api/accounts/{id}`, live at once; the column is
+`accounts.auto_switch`). Off, the account is never:
 
-A chat's own switch (the new-chat sheet's box, the chat's ⋮) is on unless the person switches it
-off; the sheet and the ⋮ offer it only when the agent has another account with the box on. A task's
-run and a subagent always have it on. `auto_continue` is a new chat's default: the sheet and the ⋮
-change it per chat, and `POST /api/chats` without it takes the setting; a task's run and a subagent
-always go on by themselves (nobody waits on them). `GET /api/accounts` carries every agent's
-settings as `policies`, and each account its `auto_switch`.
+- taken for a chat, a recurring task's run or a subagent that names no account
+  (`recommendAccount`, `accountHub.pick`). With accounts but none allowed, such a chat is refused
+  (`POST /api/chats` 409, "None of the … accounts may be used automatically"), a task's run fails
+  to start and a subagent's agent is "Not available" (`hasSignedInAccount`, `automaticRefusal`);
+- preselected in the new-chat sheet (`accounts.js` `best`, `automaticOf`). With none allowed the
+  sheet preselects nothing, says "None of these accounts may be used automatically: choose one."
+  and Start waits for a choice;
+- switched to at a limit (`onLimit`);
+- offered by a limit card's "Continue with…" (`continuesWith`); the server refuses a continue to
+  it with 409.
+
+It is still in every account picker (the sheet's list, the line over a chat) to choose by hand. A
+new account starts with its agent's default (`store.DefaultAutomatic`: off for Antigravity, on for
+the others); the upgrade to schema 14 gave every account of an agent what that agent's old
+`auto_switch` setting said. `continue_with` is gone without a migration of its own.
+
+A chat's own switch at a limit (the new-chat sheet's box, the chat's ⋮) is on unless the person
+switches it off; the sheet and the ⋮ offer it only when the agent has another account allowed. A
+task's run and a subagent always have it on. `auto_continue` is a new chat's default: the sheet and
+the ⋮ change it per chat, and `POST /api/chats` without it takes the setting; a task's run and a
+subagent always go on by themselves (nobody waits on them). `GET /api/accounts` carries every
+agent's settings as `policies`.
 
 ## MCP servers of a folder
 

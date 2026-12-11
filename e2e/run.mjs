@@ -16860,10 +16860,12 @@ async function chatultracode() {
 // Accounts card by the code Google's page shows (one it refuses asked again),
 // its address and its windows, the note on Google's terms; the account
 // settings every agent has in Admin, Antigravity's defaults keeping to those
-// terms; no Antigravity account one a chat switches to by itself (each
-// account's own box in its pencil's dialog in Admin); a chat that answers over ACP, with no
-// automatic switch in its menu; at its limit a "Continue with" that offers an API key, never the other Google
-// account; and set to "every other account" in Admin, Google B too.
+// terms; no Antigravity account that may be used automatically (each
+// account's own box in its pencil's dialog), so a chat naming none is
+// refused; a chat that answers over ACP, with no automatic switch in its
+// menu until the key is allowed; at its limit a "Continue with" that offers
+// only the allowed key, never the other Google account; and Google B allowed
+// in its dialog, Google B too.
 async function antigravityscenario() {
   const s = await start({ viewport: { width: 1280, height: 900 } });
   const { page } = s;
@@ -16885,19 +16887,19 @@ async function antigravityscenario() {
     // Every agent with accounts has the same account settings in Admin;
     // only the defaults differ.
     const policyOf = (agent) => page.evaluate((id) => ({
-      auto_switch: !!document.getElementById('opt-' + id + '-accounts-auto_switch'),
+      agentWide: ['auto_switch', 'continue_with'].filter((key) => document.getElementById('opt-' + id + '-accounts-' + key)),
       auto_continue: document.getElementById('opt-' + id + '-accounts-auto_continue').checked,
       pick: document.getElementById('opt-' + id + '-accounts-pick').value,
-      continue_with: document.getElementById('opt-' + id + '-accounts-continue_with').value,
     }), agent);
     const policies = {};
     for (const agent of ['claude', 'codex', 'opencode', 'antigravity']) policies[agent] = await policyOf(agent);
-    // Whether a chat switches to an account by itself is no setting of the
-    // agent's but each account's own (below).
-    const best = { auto_switch: false, auto_continue: true, pick: 'most_left', continue_with: 'any' };
+    // Whether Socrates may use an account by itself (switch to it, offer it
+    // in Continue with) is no setting of the agent's but each account's own
+    // (below).
+    const best = { agentWide: [], auto_continue: true, pick: 'most_left' };
     ok(['claude', 'codex', 'opencode'].every((a) => JSON.stringify(policies[a]) === JSON.stringify(best)),
-      'Claude Code, Codex and OpenCode have the same account settings, with no agent-wide switch at a limit', JSON.stringify(policies));
-    ok(JSON.stringify(policies.antigravity) === JSON.stringify({ auto_switch: false, auto_continue: true, pick: 'first', continue_with: 'api_keys' }),
+      'Claude Code, Codex and OpenCode have the same account settings, with no agent-wide switch or Continue with', JSON.stringify(policies));
+    ok(JSON.stringify(policies.antigravity) === JSON.stringify({ agentWide: [], auto_continue: true, pick: 'first' }),
       'and Antigravity the same ones, set to keep a chat on its Google account', JSON.stringify(policies.antigravity));
     await page.$eval('#harness-antigravity [data-accounts]', (n) => n.scrollIntoView({ block: 'center' }));
     await shot(page, 'antigravity-account-settings');
@@ -16943,28 +16945,35 @@ async function antigravityscenario() {
     let list = await accountsOf(s);
     ok(list.filter((x) => x.agent === 'antigravity' && x.state === 'signed_in').length === 3, 'two Google accounts and a key, all usable',
       list.map((x) => x.label + ':' + x.state).join(','));
-    // None of them is one a chat switches to by itself, and the pencil's
-    // dialog says so with the account's own box, which saves when ticked.
-    ok(list.filter((x) => x.agent === 'antigravity').every((x) => x.auto_switch === false),
-      'no Antigravity account is one a chat switches to by itself', list.map((x) => x.label + ':' + x.auto_switch).join(','));
+    // None of them may be used automatically, and the pencil's dialog says
+    // so with the account's own box, which saves when ticked.
+    ok(list.filter((x) => x.agent === 'antigravity').every((x) => x.automatic === false),
+      'no Antigravity account may be used automatically', list.map((x) => x.label + ':' + x.automatic).join(','));
+    // So a chat that names none has nothing to start on, and says why.
+    const none = await s.context.request.post(s.url + '/api/chats', { data: { client_id: 'e2e-agy-none', harness: 'antigravity', workdir_mode: 'dynamic' },
+      headers: { 'X-Z-Dash': '1' } });
+    const noneBody = await none.json().catch(() => ({}));
+    ok(none.status() === 409 && /may be used automatically/.test(noneBody.error || ''), 'a chat with no account chosen is refused, saying why',
+      none.status() + ' ' + (noneBody.error || ''));
     await page.goto(s.url + '/admin', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector(accountRowSel(key.id) + ' [data-action="edit"]', { timeout: 20000 });
     await page.click(accountRowSel(key.id) + ' [data-action="edit"]');
-    await page.waitForSelector('dialog.ds-dialog #accountEditAutoSwitch', { timeout: 5000 });
-    const boxOff = await page.$eval('dialog.ds-dialog #accountEditAutoSwitch', (n) => !n.checked);
-    ok(boxOff, 'the pencil’s dialog has the account’s switch at a limit, off for Antigravity', String(boxOff));
+    await page.waitForSelector('dialog.ds-dialog #accountEditAutomatic', { timeout: 5000 });
+    const boxOff = await page.$eval('dialog.ds-dialog #accountEditAutomatic', (n) => !n.checked);
+    ok(boxOff, 'the pencil’s dialog has the account’s “may be used automatically”, off for Antigravity', String(boxOff));
     await shot(page, 'antigravity-account-edit');
-    await page.click('dialog.ds-dialog #accountEditAutoSwitch');
+    await page.click('dialog.ds-dialog #accountEditAutomatic');
     await page.click('dialog.ds-dialog .ds-btn--filled');
     await page.waitForSelector('dialog.ds-dialog', { state: 'detached', timeout: 10000 });
     let keyOn = false;
     for (let i = 0; i < 50 && !keyOn; i++) {
-      keyOn = ((await accountsOf(s)).find((x) => x.id === key.id) || {}).auto_switch === true;
+      keyOn = ((await accountsOf(s)).find((x) => x.id === key.id) || {}).automatic === true;
       if (!keyOn) await wait(100);
     }
     ok(keyOn, 'and ticked there it is saved', String(keyOn));
-    // Back off: the steps below are about a chat that has nowhere to go.
-    await s.context.request.patch(s.url + '/api/accounts/' + key.id, { data: { auto_switch: false }, headers: { 'X-Z-Dash': '1' } });
+    // Back off: the first steps below are about a chat that has nowhere to go.
+    const patchKey = (on) => s.context.request.patch(s.url + '/api/accounts/' + key.id, { data: { automatic: on }, headers: { 'X-Z-Dash': '1' } });
+    await patchKey(false);
 
     // A chat on Google A answers over ACP.
     const made = await post('/api/chats', { client_id: 'e2e-agy-chat', harness: 'antigravity', account: a.id, workdir_mode: 'dynamic' });
@@ -17022,6 +17031,24 @@ async function antigravityscenario() {
     ok(!autoSwitch, 'its menu offers no automatic switch of accounts, with no account to switch to', String(!!autoSwitch));
     await page.keyboard.press('Escape');
 
+    // With the key allowed, the menu has the switch, on; switched off here,
+    // the chat stops at its limit and Continue with offers the key alone.
+    await patchKey(true);
+    await open(s);
+    await openChat(page, id);
+    await sessionMenu(page);
+    const sw = await page.waitForSelector(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="auto-switch"][aria-checked="true"]', { timeout: 5000 })
+      .then(() => true, () => false);
+    ok(sw, 'with an account that may be used automatically, the menu has the automatic switch, on', String(sw));
+    await page.click(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="auto-switch"]');
+    let switchOff = false;
+    for (let i = 0; i < 40 && !switchOff; i++) {
+      const r = await sessionRow(s, id).catch(() => null);
+      switchOff = !!r && !r.options?.auto_switch;
+      if (!switchOff) await wait(100);
+    }
+    ok(switchOff, 'and switches it off for this chat', String(switchOff));
+
     // At its limit, Continue with offers the key and not Google B.
     await say(page, '/limit');
     await page.waitForSelector('#chat [data-kind="limit"] [data-action="continue-with"]', { timeout: 20000 });
@@ -17039,15 +17066,21 @@ async function antigravityscenario() {
     const holding = filesHolding(s.data, 'gemini-e2e-' + 'k'.repeat(20));
     ok(holding.length === 0, 'and no file holds the key in the clear', holding.join(',') || 'none');
 
-    // Set in Admin to offer every other account, Continue with offers
-    // Google B as well.
+    // Google B allowed in its pencil's dialog, Continue with offers it as
+    // well; Google A, not allowed, it does not.
     await page.goto(s.url + '/admin', { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('#opt-antigravity-accounts-continue_with', { timeout: 20000 });
-    await page.selectOption('#opt-antigravity-accounts-continue_with', 'any');
-    await page.click('#saveTop');
-    await page.waitForSelector('.ds-toast', { timeout: 15000 });
-    const saved = (await (await s.context.request.get(s.url + '/api/settings')).json()).settings.harnesses.antigravity.accounts;
-    ok(saved.continue_with === 'any' && saved.pick === 'first', 'Admin saves Antigravity’s Continue with', JSON.stringify(saved));
+    await page.waitForSelector(accountRowSel(b.id) + ' [data-action="edit"]', { timeout: 20000 });
+    await page.click(accountRowSel(b.id) + ' [data-action="edit"]');
+    await page.waitForSelector('dialog.ds-dialog #accountEditAutomatic', { timeout: 5000 });
+    await page.click('dialog.ds-dialog #accountEditAutomatic');
+    await page.click('dialog.ds-dialog .ds-btn--filled');
+    await page.waitForSelector('dialog.ds-dialog', { state: 'detached', timeout: 10000 });
+    let bOn = false;
+    for (let i = 0; i < 50 && !bOn; i++) {
+      bOn = ((await accountsOf(s)).find((x) => x.id === b.id) || {}).automatic === true;
+      if (!bOn) await wait(100);
+    }
+    ok(bOn, 'Google B is allowed in its pencil’s dialog', String(bOn));
     await open(s);
     await openChat(page, id);
     await say(page, '/limit');
@@ -17055,7 +17088,7 @@ async function antigravityscenario() {
     await page.click('#chat [data-kind="limit"] [data-action="continue-with"]');
     await page.waitForSelector('.so-account-menu:not([hidden]) [data-account="' + b.id + '"]', { timeout: 5000 }).catch(() => null);
     const offered = await page.$$eval('.so-account-menu:not([hidden]) [data-account]', (n) => n.map((x) => x.dataset.account));
-    ok(offered.includes(b.id) && offered.includes(a.id), 'and then Continue with offers Google B too', JSON.stringify(offered));
+    ok(offered.includes(b.id) && !offered.includes(a.id), 'and then Continue with offers Google B too, never Google A', JSON.stringify(offered));
     await page.keyboard.press('Escape');
 
     // Google wants Google B verified before Antigravity may use it: a turn
@@ -17394,6 +17427,32 @@ async function chataccount() {
     const alpha = (await post('/api/accounts', { agent: 'fake', kind: 'subscription', label: 'Alpha' })).account;
     const beta = (await post('/api/accounts', { agent: 'fake', kind: 'api_key', label: 'Beta', key: 'sk-beta-0123456789' })).account;
     ok(alpha && beta && beta.state === 'signed_in', 'two accounts of the scripted agent', JSON.stringify([alpha, beta]).slice(0, 200));
+
+    // Neither may be used automatically: the sheet preselects none, says
+    // so, and starts nothing until one is chosen by hand.
+    const allow = (acct, on) => s.context.request.patch(s.url + '/api/accounts/' + acct.id, { data: { automatic: on }, headers: { 'X-Z-Dash': '1' } });
+    await allow(alpha, false);
+    await allow(beta, false);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await ensureNav(page);
+    await page.click('#newSession');
+    await page.waitForSelector('#newSessionSheet[open]', { timeout: 15000 });
+    await page.click('#newSessionSheet .so-settings__program[data-value="fake"]');
+    await page.waitForSelector('#nsAccountField:not([hidden]) .so-drop__field', { timeout: 10000 });
+    const unpicked = await page.waitForFunction(() => {
+      const field = document.getElementById('nsAccountField');
+      return /may be used automatically/.test(field.innerText) && document.getElementById('nsStart').disabled
+        ? { face: document.querySelector('#nsAccount .so-drop__field').innerText.trim() } : null;
+    }, null, { timeout: 10000 }).then((h) => h.jsonValue(), () => null);
+    ok(unpicked && !/Alpha|Beta/.test(unpicked.face), 'with no account to use automatically the sheet preselects none and waits for a choice',
+      JSON.stringify(unpicked));
+    await page.click('#nsAccount .so-drop__field');
+    await page.click('#nsAccount .ds-combo__option[data-value="' + beta.id + '"]');
+    const startable = await page.waitForFunction(() => !document.getElementById('nsStart').disabled, null, { timeout: 5000 }).then(() => true, () => false);
+    ok(startable, 'and an account chosen by hand is fine', String(startable));
+    await page.keyboard.press('Escape');
+    await allow(alpha, true);
+    await allow(beta, true);
 
     // The sheet: agent, repository, model, account.
     await page.reload({ waitUntil: 'domcontentloaded' });

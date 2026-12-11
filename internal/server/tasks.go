@@ -335,8 +335,12 @@ func (s *Server) makeRunChat(ctx context.Context, t *store.Task, id string) erro
 	if err := os.MkdirAll(t.Workdir, 0o755); err != nil {
 		return fmt.Errorf("its folder: %w", err)
 	}
-	// A run switches at a limit to an account that may be switched to, and
-	// always goes on by itself when the limit renews: nobody waits on it.
+	// A run names no account, so it needs one Socrates may use by itself
+	// (accountHub.pick); it switches at a limit to another such, and always
+	// goes on by itself when the limit renews: nobody waits on it.
+	if err := s.accounts.automaticRefusal(t.Harness); err != nil {
+		return err
+	}
 	opts := withChatAccount(nil, "", true)
 	opts = withAutoContinue(opts, true)
 	if len(t.MCP) > 0 && string(t.MCP) != "null" {

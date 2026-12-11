@@ -447,18 +447,21 @@ func TestALimitStopsTheChatOrSwitchesIt(t *testing.T) {
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("auto-switch on: %d", res.StatusCode)
 	}
-	// An account the person said a chat may not switch to by itself is
-	// never the one, however much it has left.
-	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"auto_switch": false}); code != http.StatusOK ||
-		!strings.Contains(raw, `"auto_switch":false`) {
+	// An account the person said Socrates may not use by itself is never
+	// the one, however much it has left: no switch, no recommendation.
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"automatic": false}); code != http.StatusOK ||
+		!strings.Contains(raw, `"automatic":false`) {
 		t.Fatalf("B off: %d %s", code, raw)
+	}
+	if _, recommended, _ := c.listAccounts(t); recommended[accounts.Fake] == b {
+		t.Fatalf("B is recommended while it may not be used automatically: %v", recommended)
 	}
 	c.reply(t, id, "m1b", "/limit")
 	time.Sleep(time.Second)
 	if n := count(c.journal(t, id), isEv(agent.TypeAccountSwitched)); n != 0 {
 		t.Fatalf("a switch to an account switched off: %d", n)
 	}
-	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"auto_switch": true}); code != http.StatusOK {
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"automatic": true}); code != http.StatusOK {
 		t.Fatalf("B on: %d %s", code, raw)
 	}
 	c.send(t, id, "m2", "/limit")

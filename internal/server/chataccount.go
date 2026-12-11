@@ -85,8 +85,8 @@ func (s *Server) handleChatAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "Sign in to "+target.Label+" first")
 		return
 	}
-	if body.Continue && limited && !accounts.ContinuesWith(s.Settings().Harnesses.Accounts(row.Harness).ContinueWith, target) {
-		writeError(w, http.StatusConflict, "Admin lets a chat of this agent go on at a limit only with an API key: switch it in the account picker when you mean to")
+	if body.Continue && limited && !target.Automatic {
+		writeError(w, http.StatusConflict, target.Label+" may not be used automatically, so Continue with does not offer it: choose it in the account menu above the chat when you mean to")
 		return
 	}
 	reason := ""
@@ -131,6 +131,11 @@ func (s *Server) handleChatAutoSwitch(w http.ResponseWriter, r *http.Request) {
 func (s *Server) checkChatAccount(harness, id string) *launchError {
 	id = strings.TrimSpace(id)
 	if id == "" {
+		// None named: the server takes one, and only one it may use by
+		// itself (accountHub.pick).
+		if err := s.accounts.automaticRefusal(harness); err != nil {
+			return refuse(http.StatusConflict, "%s", err.Error())
+		}
 		return nil
 	}
 	a, err := s.store.GetAccount(id)

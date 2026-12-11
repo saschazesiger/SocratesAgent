@@ -658,7 +658,7 @@ export function settingsForm(options = {}) {
     el('label', { class: 'ds-check' }, autoSwitchInput, el('span', { text: 'Switch accounts at a limit' })),
     el('small', {
       class: 'ds-field__hint', id: id('AutoSwitchHint'),
-      text: 'When the account reaches a limit, the chat goes on with another account allowed for that in Admin → Accounts.',
+      text: 'When the account reaches a limit, the chat goes on with another one Socrates may use automatically (Admin → Accounts).',
     }));
 
   // The MCP servers a chat in the chosen folder would have - Admin's and the
@@ -1196,7 +1196,7 @@ export function settingsForm(options = {}) {
     accountRow.hidden = !list.length;
     // Switching needs somewhere to switch to: a second account, and one a
     // chat may switch to by itself. Until the person unticks it, it is on.
-    autoSwitchField.hidden = list.length < 2 || !accounts.switchTargets(pick.harness).length;
+    autoSwitchField.hidden = list.length < 2 || !accounts.automaticOf(pick.harness).length;
     if (!pick.autoSwitchChosen) {
       pick.autoSwitch = true;
       autoSwitchInput.checked = pick.autoSwitch;
@@ -1210,6 +1210,8 @@ export function settingsForm(options = {}) {
       accountSignIn.textContent = 'Add an account';
       return;
     }
+    // Preselected is only an account Socrates may use by itself; with none,
+    // the person chooses one (missing()).
     const known = list.some((a) => a.id === pick.account);
     if (!pick.accountChosen || !known) {
       pick.accountChosen = false;
@@ -1227,7 +1229,9 @@ export function settingsForm(options = {}) {
     accountLimits.hidden = !meters;
     let words = '';
     accountSignIn.hidden = true;
-    if (chosen && !accounts.usable(chosen)) {
+    if (!chosen && accounts.forAgent(pick.harness).length) {
+      words = 'None of these accounts may be used automatically: choose one.';
+    } else if (chosen && !accounts.usable(chosen)) {
       // A subscription signs in from here; a key that was refused is
       // replaced on the dashboard's Accounts card.
       const key = chosen.kind === 'api_key';
@@ -1349,8 +1353,10 @@ export function settingsForm(options = {}) {
         if (problem) return problem;
         if (!pick.base && !existing()) return 'Pick the base branch.';
       }
-      // A chat needs an account it can run on.
+      // A chat needs an account it can run on, chosen by hand when none may
+      // be taken automatically.
       const chosen = accountField.hidden ? null : accounts.byId(pick.account);
+      if (!accountField.hidden && !chosen && accounts.forAgent(pick.harness).length) return 'Choose an account.';
       if (chosen && !accounts.usable(chosen)) {
         return 'Sign in to ' + chosen.label + ' first, or pick another account.';
       }

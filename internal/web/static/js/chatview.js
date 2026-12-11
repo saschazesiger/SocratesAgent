@@ -478,7 +478,7 @@ export function mountChat(ctx) {
       // from anywhere the journal already says - the button is gone, so a
       // second tap or a redraw cannot send it again.
       if (!session || chat.turn || !lastLimit(entry) || chat.pendingSwitch || continuing === session.id) return false;
-      return accounts.forAgent(session.harness).some((a) => a.id !== chat.account && accounts.continuesWith(session.harness, a));
+      return accounts.forAgent(session.harness).some((a) => a.id !== chat.account && accounts.continuesWith(a));
     },
   };
 

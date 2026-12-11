@@ -149,24 +149,22 @@ type AntigravityOptions struct {
 }
 
 // AccountPolicy is how the chats of an agent use its accounts. Every agent
-// with accounts has the same three settings; only their defaults differ, each
-// the best one for that agent (DefaultHarnesses). Which accounts a chat may
-// switch to by itself at a limit is each account's own setting
-// (store.Account.AutoSwitch), no longer one of the agent's.
+// with accounts has the same two settings; only their defaults differ, each
+// the best one for that agent (DefaultHarnesses). Which accounts Socrates may
+// use by itself - take when none is chosen, preselect, switch to at a limit,
+// offer in "Continue with" - is each account's own setting
+// (store.Account.Automatic), no longer the agent's.
 type AccountPolicy struct {
 	// AutoContinue: a new chat stopped at a limit goes on by itself once
 	// the limit renews.
 	AutoContinue bool `json:"auto_continue"`
-	// Pick is which account a new chat, a task's run or a subagent starts
-	// on when none is chosen, and which one an automatic switch goes to:
-	// PickMostLeft or PickFirst.
+	// Pick is which of the accounts that may be used automatically a new
+	// chat, a task's run or a subagent starts on when none is chosen, and
+	// which one an automatic switch goes to: PickMostLeft or PickFirst.
 	Pick string `json:"pick"`
-	// ContinueWith is what a limit card's "Continue with" offers: every
-	// other account (ContinueAny) or API keys only (ContinueAPIKeys).
-	ContinueWith string `json:"continue_with"`
 }
 
-// The values of AccountPolicy.Pick and AccountPolicy.ContinueWith.
+// The values of AccountPolicy.Pick.
 const (
 	// PickMostLeft is the account with the most allowance left for the time
 	// until it renews (an unused one first).
@@ -174,33 +172,27 @@ const (
 	// PickFirst is the first signed-in account in the Accounts card's order,
 	// whatever its usage.
 	PickFirst = "first"
-	// ContinueAny offers every other signed-in account of the agent.
-	ContinueAny = "any"
-	// ContinueAPIKeys offers API keys only, billed by use.
-	ContinueAPIKeys = "api_keys"
 )
 
 // DefaultAccountPolicy is what suits Claude Code, Codex and OpenCode: a chat
-// goes on by itself when the limit renews, starts on the account with the
-// most left (and switches at a limit to the one with the most left), and may
-// be continued on any other account.
+// goes on by itself when the limit renews, and starts on (and switches at a
+// limit to) the account with the most left.
 func DefaultAccountPolicy() AccountPolicy {
-	return AccountPolicy{AutoContinue: true, Pick: PickMostLeft, ContinueWith: ContinueAny}
+	return AccountPolicy{AutoContinue: true, Pick: PickMostLeft}
 }
 
 // AntigravityAccountPolicy is Antigravity's: Google's terms let a login be
 // one person's own Google account and forbid rotating accounts to get past a
-// quota (docs/design/research/10-antigravity.md §1), so a chat starts on
-// the first account and is continued with API keys only, and its accounts
-// start with "Switch to it at a limit" off (store.DefaultAutoSwitch). The person may change
-// each of these; Admin says what Google's terms say.
+// quota (docs/design/research/10-antigravity.md §1), so a chat starts on the
+// first account, and its accounts start as not to be used automatically
+// (store.DefaultAutomatic): no switch at a limit, no "Continue with". The
+// person may change each of these; Admin says what Google's terms say.
 func AntigravityAccountPolicy() AccountPolicy {
-	return AccountPolicy{AutoContinue: true, Pick: PickFirst, ContinueWith: ContinueAPIKeys}
+	return AccountPolicy{AutoContinue: true, Pick: PickFirst}
 }
 
 func (p *AccountPolicy) normalize(d AccountPolicy) {
 	p.Pick = oneOf(p.Pick, []string{PickMostLeft, PickFirst}, d.Pick)
-	p.ContinueWith = oneOf(p.ContinueWith, []string{ContinueAny, ContinueAPIKeys}, d.ContinueWith)
 }
 
 // CodexEfforts is a closed list because Codex does not validate the value

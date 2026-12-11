@@ -242,11 +242,12 @@ export function entry(account, { recommended: best = false, current = false } = 
 }
 
 /**
- * best is the account a new chat of an agent should start on: the one
- * recommended, else the first that is signed in, else the first.
+ * best is the account a new chat of an agent should start on, of those
+ * Socrates may use by itself (automaticOf): the one recommended, else the
+ * first that is signed in, else the first; null when there is none.
  */
 export function best(agent) {
-  const list = forAgent(agent);
+  const list = automaticOf(agent);
   return list.find((a) => a.id === recommended(agent))
     || list.find((a) => usable(a) && !renewal(a)) || list.find(usable) || list[0] || null;
 }
@@ -432,20 +433,20 @@ function flowDialog(account, first, opener) {
 // dialog under the agents when the agent is picked.
 export const AGENT_NOTES = {
   antigravity: 'Google’s terms allow one person’s own Google account per Antigravity login and forbid '
-    + 'switching accounts to get past a limit. By default a chat never switches to an Antigravity account by itself, '
+    + 'switching accounts to get past a limit. By default no Antigravity account may be used automatically (its pencil), '
     + 'and Antigravity’s account settings in Admin → Programs keep to that too.',
 };
 
 // A list from a server without account settings, or none yet: what the
 // agents' defaults are (config.DefaultAccountPolicy, AntigravityAccountPolicy).
-const DEFAULT_POLICY = { auto_continue: true, pick: 'most_left', continue_with: 'any' };
-const DEFAULT_POLICIES = { antigravity: { auto_continue: true, pick: 'first', continue_with: 'api_keys' } };
+const DEFAULT_POLICY = { auto_continue: true, pick: 'most_left' };
+const DEFAULT_POLICIES = { antigravity: { auto_continue: true, pick: 'first' } };
 
 /**
  * policy is how the chats of an agent use its accounts, as Admin → Programs
- * sets it: auto_continue (a new chat's default), pick (most_left or first)
- * and continue_with (any or api_keys). Which accounts a chat may switch to
- * by itself at a limit is each account's own auto_switch.
+ * sets it: auto_continue (a new chat's default) and pick (most_left or
+ * first). Which accounts Socrates may use by itself is each account's own
+ * `automatic` (automaticOf).
  */
 export function policy(agent) {
   return (cached.policies || {})[agent] || DEFAULT_POLICIES[agent] || DEFAULT_POLICY;
@@ -453,11 +454,11 @@ export function policy(agent) {
 
 /**
  * continuesWith says whether a limit card's "Continue with" may carry a chat
- * of an agent on with an account (the server's accounts.ContinuesWith): any,
- * or API keys only when the agent's setting says so. The account picker
- * still switches by hand.
+ * on with an account: only one Socrates may use by itself (`automatic`; the
+ * server refuses the others). The account picker still switches to any by
+ * hand.
  */
-export function continuesWith(agent, account) { return policy(agent).continue_with !== 'api_keys' || account.kind === 'api_key'; }
+export function continuesWith(account) { return !!account && !!account.automatic; }
 
 /**
  * addAccountDialog asks for a new account - its agent, a subscription or an
@@ -571,10 +572,12 @@ export async function switchChat(chatId, accountId, { when = 'now', goOn = false
 }
 
 /**
- * switchTargets is the accounts of an agent a chat may switch to by itself at
- * a limit: those whose auto_switch is on (Admin → Accounts).
+ * automaticOf is the accounts of an agent Socrates may use by itself (each
+ * account's `automatic`, its pencil in Admin → Accounts): the ones a chat
+ * that names none starts on, the sheet preselects, a chat switches to at a
+ * limit and Continue with offers.
  */
-export function switchTargets(agent) { return forAgent(agent).filter((a) => a.auto_switch); }
+export function automaticOf(agent) { return forAgent(agent).filter((a) => a.automatic); }
 
 /** setAutoSwitch turns a chat's automatic switch on a limit on or off. */
 export async function setAutoSwitch(chatId, on) {

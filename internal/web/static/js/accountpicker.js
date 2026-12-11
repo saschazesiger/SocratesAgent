@@ -162,7 +162,7 @@ let choice = null;
 
 /**
  * chooseAccount opens, from a limit card's button, every account of an
- * agent it may go on with (accounts.continuesWith) in the order to take them, each with all its windows and when its
+ * agent it may go on with (accounts.continuesWith: those Socrates may use by itself) in the order to take them, each with all its windows and when its
  * limit renews. The account the chat is on is listed too, and cannot be
  * chosen. pick is called with the id chosen.
  */
@@ -180,9 +180,9 @@ export function chooseAccount(button, { harness, current, pick }) {
   menu.hidden = true;
   const fill = () => {
     const best = accounts.recommended(harness);
-    // The one it is on, and those it may go on with (an Antigravity chat:
-    // API keys only).
-    const list = accounts.ranked(harness).filter((a) => a.id === current || accounts.continuesWith(harness, a));
+    // The one it is on, and those it may go on with: the ones Socrates may
+    // use by itself.
+    const list = accounts.ranked(harness).filter((a) => a.id === current || accounts.continuesWith(a));
     // It opens on the first account that can be taken (autofocus).
     const first = list.find((a) => a.id !== current);
     morph(menu, html`${list.map((a) => html`<button class="ds-menu__item" role="menuitem" type="button" data-account="${a.id}"${a.id === current ? html` aria-disabled="true"` : ''}${first && a.id === first.id ? html` autofocus` : ''}>${raw(icon(accounts.renewal(a) ? 'clock' : accounts.glyph(a), 20))}<span class="ds-menu__label"><span class="so-account-menu__text"><span class="so-account-menu__name">${a.label}</span><span class="so-account-menu__meta">${metaOf(a, a.id === best, { all: true, current: a.id === current })}</span></span></span></button>`)}<div class="ds-menu__divider" role="separator"></div><button class="ds-menu__item" role="menuitem" type="button" data-action="manage">${raw(icon('settings', 20))}<span class="ds-menu__label">Manage accounts</span></button>`);

@@ -122,9 +122,9 @@ type accountView struct {
 	StateDetail string `json:"state_detail,omitempty"`
 	Order       int    `json:"order"`
 	CreatedAt   int64  `json:"created_at"`
-	// AutoSwitch is whether a chat of the agent may switch to it by itself
-	// when its own account reaches a limit (onLimit).
-	AutoSwitch bool `json:"auto_switch"`
+	// Automatic is whether Socrates may use it by itself
+	// (store.Account.Automatic): recommendAccount takes no other.
+	Automatic bool `json:"automatic"`
 	// Email, Plan and Provider are behind the account's "i".
 	Email    string `json:"email,omitempty"`
 	Plan     string `json:"plan,omitempty"`
@@ -271,7 +271,7 @@ func (h *accountHub) views(ctx context.Context) ([]accountView, map[string]strin
 func viewOf(a store.Account, chats int) accountView {
 	return accountView{
 		ID: a.ID, Agent: a.Agent, Label: a.Label, Kind: a.Kind, State: a.State, StateDetail: a.StateDetail,
-		Order: a.Order, CreatedAt: a.CreatedAt, AutoSwitch: a.AutoSwitch, Email: a.Email, Plan: a.Plan, Provider: a.Provider,
+		Order: a.Order, CreatedAt: a.CreatedAt, Automatic: a.Automatic, Email: a.Email, Plan: a.Plan, Provider: a.Provider,
 		Origin: a.Origin, LimitedUntil: a.LimitedUntil, Chats: chats,
 	}
 }
@@ -430,7 +430,8 @@ func (h *accountHub) antigravityCLI(a *store.Account) (string, []string, error) 
 }
 
 // recommendAccount is the account of an agent a chat should run on: of the
-// signed-in accounts other than exclude that have not just run into a limit,
+// signed-in accounts that may be used automatically (Automatic) other than
+// exclude that have not just run into a limit,
 // one that is still unused, else the one with the most allowance left for
 // the time until it renews (headroom), and one with no reading - an API key has no windows - only when
 // every account with a reading is at its limit. "" when there is none.
@@ -446,7 +447,7 @@ func recommendAccount(views []accountView, agentName, pick, exclude string, now 
 		best := ""
 		order := 0
 		for _, v := range views {
-			if v.Agent != agentName || v.ID == exclude || v.State != accounts.SignedIn || v.VerifyURL != "" {
+			if v.Agent != agentName || v.ID == exclude || !v.Automatic || v.State != accounts.SignedIn || v.VerifyURL != "" {
 				continue
 			}
 			if best == "" || v.Order < order {
@@ -456,7 +457,7 @@ func recommendAccount(views []accountView, agentName, pick, exclude string, now 
 		return best
 	}
 	for _, v := range rankAccounts(views, agentName, now) {
-		if v.ID == exclude || v.VerifyURL != "" {
+		if v.ID == exclude || !v.Automatic || v.VerifyURL != "" {
 			continue
 		}
 		if tier, _ := standing(v, now); tier <= standUnknown {
@@ -581,7 +582,11 @@ func (h *accountHub) forChat(row *store.Session) (*store.Account, error) {
 	return a, nil
 }
 
-// pick is the account a new chat of an agent runs on when nobody chose one.
+// pick is the account a new chat of an agent runs on when nobody chose one:
+// the recommended one, else the first that may be used automatically (one
+// at its limit or signed out, which the chat then says), else for an agent
+// with no account at all a Default one. An agent whose accounts may all be
+// used by hand only has none to take (errNoAutomatic).
 func (h *accountHub) pick(agentName string) (*store.Account, error) {
 	list, err := h.srv.store.ListAccounts()
 	if err != nil {
@@ -589,12 +594,14 @@ func (h *accountHub) pick(agentName string) (*store.Account, error) {
 	}
 	var first *store.Account
 	views := []accountView{}
+	any := false
 	for i := range list {
 		if list[i].Agent != agentName {
 			continue
 		}
+		any = true
 		a := h.refreshed(list[i])
-		if first == nil {
+		if first == nil && a.Automatic {
 			first = &a
 		}
 		v := viewOf(a, 0)
@@ -607,7 +614,53 @@ func (h *accountHub) pick(agentName string) (*store.Account, error) {
 	if first != nil {
 		return first, nil
 	}
+	if any {
+		return nil, noAutomatic(agentName)
+	}
 	return h.ensureDefault(agentName)
+}
+
+// errNoAutomatic is an agent that has accounts, none of which Socrates may
+// use by itself: a chat, a task's run or a subagent that names none has
+// nothing to start on.
+var errNoAutomatic = errors.New("no account may be used automatically")
+
+type noAutomaticError struct{ agent string }
+
+func (e noAutomaticError) Error() string {
+	label := harnessLabel(e.agent)
+	if label == "a terminal" {
+		label = e.agent
+	}
+	return "None of the " + label + " accounts may be used automatically: choose one for the chat, " +
+		"or allow one in Admin → Accounts (its pencil)"
+}
+
+func (e noAutomaticError) Is(target error) bool { return target == errNoAutomatic }
+
+func noAutomatic(agent string) error { return noAutomaticError{agent: agent} }
+
+// automaticRefusal is the refusal for starting a chat of the agent that
+// names no account when Socrates has none to take by itself, or nil.
+func (h *accountHub) automaticRefusal(agentName string) error {
+	list, err := h.srv.store.ListAccounts()
+	if err != nil {
+		return nil
+	}
+	any := false
+	for _, a := range list {
+		if a.Agent != agentName {
+			continue
+		}
+		if a.Automatic {
+			return nil
+		}
+		any = true
+	}
+	if any {
+		return noAutomatic(agentName)
+	}
+	return nil
 }
 
 // ensureDefault makes the Default account of an agent that has none.
@@ -810,8 +863,8 @@ func (h *accountHub) noteRefused(id string) {
 
 // onLimit is REBUILD.md §4.3's limit: with the chat's automatic switch on,
 // the chat goes on with the recommended account of its agent that still has
-// headroom among those that may be switched to (switchTargets), telling it
-// to continue; otherwise - or with no such account -
+// headroom among those that may be used automatically (recommendAccount),
+// telling it to continue; otherwise - or with no such account -
 // it stops with the card, and the person is told. A chat the person already
 // moves to another account ("After this turn", which the host makes at the
 // limit and which carries the turn on) is left to that switch: the automatic
@@ -835,7 +888,7 @@ func (h *accountHub) onLimit(p *chatPeer, from, turnID string, until int64) {
 		views, _, err := h.views(ctx)
 		if err == nil {
 			pick := h.srv.Settings().Harnesses.Accounts(row.Harness).Pick
-			if to := recommendAccount(switchTargets(views), row.Harness, pick, from, time.Now()); to != "" {
+			if to := recommendAccount(views, row.Harness, pick, from, time.Now()); to != "" {
 				target, err := h.srv.store.GetAccount(to)
 				if err == nil {
 					code, answer := h.switchChat(ctx, p, row, target, "auto-"+turnID, agenthost.WhenNow, true,
@@ -869,18 +922,6 @@ func (h *accountHub) onLimit(p *chatPeer, from, turnID string, until int64) {
 	// The page's own notification, on a device without Web Push, says the
 	// same at the same moment: the turn's end was no news (newsOf).
 	h.srv.events.publish(map[string]any{"t": "news", "id": p.id, "body": body, "kind": pushFinished})
-}
-
-// switchTargets is the accounts an automatic switch at a limit may go to:
-// those the person left "Switch to it at a limit" on for.
-func switchTargets(views []accountView) []accountView {
-	var out []accountView
-	for _, v := range views {
-		if v.AutoSwitch {
-			out = append(out, v)
-		}
-	}
-	return out
 }
 
 // movingFrom reports whether the chat is leaving the account from: a switch
@@ -976,9 +1017,9 @@ type accountBody struct {
 	Label    *string `json:"label"`
 	Key      *string `json:"key"`
 	Provider *string `json:"provider"`
-	// AutoSwitch is whether a chat may switch to the account by itself at a
-	// limit (PATCH only; a new account starts with its agent's default).
-	AutoSwitch *bool `json:"auto_switch"`
+	// Automatic is whether Socrates may use the account by itself (PATCH
+	// only; a new account starts with its agent's default).
+	Automatic *bool `json:"automatic"`
 }
 
 func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
@@ -1100,8 +1141,8 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.AutoSwitch != nil {
-		if err := s.store.SetAccountAutoSwitch(a.ID, *body.AutoSwitch); err != nil {
+	if body.Automatic != nil {
+		if err := s.store.SetAccountAutomatic(a.ID, *body.Automatic); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
