@@ -50,10 +50,35 @@ func (a *Adapter) systemPrompt(model string) string {
 	if !agent.RunOfTask(spec) {
 		prompt = agent.WithPagesGuidance(prompt+"\n\n"+agent.DocsGuidance, spec.PagesDir())
 	}
+	if s := skillsGuidance(spec.Skills); s != "" {
+		prompt += "\n\n" + s
+	}
 	if model != "" {
 		prompt += "\n\n" + model
 	}
 	return prompt
+}
+
+// skillsGuidance is the chat's skills for agy, which takes no skills folder
+// of a session's own: the ones it does not find in the folder's
+// .agents/skills by itself are listed with their SKILL.md
+// (agent.SkillsGuidance), and a skill there that the chat has off is named
+// as one to leave alone.
+func skillsGuidance(list []agent.SkillChoice) string {
+	out := agent.SkillsGuidance(list, func(c agent.SkillChoice) bool { return !c.In(agent.SkillsAgents) })
+	var off []string
+	for _, c := range list {
+		if !c.On && c.In(agent.SkillsAgents) {
+			off = append(off, c.Name)
+		}
+	}
+	if len(off) > 0 {
+		if out != "" {
+			out += "\n"
+		}
+		out += "The person switched these skills of the folder off for this chat: do not use them: " + strings.Join(off, ", ") + "."
+	}
+	return out
 }
 
 // ----------------------------------------------------------------- models

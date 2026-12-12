@@ -134,6 +134,8 @@ type host struct {
 	// mcpSaid is what the chat was last told about its MCP servers
 	// (chatMCP), so that a switch does not say it again.
 	mcpSaid string
+	// skillsSaid is the same for its skills (chatSkills).
+	skillsSaid string
 
 	done     chan struct{}
 	doneOnce sync.Once
@@ -468,7 +470,7 @@ func (h *host) boot() {
 		ChatID: h.opts.ChatID, Workdir: h.spec.Workdir, StateDir: filepath.Join(h.dir, stateDir),
 		DataDir: h.opts.DataDir, Env: env, Account: h.spec.Account, Model: h.spec.Model, Effort: h.spec.Effort,
 		ResumeID: resume, Rebuild: rebuild, Held: held, Spawn: h.spawn, Binary: h.spec.Binary, AskCommand: h.askCommand(), Questions: hostQuestions{h}, Instructions: h.spec.Instructions, Concise: h.spec.Concise, CompactAt: h.spec.CompactAt, IdleCompact: h.idleCompact(),
-		MCPServers: h.chatMCP(env), ChatTools: h.spec.ChatTools,
+		MCPServers: h.chatMCP(env), Skills: h.chatSkills(), ChatTools: h.spec.ChatTools,
 	}
 	if resume == "" && len(pending) > 0 {
 		spec.First, pending = &pending[0], pending[1:]
@@ -548,6 +550,24 @@ func (h *host) chatMCP(env []string) []agent.MCPServer {
 		h.record(agent.Event{Type: agent.TypeNotice, Code: agent.NoticeMCP, Text: text})
 	}
 	return servers
+}
+
+// chatSkills is every skill the chat's CLI may have as it starts
+// (StartSpec.Skills): Admin's (Spec.Skills) and its folder's, read again at
+// every start so that a skill added to the folder counts from the next one.
+// What was left out is said in the chat, once for as long as it stays the
+// same.
+func (h *host) chatSkills() []agent.SkillChoice {
+	list, problems := agent.StartSkills(h.spec.Workdir, h.spec.Skills, h.spec.SkillChoices)
+	text := strings.Join(problems, "\n")
+	h.mu.Lock()
+	say := text != "" && text != h.skillsSaid
+	h.skillsSaid = text
+	h.mu.Unlock()
+	if say {
+		h.record(agent.Event{Type: agent.TypeNotice, Code: agent.NoticeSkills, Text: text})
+	}
+	return list
 }
 
 // failStart records why the CLI did not come up and ends the host after the

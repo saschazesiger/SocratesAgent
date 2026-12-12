@@ -468,6 +468,21 @@ read-only). Each is in every chat's list (`from: socrates`),
 server process with the chat's token; the server keeps what the calls build
 up (a device session) across parks of the agent. Admin keeps their accounts.
 
+## Skills
+
+A chat's skills (SKILLS.md) are Admin's library and its folder's `.claude/skills`, `.agents/skills`
+and `.opencode/skills`, each switched on or off per chat, whatever the harness. Every adapter makes
+the chat's skills folder (links to the skills that are on and that its CLI would not find in the
+folder by itself) and keeps its CLI from loading a folder's skill that is off:
+
+- **Claude Code:** `--plugin-dir <the folder>` (the skills are `socrates:<name>`), and
+  `skillOverrides` with `off` in `--settings` for a skill of `.claude/skills`.
+- **Codex:** `skills/extraRoots/set` after `initialize`, and `-c skills.config=[{path, enabled=false}]`
+  for a skill of `.agents/skills`.
+- **OpenCode:** `skills.paths` and `permission.skill` (`deny`) in `OPENCODE_CONFIG_CONTENT`; it
+  still reads only `.opencode/skills` by itself (`OPENCODE_DISABLE_EXTERNAL_SKILLS=1`).
+- **Antigravity:** the skills listed in its appended instructions, a line each with their `SKILL.md`.
+
 ## Chats of one repository
 
 The agents of the chats that work in one repository reach each other,

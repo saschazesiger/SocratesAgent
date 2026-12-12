@@ -177,6 +177,15 @@ func (a *Adapter) Start(ctx context.Context, spec agent.StartSpec, out agent.Emi
 	if mcp != "" {
 		args = append(args, "--mcp-config", mcp)
 	}
+	// The chat's skills the CLI does not find in the folder by itself go in
+	// as a plugin of their own (socrates:<name>), for this session only.
+	plugin, err := agent.LinkSkills(agent.SkillsDir(spec), spec.Skills, func(c agent.SkillChoice) bool { return !c.In(agent.SkillsClaude) })
+	if err != nil {
+		return fmt.Errorf("the chat's skills: %w", err)
+	}
+	if plugin != "" {
+		args = append(args, "--plugin-dir", filepath.Dir(plugin))
+	}
 	if spec.ResumeID != "" {
 		path := findTranscript(configDir, spec.ResumeID)
 		if path == "" {
@@ -313,6 +322,11 @@ func cliArgs(spec agent.StartSpec, opts Options, ultracode bool) []string {
 	if spec.Concise {
 		policy["outputStyle"] = conciseStyle
 	}
+	// A skill of the folder's .claude/skills the chat has off (verified
+	// against 2.1.346: it is then not in the session's skills at all).
+	if off := skillsOff(spec.Skills); len(off) > 0 {
+		policy["skillOverrides"] = off
+	}
 	settings, _ := json.Marshal(policy)
 	args := []string{
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -362,6 +376,18 @@ func cliArgs(spec agent.StartSpec, opts Options, ultracode bool) []string {
 		args = append(args, "--effort", e)
 	}
 	return args
+}
+
+// skillsOff is skillOverrides for the skills of the chat's folder that
+// Claude Code would load from .claude/skills and the chat has off.
+func skillsOff(list []agent.SkillChoice) map[string]string {
+	off := map[string]string{}
+	for _, c := range list {
+		if !c.On && c.In(agent.SkillsClaude) {
+			off[c.Name] = "off"
+		}
+	}
+	return off
 }
 
 // conciseStyle is Claude Code's built-in output style for short replies, by

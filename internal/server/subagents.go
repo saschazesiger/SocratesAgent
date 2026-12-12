@@ -743,6 +743,9 @@ func (s *Server) makeSubChat(ctx context.Context, parent *store.Session, sub *st
 	if mcp := chatOption(parent.Options, "mcp"); len(mcp) > 0 && string(mcp) != "null" {
 		opts = withOption(opts, "mcp", mcp)
 	}
+	if chosen := chatOption(parent.Options, "skills"); len(chosen) > 0 && string(chosen) != "null" {
+		opts = withOption(opts, "skills", chosen)
+	}
 	opts = withOption(opts, "subagent", subOptions{ID: sub.ID, Parent: parent.ID})
 	row := &store.Session{
 		ID: sub.Child, ClientID: "subagent-" + sub.ID,

@@ -504,6 +504,13 @@ conversation is `ErrConversationNotFound` as for any resume.
 **Command palette.** Every adapter emits `agent.info` at start with `commands`: what its CLI reported
 (custom commands and skills included) and the commands the adapter itself implements.
 
+**Skills** (SKILLS.md). At every start of a CLI the host also reads the chat folder's skills
+(`.claude/skills`, `.agents/skills`, `.opencode/skills`, up to the repository's root), adds Admin's
+library (`Spec.Skills`; the folder's win a name) and passes every skill, on or off by
+`Spec.SkillChoices` or its default, as `StartSpec.Skills` (`agent.StartSkills`); what was left out is
+said as `notice{skills}`. Each adapter makes the chat's skills folder in its state folder and gives
+its CLI the skills that are on there, and keeps it from loading a folder's skill that is off.
+
 **MCP servers of a folder** (HARNESS-POLICY.md, "MCP servers of a folder"). At every start of a
 CLI (boot and every account switch) the host reads the chat folder's `.mcp.json` and `.socrates/mcp.json`, and those of the
 folders above it up to the repository's root (`agent.ReadFolderMCP`: the nearer file wins a name,

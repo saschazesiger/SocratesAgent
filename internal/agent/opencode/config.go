@@ -71,13 +71,27 @@ func noTitles() map[string]any {
 
 // configContent is OPENCODE_CONFIG_CONTENT: merged last of every source, so
 // it is the one that reliably wins.
-func configContent(spec agent.StartSpec) ([]byte, error) {
+func configContent(spec agent.StartSpec) ([]byte, error) { return configContentWith(spec, "") }
+
+// configContentWith is configContent with the chat's skills folder
+// (agent.LinkSkills), "" for none: a skills path of its own, and a folder's
+// skill of .opencode/skills that the chat has off denied by name (both
+// verified against 1.19.6: the path's skills join the list, a denied one
+// gets a deny rule of the skill permission).
+func configContentWith(spec agent.StartSpec, skillsDir string) ([]byte, error) {
+	perm := permission()
+	if off := skillsOff(spec.Skills); len(off) > 0 {
+		perm["skill"] = off
+	}
 	doc := map[string]any{
 		"$schema":    "https://opencode.ai/config.json",
 		"share":      "disabled",
 		"autoupdate": false,
-		"permission": permission(),
+		"permission": perm,
 		"agent":      noTitles(),
+	}
+	if skillsDir != "" {
+		doc["skills"] = map[string]any{"paths": []string{skillsDir}}
 	}
 	if spec.Model != "" {
 		doc["model"] = spec.Model
@@ -89,6 +103,18 @@ func configContent(spec agent.StartSpec) ([]byte, error) {
 		doc["tools"] = tools
 	}
 	return json.Marshal(doc)
+}
+
+// skillsOff is the skill permission for the chat's folder skills of
+// .opencode/skills that it has off.
+func skillsOff(list []agent.SkillChoice) map[string]any {
+	off := map[string]any{}
+	for _, c := range list {
+		if !c.On && c.In(agent.SkillsOpenCode) {
+			off[c.Name] = "deny"
+		}
+	}
+	return off
 }
 
 // BinaryEnv names the opencode binary in a chat's environment, for a binary

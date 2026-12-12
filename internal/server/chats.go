@@ -562,6 +562,7 @@ func (p *chatPeer) launch(ctx context.Context) error {
 	if err := p.mcpSpec(row, &spec); err != nil {
 		return fmt.Errorf("the chat's MCP servers: %w", err)
 	}
+	p.skillsSpec(row, &spec)
 	// Without the tools the chat works all the same; a call says why.
 	if tools, err := p.hub.srv.chatToolsEndpoint(p.id); err == nil {
 		spec.ChatTools = tools
@@ -984,6 +985,9 @@ type createChatBody struct {
 	// MCP switches MCP servers on or off by name (newChatMCPChoices), as
 	// the chat's MCP servers dialog does later.
 	MCP map[string]bool `json:"mcp"`
+	// Skills switches skills on or off by name (newChatSkillChoices), as
+	// the chat's Skills dialog does later.
+	Skills map[string]bool `json:"skills"`
 	// AutoContinue false keeps the chat from going on by itself once a
 	// limit that stopped it renews (schedule.go).
 	AutoContinue *bool `json:"auto_continue"`
@@ -1086,6 +1090,13 @@ func (s *Server) handleCreateChat(w http.ResponseWriter, r *http.Request) {
 			mcp = chosen
 		}
 	}
+	var chatSkills any
+	if len(body.Skills) > 0 {
+		list, _ := s.chatSkillsList(workdir, nil)
+		if chosen := newChatSkillChoices(list, body.Skills); chosen != nil {
+			chatSkills = chosen
+		}
+	}
 	title := sessionTitle(body.Title, label, workdir, mode)
 	if inRepo != nil && strings.TrimSpace(body.Title) == "" {
 		_, name, _ := strings.Cut(inRepo.repo, "/")
@@ -1103,8 +1114,8 @@ func (s *Server) handleCreateChat(w http.ResponseWriter, r *http.Request) {
 		TitleSource: titleSource(body.Title), Harness: harness, Model: model,
 		Effort: effort, Workdir: workdir, WorkdirMode: mode,
 		Kind: store.KindChat, State: store.StateRunning,
-		Options: withOption(withAutoContinue(withChatAccount(withOption(nil, "ultracode", chatUltracode(harness, body.Ultracode)),
-			body.Account, autoSwitch), autoContinue), "mcp", mcp),
+		Options: withOption(withOption(withAutoContinue(withChatAccount(withOption(nil, "ultracode", chatUltracode(harness, body.Ultracode)),
+			body.Account, autoSwitch), autoContinue), "mcp", mcp), "skills", chatSkills),
 	}
 	if inRepo != nil {
 		row.Repo, row.Base, row.Branch = inRepo.repo, inRepo.checkout.Base, inRepo.checkout.Branch

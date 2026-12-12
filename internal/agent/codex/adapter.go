@@ -219,7 +219,11 @@ func (a *adapter) launch() error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(bin, appServerArgs(a.spec.Workdir)...)
+	args := appServerArgs(a.spec.Workdir)
+	if off := skillsOverride(a.spec.Skills); off != "" {
+		args = append(args, "-c", off)
+	}
+	cmd := exec.Command(bin, args...)
 	cmd.Env = a.spec.Env
 	cmd.Dir = a.spec.Workdir
 	stdin, err := cmd.StdinPipe()
@@ -307,6 +311,7 @@ func (a *adapter) handshake(ctx context.Context) error {
 		return err
 	}
 	a.mcp = a.mcpOverrides(ctx)
+	a.setSkills(ctx)
 	if err := a.resumeOrStart(ctx, a.spec.ResumeID); err != nil {
 		return err
 	}

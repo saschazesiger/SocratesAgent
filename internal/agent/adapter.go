@@ -205,6 +205,11 @@ type StartSpec struct {
 	// to its CLI and keeps the CLI from loading the folder's MCP servers on
 	// its own.
 	MCPServers []MCPServer
+	// Skills is every skill the chat may have, on or off (StartSkills): the
+	// adapter gives its CLI the ones that are on and it would not find by
+	// itself (LinkSkills), and keeps it from loading a folder's skill that
+	// is off.
+	Skills []SkillChoice
 	// ChatTools is where the chat tools (list_chats, read_chat,
 	// send_to_chat) reach the server: the adapter offers them beside
 	// ask_user, in-process or through AskCommand (chattools.Endpoint.Env).

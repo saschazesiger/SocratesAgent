@@ -214,6 +214,10 @@ const (
 	// that the harness cannot start); the text says which and why. The host
 	// writes it for the folder, an adapter for what its CLI cannot run.
 	NoticeMCP = "mcp_servers"
+	// NoticeSkills: not every skill of the chat went to the agent (one with
+	// a bad name, a folder of Admin's that is gone, one the harness cannot
+	// be told to leave alone); the text says which and why.
+	NoticeSkills = "skills"
 	// NoticeChatMessage: the message after it comes from the agent of
 	// another chat (chattools send_to_chat). It is the server's, through
 	// the send it comes with.

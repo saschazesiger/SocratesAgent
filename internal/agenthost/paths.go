@@ -142,6 +142,12 @@ type Spec struct {
 	// alike; one not in it is on as its default says (agent.ChatMCP).
 	SharedMCP  string          `json:"shared_mcp,omitempty"`
 	MCPChoices map[string]bool `json:"mcp_choices,omitempty"`
+	// Skills is Admin's skill library (agent.SharedSkill), SkillChoices the
+	// skills the chat switched on or off by name, the library's and its
+	// folder's alike (agent.ChatSkills). The folder's the host reads at
+	// every start.
+	Skills       []agent.SharedSkill `json:"skills,omitempty"`
+	SkillChoices map[string]bool     `json:"skill_choices,omitempty"`
 	// ChatTools is where the chat's tools reach the server, with the token
 	// that names the chat to it (agent.StartSpec.ChatTools). Not backed up:
 	// the socket is this machine's.

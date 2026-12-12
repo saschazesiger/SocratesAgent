@@ -24,6 +24,7 @@ import (
 	"github.com/saschazesiger/SocratesAgent/internal/github"
 	"github.com/saschazesiger/SocratesAgent/internal/mcpserver"
 	"github.com/saschazesiger/SocratesAgent/internal/repos"
+	"github.com/saschazesiger/SocratesAgent/internal/skills"
 	"github.com/saschazesiger/SocratesAgent/internal/store"
 	"github.com/saschazesiger/SocratesAgent/internal/termux"
 	"github.com/saschazesiger/SocratesAgent/internal/web"
@@ -140,6 +141,8 @@ type Server struct {
 	accounts *accountHub
 	// mcp is the MCP servers built into Socrates (mcpbuiltin.go).
 	mcp *mcpserver.Registry
+	// skills is Admin's skill library (skills.go).
+	skills *skills.Library
 	// chatTests is every chat's tests (chattests.go).
 	chatTests *chattests.Store
 	// docsKeep is the Docs view's token key and probe answers (docs.go).
@@ -249,6 +252,7 @@ func New(st *store.Store, dataDir, addr string) (*Server, error) {
 	s.accounts = newAccountHub(s)
 	s.chatTests = s.newChatTests()
 	s.mcp = s.newMCPRegistry()
+	s.skills = s.newSkillLibrary()
 	s.ghApp = s.newGitHub()
 	s.useGitHubApp()
 	manager, err := termux.New(st, cfg)
@@ -496,6 +500,18 @@ func (s *Server) routes() {
 	private("POST /api/chats/{id}/attachments", s.handleChatAttachments)
 	private("POST /api/chats/{id}/options", s.handleChatOptions)
 	private("POST /api/chats/{id}/mcp", s.handleChatMCP)
+	// A chat's skills, and the ones a new chat would have; Admin's skill
+	// library (skills.go).
+	private("GET /api/sessions/{id}/skills", s.handleSessionSkills)
+	private("POST /api/chats/{id}/skills", s.handleChatSkills)
+	private("GET /api/skills", s.handleNewChatSkills)
+	private("GET /api/skills/library", s.handleSkillLibrary)
+	private("POST /api/skills/library/import", s.handleSkillImport)
+	private("POST /api/skills/library/upload", s.handleSkillUpload)
+	private("GET /api/skills/library/{name}", s.handleSkillGet)
+	private("POST /api/skills/library/{name}", s.handleSkillSet)
+	private("POST /api/skills/library/{name}/update", s.handleSkillUpdate)
+	private("DELETE /api/skills/library/{name}", s.handleSkillDelete)
 	private("GET /api/chats/{id}/tests", s.handleChatTests)
 	private("GET /api/chats/{id}/tests/{test}", s.handleChatTest)
 	private("PATCH /api/chats/{id}/tests/{test}", s.handleChatTestPatch)

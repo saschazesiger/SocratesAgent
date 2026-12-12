@@ -600,6 +600,9 @@ func (f *fakeAdapter) turn(ctx context.Context, msg Outgoing, n int) {
 		// The MCP servers the agent was started with, and those it may ask
 		// for (chattools.Endpoint.MCP).
 		t.say(f.mcpLine())
+	case "/skills":
+		// The skills the agent was started with, on and off (StartSpec.Skills).
+		t.say(f.skillsLine())
 	case "/requestmcp":
 		// request_mcp_server {name, reason} through the chat's endpoint.
 		name, reason, _ := strings.Cut(strings.TrimSpace(args), " ")
@@ -661,6 +664,20 @@ func (f *fakeAdapter) mcpLine() string {
 		offered = append(offered, o.Name)
 	}
 	return fmt.Sprintf("mcp on: [%s]; may ask for: [%s]", strings.Join(have, ","), strings.Join(offered, ","))
+}
+
+// skillsLine is what /skills says: the chat's skills that are on and off,
+// by name.
+func (f *fakeAdapter) skillsLine() string {
+	on, off := []string{}, []string{}
+	for _, c := range f.spec.Skills {
+		if c.On {
+			on = append(on, c.Name)
+		} else {
+			off = append(off, c.Name)
+		}
+	}
+	return fmt.Sprintf("skills on: [%s]; off: [%s]", strings.Join(on, ","), strings.Join(off, ","))
 }
 
 // fakeAgentNote is the text of Socrates' notes around a message

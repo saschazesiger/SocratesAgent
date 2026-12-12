@@ -260,11 +260,21 @@ A fixed folder on the server can be a place to work too, beside the repositories
 
 ---
 
+## 🧠 Skills
+
+| | |
+| --- | --- |
+| 📚 **Library** | Admin → Skills: a folder per skill in `<data>/skills/<name>/`, backed up with the data directory; what Admin knows of each (source, *In every chat*) in the database's `kv` table (`skills.library`) |
+| 🌐 **GitHub** | *Add from GitHub* and *Update* fetch a public repository's tarball from `codeload.github.com` |
+| 🔗 **Per chat** | At every start of its agent a chat's skills folder is made anew in `<data>/chats/<id>/agent/skills/`: links into the library and the folder, handed to the CLI (docs/design/SKILLS.md) |
+
+---
+
 ## 💾 Backup & restore
 
 Set it up under **Admin → Backup**. In short:
 
-- 📁 **What:** the whole data directory, i.e. database and key, `chats/`, `agents/`, `accounts/`, `terminals/`, `sessions/`, `vscode/`
+- 📁 **What:** the whole data directory, i.e. database and key, `chats/`, `agents/`, `accounts/`, `skills/`, `terminals/`, `sessions/`, `vscode/`
 - 🚫 **Not included:** working directories (they live in git), caches, sockets, logs, and `backup.json` itself
 - 🧩 **How:** files are cut into 8 MiB chunks, and a chunk the bucket already has is never uploaded again. Databases are copied consistently while in use.
 - 🔐 **Encryption:** AES-256-GCM, with keys derived from your passphrase (PBKDF2-SHA256, 600 000 rounds). Even the chunk names reveal nothing. Only `meta.json` (salt and check value) is plain text.

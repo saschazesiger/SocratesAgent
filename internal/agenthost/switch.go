@@ -552,7 +552,7 @@ func (h *host) startAdapter(ctx context.Context, account string, env []string) e
 		ChatID: h.opts.ChatID, Workdir: h.spec.Workdir, StateDir: filepath.Join(h.dir, stateDir), DataDir: h.opts.DataDir,
 		Env: env, Account: account, Model: model, Effort: effort, ResumeID: resume, Held: held, Spawn: h.spawn,
 		Binary: h.spec.Binary, AskCommand: h.askCommand(), Questions: hostQuestions{h}, Instructions: h.spec.Instructions, Concise: h.spec.Concise, CompactAt: h.spec.CompactAt, IdleCompact: h.idleCompact(), MCPServers: h.chatMCP(env),
-		ChatTools: h.spec.ChatTools,
+		Skills: h.chatSkills(), ChatTools: h.spec.ChatTools,
 	}
 	sctx, cancel := context.WithTimeout(ctx, startWait)
 	defer cancel()

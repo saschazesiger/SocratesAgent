@@ -11,6 +11,7 @@
 //	accounts/<id>/            one account's CLAUDE_CONFIG_DIR or CODEX_HOME (an OpenCode
 //	                          account's data home is agents/opencode/accounts/<id>/)
 //	secrets.key               the key that seals the accounts' API keys (0600)
+//	skills/<name>/            Admin's skill library, a skill folder each
 //	terminals/<id>/           a Shell terminal's journal
 //	sessions/<id>/            today's per-session files (plan.json, journal.raw, ...)
 //	profiles/<id>/            today's per-profile CLI state, until accounts replace it
@@ -48,6 +49,10 @@ const (
 	BackupConfig     = "backup.json"
 	Run              = "run"
 	Cache            = "cache"
+
+	// Skills is Admin's skill library: a folder per skill, as the Agent
+	// Skills format has it (internal/skills, docs/design/SKILLS.md).
+	Skills = "skills"
 
 	// LegacyS3Config is the bootstrap file of the bucket mirror that came
 	// before the backup. It is read once, to carry its bucket over into

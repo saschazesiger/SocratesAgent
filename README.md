@@ -117,6 +117,7 @@ You can run it again at any time to repair or update the installation.
 | ⚡ **Ultracode** | Claude Code with dynamic workflows on every task, switched on per chat. |
 | 🤝 **Chats talk** | Agents of chats in the same repository list, read and message each other — Claude Code, Codex, OpenCode and Antigravity alike, on any account. |
 | 🔌 **MCP** | Set up MCP servers in **Admin** for every chat, on or off by default, and switch them per chat on the new session sheet or later in its ⋮ → **MCP servers**. **Test** a server to see its tools, sign in to remote ones with **OAuth**, switch single tools off. A folder's `.mcp.json` adds its own, with any agent; its `.socrates/mcp.json` adds servers only Socrates sees and turns any `off` by default. When the agent needs a server that is off, it asks you in **Questions**; your yes switches it on for that chat and the agent has it with your answer. |
+| 🧠 **Skills** | One skill library for every agent: add a skill in **Admin** from GitHub (e.g. Anthropic's [frontend-design](https://github.com/anthropics/skills/tree/main/skills/frontend-design)) or as a ZIP file, on or off in every chat, and switch it per chat on the new session sheet or in its ⋮ → **Skills**. A folder's `.claude/skills`, `.agents/skills` and `.opencode/skills` add their own. Claude Code, Codex, OpenCode and Antigravity each get them in their own way ([📐 spec](docs/design/SKILLS.md)). |
 | 🧪 **Socrates Tests** | Built in, nothing to set up: switch it on in a chat and its agent writes, runs and documents its own tests ([🧪 Tests](#-tests)). |
 | 📄 **Pages & files** | Every chat's agent can explain with a page — diagrams, charts, tables — and show any file it made: videos, recordings, pictures, PDFs, HTML reports, CSVs, logs, played or shown beside the chat ([📄 Pages](#-pages)). |
 | 📧 **Gmail** | Built in: switch it on and the agent searches and reads your mail, saves attachments, writes drafts, sets labels and sends mail and answers. ✋ It sends a message only after you said yes to exactly that message, and it never deletes. Add the address and an [app password](https://myaccount.google.com/apppasswords) in **Admin**. |
@@ -213,6 +214,7 @@ Turn them on under **⋮ → Notifications** (on Home), or **⋮ → This device
 
 - 🏠 Socrates listens on `127.0.0.1` only.
 - 🔌 A folder's `.mcp.json` and `.socrates/mcp.json` start their MCP servers without asking: open only repositories you trust in a chat.
+- 🧠 A skill can bring scripts its agent runs: add only skills you trust to the library.
 - 🌐 Expose it **only** through the Cloudflare tunnel with **Cloudflare Access**, never with `SOCRATES_ADDR=:8080` on an untrusted network.
 
 ---

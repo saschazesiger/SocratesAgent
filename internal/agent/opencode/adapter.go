@@ -358,7 +358,14 @@ func (a *Adapter) Start(ctx context.Context, spec agent.StartSpec, out agent.Emi
 // events. It returns once /event is open, so nothing the server does after
 // that is missed.
 func (a *Adapter) startProcess(ctx context.Context) error {
-	config, err := configContent(a.spec)
+	// The chat's skills OpenCode does not find in the folder by itself
+	// (it reads .opencode/skills; .claude and .agents are off,
+	// processEnv) go in as a skills path of their own.
+	skills, err := agent.LinkSkills(agent.SkillsDir(a.spec), a.spec.Skills, func(c agent.SkillChoice) bool { return !c.In(agent.SkillsOpenCode) })
+	if err != nil {
+		return fmt.Errorf("the chat's skills: %w", err)
+	}
+	config, err := configContentWith(a.spec, skills)
 	if err != nil {
 		return err
 	}
