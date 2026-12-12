@@ -249,9 +249,11 @@ func TestADeletedAccountLeavesItsChatsWithoutOne(t *testing.T) {
 		_, err := os.Stat(folder)
 		return !alive && os.IsNotExist(err)
 	})
-	if v, _ := c.store.GetKV(removalsKey); v != "" {
-		t.Fatalf("a removal is still kept: %s", v)
-	}
+	// The removal is written off just after its folder went.
+	waitForCond(t, 5*time.Second, "the removal to be written off", func() bool {
+		v, _ := c.store.GetKV(removalsKey)
+		return v == ""
+	})
 	// Still refused while it rests: nothing starts the agent without an account.
 	if code, _ := c.rawCall(t, "POST", "/api/chats/"+id+"/messages", map[string]any{"client_id": "m3", "text": "hello"}); code != http.StatusConflict {
 		t.Fatalf("a message at rest: %d", code)
