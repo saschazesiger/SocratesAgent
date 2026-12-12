@@ -1116,7 +1116,11 @@ API is the boundary. A WP4 test covers both refusals.
 
 Keep the current mechanism from `internal/catalog`: settings `Binary` override, else
 `exec.LookPath(defaultName)`, then `probeVersion` with a 5 s timeout, cached in kv under
-`agents_catalog` with a schema version and a 30-minute TTL, refreshable from admin. Rename the
+`agents_catalog` with a schema version and a 30-minute TTL, refreshable from admin. A catalogue
+past its TTL, or discovered before the last finished update (`updates.json`), is still answered
+from at once and discovered again behind the read - by the web picker (`Get`) and by the agents'
+own tools alike (`Current`: the models a subagent or a recurring task may run on), so a model a
+nightly CLI update brought reaches the agents without anyone opening the page. Rename the
 package to **`internal/catalog`** (unchanged) and change only:
 
 - the four ids (`shell` is always "installed"; its "binary" is `$SHELL` → `/bin/bash` → `/bin/sh`);

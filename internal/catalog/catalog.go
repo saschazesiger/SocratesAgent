@@ -319,11 +319,7 @@ func (w *updatesWatch) look() {
 // models in it. Detaching the work is the fix: whoever gave up, the probes
 // finish and the answer is there for the next request a moment later.
 func (c *Catalog) Get(ctx context.Context) Snapshot {
-	snap, ok, superseded := c.cached()
-	if ok {
-		if superseded || time.Since(time.UnixMilli(snap.RefreshedAt)) > TTL {
-			c.discover()
-		}
+	if snap, ok := c.Current(); ok {
 		return snap
 	}
 	d := c.discover()
@@ -342,6 +338,25 @@ func (c *Catalog) Get(ctx context.Context) Snapshot {
 // queued offline must never be failed permanently by a cache miss.
 func (c *Catalog) Cached() (Snapshot, bool) {
 	snap, ok, _ := c.cached()
+	return snap, ok
+}
+
+// Current is Cached for a reader that lives on what is known but must not keep
+// a stale answer alive: when the cached catalogue is older than the TTL or an
+// update has landed since it was discovered, a discovery starts behind the
+// call, exactly as Get does. It never waits, and an empty cache starts
+// nothing - that is Get's to fill.
+//
+// The agents' own tools read the catalogue this way (the models a subagent or
+// a recurring task may run on). They used to read it with Cached alone, which
+// renews nothing, so a catalogue nobody opened the web picker for stayed what
+// it was before the nightly update: a model the new CLI brought was missing
+// from what the agents were told until someone loaded the page.
+func (c *Catalog) Current() (Snapshot, bool) {
+	snap, ok, superseded := c.cached()
+	if ok && (superseded || time.Since(time.UnixMilli(snap.RefreshedAt)) > TTL) {
+		c.discover()
+	}
 	return snap, ok
 }
 

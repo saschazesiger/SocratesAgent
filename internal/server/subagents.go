@@ -251,7 +251,7 @@ func (s *Server) subHarnessesAll(own string, wait bool) (ready, signedOut []cata
 	if s.catalog == nil {
 		return nil, nil
 	}
-	snap, ok := s.catalog.Cached()
+	snap, ok := s.catalog.Current()
 	if !ok && wait {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		snap = s.catalog.Get(ctx)

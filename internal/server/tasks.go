@@ -1422,7 +1422,7 @@ func (s *Server) taskModels(harness string, wait bool) []harnesses.Model {
 	if s.catalog == nil {
 		return nil
 	}
-	snap, ok := s.catalog.Cached()
+	snap, ok := s.catalog.Current()
 	if !ok && wait {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		snap = s.catalog.Get(ctx)

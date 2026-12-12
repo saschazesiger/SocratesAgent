@@ -466,6 +466,24 @@ func settle(t *testing.T, c *Catalog) {
 	}
 }
 
+// settleStarted waits for the discovery something already started, if one is
+// still running - unlike settle, which would start one itself and so hide a
+// read that started none. Whether one ran is what the caller checks next.
+func settleStarted(t *testing.T, c *Catalog) {
+	t.Helper()
+	c.mu.Lock()
+	d := c.inflight
+	c.mu.Unlock()
+	if d == nil {
+		return
+	}
+	select {
+	case <-d.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the discovery did not finish")
+	}
+}
+
 // An update that finished after the catalogue was discovered is what makes
 // the next Get discover again, long before the TTL: the dashboard must not
 // show the version that was just replaced for another half hour. The request
@@ -503,6 +521,73 @@ func TestAFinishedUpdateRenewsTheCatalogue(t *testing.T) {
 	snap, _ := c.Cached()
 	if v := mustAgent(t, snap, "claude").Version; v != "claude 10.0.0-test" {
 		t.Fatalf("the update was not noticed: %q", v)
+	}
+}
+
+// The agents' tools read the catalogue with Current, and nobody may have to
+// open the web picker for them to learn what a nightly update brought: a
+// finished update, or the TTL, renews the catalogue behind their read too.
+// Cached, which session creation uses, still renews nothing, and Current on
+// an empty cache starts nothing either.
+func TestTheAgentsReadRenewsAStaleCatalogue(t *testing.T) {
+	onlyClaude(t)
+	status := filepath.Join(t.TempDir(), "updates.json")
+	c := New(newStore(), settingsFn(config.Default()))
+	c.WatchUpdates(status)
+	c.updates.every = 0
+
+	if _, ok := c.Current(); ok {
+		t.Fatal("an empty cache answered")
+	}
+	c.mu.Lock()
+	idle := c.inflight == nil
+	c.mu.Unlock()
+	if !idle {
+		t.Fatal("Current on an empty cache started a discovery")
+	}
+
+	c.Refresh(context.Background())
+	claudeVersion(t, "10.0.0-test")
+	writeUpdates(t, status, "done", time.Now().Add(time.Minute))
+
+	snap, _ := c.Cached()
+	if v := mustAgent(t, snap, "claude").Version; v != "claude 9.9.9-test" {
+		t.Fatalf("version = %q", v)
+	}
+	c.mu.Lock()
+	idle = c.inflight == nil
+	c.mu.Unlock()
+	if !idle {
+		t.Fatal("Cached started a discovery")
+	}
+
+	snap, ok := c.Current()
+	if !ok || mustAgent(t, snap, "claude").Version != "claude 9.9.9-test" {
+		t.Fatalf("Current did not answer from the cache at once: %#v", snap)
+	}
+	settleStarted(t, c)
+	snap, _ = c.Cached()
+	if v := mustAgent(t, snap, "claude").Version; v != "claude 10.0.0-test" {
+		t.Fatalf("the finished update was not noticed through Current: %q", v)
+	}
+
+	// The TTL, with no update since the last discovery.
+	writeUpdates(t, status, "done", time.Now().Add(-time.Hour))
+	claudeVersion(t, "11.0.0-test")
+	c.mu.Lock()
+	superseded := c.superseded(time.Now())
+	c.mu.Unlock()
+	if superseded {
+		t.Fatal("an update from before the discovery still counts")
+	}
+	c.mu.Lock()
+	c.snapshot.RefreshedAt = time.Now().Add(-2 * TTL).UnixMilli()
+	c.mu.Unlock()
+	c.Current()
+	settleStarted(t, c)
+	snap, _ = c.Cached()
+	if v := mustAgent(t, snap, "claude").Version; v != "claude 11.0.0-test" {
+		t.Fatalf("an expired catalogue was not renewed through Current: %q", v)
 	}
 }
 
