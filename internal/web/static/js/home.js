@@ -181,8 +181,9 @@ export function cardsOf(ctx, session) {
 
 /**
  * recurringRest says whether a chat is at rest while its recurring task
- * runs on: what the sidebar keeps on its Recurring shelf and Home counts
- * under Recurring. Its agent runs, its turn is over - work of the agent's
+ * runs on: what Home counts under Recurring. (The sidebar's Recurring
+ * shelf is wider: every chat that wears the task's mark, session.js
+ * placeOf.) Its agent runs, its turn is over - work of the agent's
  * own in the background (a shell, a subagent) is no turn - and nothing
  * about it waits on the person: no question, no verdict being read, no
  * limit, a verdict that asks nothing (none, or complete). Read or not: an

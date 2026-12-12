@@ -40,7 +40,7 @@ import {
 import { mountEvents } from './events.js';
 import { forgetDraft } from './composer.js';
 import * as mcpView from './mcpview.js';
-import { mountHome, questionQueue, connectionLine, recurringRest } from './home.js';
+import { mountHome, questionQueue, connectionLine } from './home.js';
 import {
   OUTCOME_WORDS, CHECKING_WORDS, outcomeCurrent, outcomeMark, outcomeLine, outcomeIconHtml, limitOf, limitLine,
 } from './outcome.js';
@@ -1121,19 +1121,40 @@ function drawList() {
 // or moves: a folder opened or shut moves everything under it (flipMorph).
 let glideList = false;
 
-// placeOf is the shelf a session is on, or '' for its folder's rows: what
-// is filed in the background or done by its status, else a chat nobody has
-// sent anything yet, else a chat at rest whose recurring task runs on
-// (home.js recurringRest). Recurring is nothing the person files: the chat
-// goes there by itself when its turn is over and comes back to the rows the
-// moment its agent works again or something of it waits on the person. A
-// chat filed for a review or as pending stays a row: what the person filed
-// goes first.
+// placeOf is the shelf a session is on, or '' for its folder's rows: a chat
+// that wears its recurring task's mark (recurringMarkOf) is on Recurring,
+// whatever else it is - at work, at rest, asking, judged, or filed anywhere
+// (2026-12-12: "whenever the icon shows, it belongs under Recurring"); else
+// what is filed in the background or done by its status, else a chat nobody
+// has sent anything yet. Recurring is nothing the person files: the chat goes
+// there by itself while its task runs on and returns to where it was filed
+// once the task ends.
 function placeOf(session) {
+  if (recurringMarkOf(session)) return 'recurring';
   const status = statusOf(session);
   if (status === 'background' || status === 'done') return status;
   if (notStarted(session, activityOf(session))) return 'unstarted';
-  return status === 'in_progress' && recurringRest(homeCtx(), session) ? 'recurring' : '';
+  return '';
+}
+
+// recurringMarkOf is the recurring task a chat's row wears the mark of
+// (tasks.js recurringOf), or null: a chat whose task runs on (active, or a
+// run going) wears it always, unless the usage limit it stopped at goes
+// before it - which the chat itself waits on. Its row and its shelf both go
+// by this, so the mark and the shelf can never disagree.
+function recurringMarkOf(session) {
+  const recurring = recurringOf(session);
+  return recurring && !limitedRow(session) ? recurring : null;
+}
+
+// limitedRow is the limit a chat stopped at, as its row shows it: while its
+// agent runs and neither works nor asks.
+function limitedRow(session) {
+  const live = session.state === 'running' || session.state === 'starting' || session.state === 'resuming';
+  if (!live) return null;
+  const act = activityOf(session);
+  if (act && (act.state === 'busy' || act.state === 'waiting')) return null;
+  return limitOf(state.digests.get(session.id));
 }
 
 // folderHtml is one project: the shelf of chats not started yet at its top,
@@ -1195,7 +1216,7 @@ const SHELF_WORDS = { unstarted: 'Not started', recurring: 'Recurring', backgrou
 const FINISHED_TITLE = 'Finished: projects with nothing left to do, only done sessions';
 const SHELF_TITLES = {
   unstarted: 'Not started: chats nobody has sent anything yet',
-  recurring: 'Recurring: chats at rest whose recurring task runs on; back in the list when the agent works again',
+  recurring: 'Recurring: chats whose recurring task runs on; back where they were filed once the task ends',
   background: 'Background sessions: services left running on purpose, never deleted',
   done: 'Done sessions: their terminals are closed, and each is deleted a day after it was marked done',
 };
@@ -1485,7 +1506,7 @@ function rowHtml(session) {
   if (tasks) word = ACTIVITY_WORDS.tasks;
   if (judging) word = CHECKING_WORDS;
   else if (kind) word = outcomeLine(outcome);
-  const limit = live && !busy && !waiting ? limitOf(state.digests.get(id)) : null;
+  const limit = limitedRow(session);
   if (limit) word = limitLine(limit);
   const ring = busy ? 'busy' : waiting ? 'waiting' : '';
   // A chat whose recurring task goes on (active, or a run going) always
@@ -1497,7 +1518,7 @@ function rowHtml(session) {
   // something of the person (work left, a question, stuck) - filed done or
   // with its agent ended too: a subagent started here is a chat of its own
   // that goes on, and its report picks the chat up again.
-  const recurring = recurringOf(session);
+  const recurring = recurringMarkOf(session);
   const resting = !busy && !waiting && !limit && !judging && !tasks && (!kind || kind === 'complete');
   const subagents = resting && !recurring ? subagentsOf(session) : null;
   if (recurring && live && !busy && !waiting && !limit) word = recurringLine(recurring);
@@ -1514,7 +1535,7 @@ function rowHtml(session) {
   // chat is at, as Socrates or the person wrote it (server subtitle.go).
   const place = placeOf(session);
   const shelved = recurring && place === 'recurring' ? recurring : null;
-  const sub = shelved ? nextRunLine(shelved) : status === 'background' ? (session.subtitle || '') : '';
+  const sub = shelved ? nextRunLine(shelved) : place === 'background' ? (session.subtitle || '') : '';
   const subTip = shelved ? recurringLine(shelved) : sub;
 
   return html`<div class="so-row ds-drawer__row" data-ds-key="${'row:' + id}" data-id="${id}" data-status="${status}"${unread ? html` data-unread` : ''}><a class="ds-drawer__item so-row__open" href="${'#' + id}"${attached ? html` aria-current="page"` : ''}><span class="so-mark" data-tip="${word}"${ring ? html` data-ring="${ring}"` : ''}>${raw(agentMarkHtml(session.harness, 20))}${
@@ -2386,9 +2407,10 @@ async function editSubtitle(session, opener) {
   } catch (err) { toast(errorMessage(err), 'error'); }
 }
 
-// subtitled is whether a session has a subtitle to edit: a chat filed
-// Background.
-function subtitled(session) { return isChat(session) && statusOf(session) === 'background'; }
+// subtitled is whether a session has a subtitle to edit: a chat on the
+// Background shelf (one filed there whose recurring task runs on is on the
+// Recurring shelf, where the line is its next run).
+function subtitled(session) { return isChat(session) && placeOf(session) === 'background'; }
 
 async function renameSession(session, opener) {
   const title = await promptTitle(session.title, opener, session);

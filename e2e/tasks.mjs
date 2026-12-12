@@ -176,13 +176,10 @@ export async function tasks() {
     }, 15000);
     ok(!!busy && busy.kind === 'recurring', 'at work, the chat’s row turns its ring and keeps the recurring mark', JSON.stringify(busy));
     const working = await shelfOf(chat);
-    ok(working.shelf === '' && working.next === '', 'and is back among its folder’s rows while its agent works', JSON.stringify(working));
+    ok(working.shelf === 'recurring' && working.next !== '', 'and stays on its Recurring shelf while its agent works: the shelf goes by the mark', JSON.stringify(working));
     await until(async () => ((await badgeOf(chat)).ring === '' ? true : null), 20000);
-    const rested = await until(async () => {
-      const at = await shelfOf(chat);
-      return at.shelf === 'recurring' ? at : null;
-    }, 15000);
-    ok(!!rested, 'its turn over, it goes back to the Recurring shelf by itself', JSON.stringify(rested || await shelfOf(chat)));
+    const rested = await shelfOf(chat);
+    ok(rested.shelf === 'recurring', 'its turn over, it is still on the Recurring shelf', JSON.stringify(rested));
     const filed = await s.context.request.post(s.url + '/api/sessions/' + encodeURIComponent(chat) + '/file', { data: { status: 'done' } });
     const doneMark = await until(async () => {
       const b = await badgeOf(chat);
@@ -190,6 +187,8 @@ export async function tasks() {
       return status === 'done' ? { ...b, status } : null;
     }, 15000);
     ok(filed.ok() && !!doneMark && doneMark.kind === 'recurring', 'filed done, it still wears the recurring mark', JSON.stringify(doneMark));
+    const doneShelf = await shelfOf(chat);
+    ok(doneShelf.shelf === 'recurring', 'and stays on the Recurring shelf, not under Done, while its task runs on', JSON.stringify(doneShelf));
     await s.context.request.post(s.url + '/api/sessions/' + encodeURIComponent(chat) + '/file', { data: { status: 'in_progress' } });
     await page.click(`#sessionList .so-row[data-id="${chat}"] .so-row__open`).catch(async () => {
       await page.evaluate((id) => { location.hash = '#' + id; }, chat);

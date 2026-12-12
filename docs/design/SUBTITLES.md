@@ -22,7 +22,9 @@ it. The time of a chat that starts by itself stays on the right of its row, as b
   the new one is written once the state has lasted: 4 s, or 20 s for a turn that starts, so the line can say
   what the answer is doing rather than repeat the message. A line the model was asked for under a state that
   has gone since is not saved (`store.SetAutoSubtitle` checks `subtitle_for`).
-- **Out of Background,** filed anything else, the line is taken away and none is written.
+- **Out of Background,** filed anything else, the line is taken away and none is written. A chat filed
+  Background whose recurring task runs on is on the Recurring shelf (TASKS.md): its line there is its next
+  run, so no line is asked for (`Server.wearsRecurringMark`) and "Edit subtitle" is not offered.
 - **How.** `subtitleDriver.observe` runs after every committed activity change (`onSessionActivity`) and
   every filing (`store.OnStatus`), each from a goroutine: neither the detector's tick nor a caller's lock
   waits for it. The model is the title model (`openrouter.title_model`), with the title's gateway, timeout

@@ -97,6 +97,24 @@ func TestAChatInBackgroundSaysWhereItStands(t *testing.T) {
 	}
 	c.waitSubtitle(t, id, "cleared", subtitleIs("Two warnings to look at", store.SubtitleAuto))
 
+	// A task that runs on puts the chat on the Recurring shelf, where its
+	// line is the next run: no line about its state is asked for.
+	task := store.Task{ID: "deploy-watch", Chat: id, Title: "Deploy watch", Instructions: "Check the deploy.", EveryS: 3600, State: store.TaskActive, NextRunAt: time.Now().Add(time.Hour).UnixMilli()}
+	if err := c.store.CreateTask(&task); err != nil {
+		t.Fatal(err)
+	}
+	calls := gw.count()
+	if res, body := c.do(t, c.client, "PUT", "/api/sessions/"+id+"/subtitle", `{"subtitle":""}`); res.StatusCode != http.StatusOK {
+		t.Fatalf("clear with a task: %d %v", res.StatusCode, body)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if row, _ := c.store.GetSession(id); row.Subtitle != "" || gw.count() != calls {
+		t.Fatalf("a chat with a running task got a subtitle %q after %d calls", row.Subtitle, gw.count()-calls)
+	}
+	if err := c.store.DeleteTask(task.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	// Out of Background, none - and none can be set.
 	if res, body := c.do(t, c.client, "POST", "/api/sessions/"+id+"/file", `{"status":"in_progress"}`); res.StatusCode != http.StatusOK {
 		t.Fatalf("file: %d %v", res.StatusCode, body)
