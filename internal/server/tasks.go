@@ -2109,22 +2109,6 @@ func (s *Server) hasLiveTasks(chatID string) bool {
 	return false
 }
 
-// wearsRecurringMark is whether a chat has a task that runs on - active, or
-// with a run going - as the sidebar's mark and Recurring shelf count it
-// (tasks.js recurringOf).
-func (s *Server) wearsRecurringMark(chatID string) bool {
-	tasks, err := s.store.ListTasks()
-	if err != nil {
-		return false
-	}
-	for _, t := range tasks {
-		if t.Chat == chatID && (t.State == store.TaskActive || t.Running()) {
-			return true
-		}
-	}
-	return false
-}
-
 // handleEditTask is the person's form: the title, the description, how
 // often and the model, any of them.
 func (s *Server) handleEditTask(w http.ResponseWriter, r *http.Request) {

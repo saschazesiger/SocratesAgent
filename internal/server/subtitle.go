@@ -225,11 +225,6 @@ func (d *subtitleDriver) write(ctx context.Context, sessionID, key string) {
 	if row.SubtitleSource == store.SubtitleUser {
 		return
 	}
-	if d.srv.wearsRecurringMark(sessionID) {
-		// On the Recurring shelf, where the line under its name is its next
-		// run: a line about its state would not be seen.
-		return
-	}
 	namer, ok := d.srv.titleNamer()
 	if !ok {
 		// No key: automatic lines are off, as automatic names are.

@@ -188,7 +188,7 @@ export async function tasks() {
     }, 15000);
     ok(filed.ok() && !!doneMark && doneMark.kind === 'recurring', 'filed done, it still wears the recurring mark', JSON.stringify(doneMark));
     const doneShelf = await shelfOf(chat);
-    ok(doneShelf.shelf === 'recurring', 'and stays on the Recurring shelf, not under Done, while its task runs on', JSON.stringify(doneShelf));
+    ok(doneShelf.shelf === 'done', 'and is on the Done shelf, not under Recurring: what is filed goes first', JSON.stringify(doneShelf));
     await s.context.request.post(s.url + '/api/sessions/' + encodeURIComponent(chat) + '/file', { data: { status: 'in_progress' } });
     await page.click(`#sessionList .so-row[data-id="${chat}"] .so-row__open`).catch(async () => {
       await page.evaluate((id) => { location.hash = '#' + id; }, chat);

@@ -1121,18 +1121,19 @@ function drawList() {
 // or moves: a folder opened or shut moves everything under it (flipMorph).
 let glideList = false;
 
-// placeOf is the shelf a session is on, or '' for its folder's rows: a chat
-// that wears its recurring task's mark (recurringMarkOf) is on Recurring,
-// whatever else it is - at work, at rest, asking, judged, or filed anywhere
+// placeOf is the shelf a session is on, or '' for its folder's rows: what
+// is filed in the background or done by its status - filed there, it is
+// finished or meant to run unseen, task or not (2026-12-12); else a chat
+// that wears its recurring task's mark (recurringMarkOf), whatever else it
+// is - at work, at rest, asking, judged, or filed Review pending or Pending
 // (2026-12-12: "whenever the icon shows, it belongs under Recurring"); else
-// what is filed in the background or done by its status, else a chat nobody
-// has sent anything yet. Recurring is nothing the person files: the chat goes
-// there by itself while its task runs on and returns to where it was filed
-// once the task ends.
+// a chat nobody has sent anything yet. Recurring is nothing the person
+// files: the chat goes there by itself while its task runs on and returns
+// to the rows once the task ends.
 function placeOf(session) {
-  if (recurringMarkOf(session)) return 'recurring';
   const status = statusOf(session);
   if (status === 'background' || status === 'done') return status;
+  if (recurringMarkOf(session)) return 'recurring';
   if (notStarted(session, activityOf(session))) return 'unstarted';
   return '';
 }
@@ -1216,7 +1217,7 @@ const SHELF_WORDS = { unstarted: 'Not started', recurring: 'Recurring', backgrou
 const FINISHED_TITLE = 'Finished: projects with nothing left to do, only done sessions';
 const SHELF_TITLES = {
   unstarted: 'Not started: chats nobody has sent anything yet',
-  recurring: 'Recurring: chats whose recurring task runs on; back where they were filed once the task ends',
+  recurring: 'Recurring: chats whose recurring task runs on; back in the list once the task ends. Filed Background or Done, they are there',
   background: 'Background sessions: services left running on purpose, never deleted',
   done: 'Done sessions: their terminals are closed, and each is deleted a day after it was marked done',
 };
@@ -2407,10 +2408,9 @@ async function editSubtitle(session, opener) {
   } catch (err) { toast(errorMessage(err), 'error'); }
 }
 
-// subtitled is whether a session has a subtitle to edit: a chat on the
-// Background shelf (one filed there whose recurring task runs on is on the
-// Recurring shelf, where the line is its next run).
-function subtitled(session) { return isChat(session) && placeOf(session) === 'background'; }
+// subtitled is whether a session has a subtitle to edit: a chat filed
+// Background.
+function subtitled(session) { return isChat(session) && statusOf(session) === 'background'; }
 
 async function renameSession(session, opener) {
   const title = await promptTitle(session.title, opener, session);

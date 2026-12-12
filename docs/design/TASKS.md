@@ -17,7 +17,7 @@ reusing as much as there is, and reliable for a long time.
 | Where it is stored | A JSON document per task in the kv table (`task:<id>`, `store.Task`), like a board: no schema version raised, so a rollback to an older build loses nothing it knew; in every backup |
 | Interval | 5 minutes to 30 days, written as "30m", "6h", "1d", "1h30m", "2 days" or minutes |
 | End date (third round) | No task runs for ever: every task ends by itself, **30 days** after it was made unless the agent gave it another end (`ends`: a span from now such as "2w", or a day, "2026-12-31", at most a year). The agent sets it when the person says how long ("for the next two weeks"). On that day the clock ends the task (`expired`, after a run going on) and tells its chat; a new end runs it again - the person's **Extend**, or the agent's `ends` when the person wants it to go on. A task of the first builds is given 30 days from when it was made, a day at least |
-| The chat's mark (third round; 2026-12-07) | A chat whose task runs on (active, or a run going) always wears the task's mark (`repeat`, blue) in the sidebar and on Home, whatever else it is: at work (the ring turns beside it), at rest, filed done, or with a verdict - asked for by the owner on 2026-12-07 ("whenever a recurring job runs, the chat should always wear the recurring icon, not another one such as done"). Only the limit a chat stopped at goes before it, which the chat itself waits on. Its line says the task and when it runs next ("Recurring task “Qwen watch” · next in 5 h", "running now") while the chat runs and neither works nor asks, and it is under **Recurring** in the sidebar whenever it wears the mark, on Home while it is at rest (2026-12-11 and 2026-12-12, "Recurring" below). A paused task is no work going on |
+| The chat's mark (third round; 2026-12-07) | A chat whose task runs on (active, or a run going) always wears the task's mark (`repeat`, blue) in the sidebar and on Home, whatever else it is: at work (the ring turns beside it), at rest, filed done, or with a verdict - asked for by the owner on 2026-12-07 ("whenever a recurring job runs, the chat should always wear the recurring icon, not another one such as done"). Only the limit a chat stopped at goes before it, which the chat itself waits on. Its line says the task and when it runs next ("Recurring task “Qwen watch” · next in 5 h", "running now") while the chat runs and neither works nor asks, and it is under **Recurring** in the sidebar whenever it wears the mark and is not filed Background or Done, on Home while it is at rest (2026-12-11 and 2026-12-12, "Recurring" below). A paused task is no work going on |
 | Model (2026-11-30, second round) | The agent chooses it: the tool lists the models of the chat's agent (the person's favourites first, then what the CLI reported: id, name, what it is for, its efforts) and says to take the one the person names ("Sonnet"), else the one that suits the job best. The server takes a model by its id or its name (or a word only one model has, or a full id whose words contain exactly one listed id: `claude-haiku-5-5` is `haiku`), with an effort it offers, and refuses another with the list. A harness that lists no models (Codex) takes any id |
 | Description and the rest | The task's description is its instructions: what every run does. The agent writes it; the person edits it, the title, how often, the model and the effort in the task's dialog (**Edit**), checked as the tool's are. A run going on keeps what it started with |
 
@@ -33,9 +33,11 @@ icon shows, it belongs under Recurring, Partly done or anything else".
 - **The sidebar goes by the mark** (`session.js` `placeOf`, `recurringMarkOf`): a chat whose row wears the
   task's mark - a task that runs on (active, or a run going), and no usage limit the chat stopped at - is on
   the Recurring shelf, whatever else it is: at work (its ring turns there), asking, judged anything, or filed
-  Review pending, Pending, Background or Done. Once the task ends (done, stopped, expired) or is paused, the
-  chat is where it was filed again; a chat filed Done is not deleted while its task runs (`done.go`). The mark
-  and the shelf read the same function, so they cannot disagree.
+  Review pending or Pending. **Filed Background or Done goes first** (owner, 2026-12-12: a chat filed there is
+  finished or meant to run unseen, so it is on that shelf, still wearing the mark); a chat filed Done is not
+  deleted while its task runs (`done.go`). Once the task ends (done, stopped, expired) or is paused, the chat
+  is among the rows again. The place is worked out at every drawing, so nothing is moved: a chat is always
+  where these rules put it.
 - **Home** counts a chat under Recurring more narrowly (`home.js` `recurringRest`): its agent runs, its turn
   is over and nothing about it waits on the person - no question, no verdict being read, no limit, a verdict
   that asks nothing (none, or complete). A chat that asks is under Questions there, where the person answers.
@@ -217,8 +219,8 @@ DELETE /api/tasks/{id}             204
   `internal/server/push_test.go` `TestEveryUpdateOfARecurringTaskIsPushed`, `chatfeed_test.go`
   `TestTheNewsOfARecurringTasksUpdate`: every update is news, in which words.
 - `e2e/tasks.mjs` (`node e2e/run.mjs chat-tasks`): the same in the browser, with the fold, the dialog and its
-  buttons, a run opened from its task, and Delete; the chat on its Recurring shelf at rest, at work and filed
-  done; Home's Recurring tile and its task rows with Pause and Resume; a quiet update
+  buttons, a run opened from its task, and Delete; the chat on its Recurring shelf at rest and at work, and on Done
+  once filed done; Home's Recurring tile and its task rows with Pause and Resume; a quiet update
   (the chat unread on the shelf, Home's "Update · …", no turn of the agent, the task's line in the chat). The scripted agent calls any chat tool with
   `/calltool NAME JSON` on a line of its message.
 - `internal/agenthost/live_tasks_test.go` (`SOCRATES_LIVE_TASKS=1`, any of the three agents): a real agent asked
