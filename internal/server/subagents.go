@@ -279,7 +279,7 @@ func (s *Server) subHarnessesAll(own string, wait bool) (ready, signedOut []cata
 // it is: the chat runs on it.
 func (s *Server) hasSignedInAccount(list []store.Account, agentName string) bool {
 	for i := range list {
-		if list[i].Agent != agentName || !list[i].Automatic {
+		if list[i].Agent != agentName || !list[i].Enabled || !list[i].Automatic {
 			continue
 		}
 		if list[i].State == accounts.SignedIn || s.accounts.refreshed(list[i]).State == accounts.SignedIn {

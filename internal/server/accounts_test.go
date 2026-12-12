@@ -466,6 +466,32 @@ func TestALimitStopsTheChatOrSwitchesIt(t *testing.T) {
 	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"automatic": true}); code != http.StatusOK {
 		t.Fatalf("B on: %d %s", code, raw)
 	}
+	// Nor is a disabled one: no switch, no recommendation, and neither a
+	// new chat nor a switch by hand may name it. Admin still lists it.
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"enabled": false}); code != http.StatusOK ||
+		!strings.Contains(raw, `"enabled":false`) {
+		t.Fatalf("B disabled: %d %s", code, raw)
+	}
+	if list, recommended, _ := c.listAccounts(t); recommended[accounts.Fake] == b || len(list) != 2 {
+		t.Fatalf("B is recommended while it is disabled, or left out of the list: %v %d", recommended, len(list))
+	}
+	c.reply(t, id, "m1c", "/limit")
+	time.Sleep(time.Second)
+	if n := count(c.journal(t, id), isEv(agent.TypeAccountSwitched)); n != 0 {
+		t.Fatalf("a switch to a disabled account: %d", n)
+	}
+	if code, raw := c.rawCall(t, "POST", "/api/chats/"+id+"/account", map[string]any{"client_id": "by-hand", "account": b}); code != http.StatusConflict ||
+		!strings.Contains(raw, "disabled") {
+		t.Fatalf("a switch by hand to a disabled account: %d %s", code, raw)
+	}
+	if code, body := c.post(t, "/api/chats", map[string]any{"client_id": "create-on-disabled", "harness": "fake",
+		"workdir_mode": "custom", "workdir": c.data, "account": b}); code != http.StatusConflict {
+		t.Fatalf("a new chat on a disabled account: %d %v", code, body)
+	}
+	if code, raw := c.rawCall(t, "PATCH", "/api/accounts/"+b, map[string]any{"enabled": true}); code != http.StatusOK ||
+		!strings.Contains(raw, `"enabled":true`) {
+		t.Fatalf("B enabled: %d %s", code, raw)
+	}
 	c.send(t, id, "m2", "/limit")
 	events := c.waitJournal(t, id, 20*time.Second, "the switch and the continue", func(events []agent.Event) bool {
 		return count(events, isEv(agent.TypeAccountSwitched)) == 1 &&

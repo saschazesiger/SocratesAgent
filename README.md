@@ -33,7 +33,7 @@
 | 🏠 **Home dashboard** | See at a glance what's running, what's finished and what needs you. |
 | 🙋 **Questions, not guesswork** | Agents ask you with buttons (`ask_user`) and keep working on everything that does not need your answer. The questions never scroll away: ❓ in the top bar counts them and opens them. Answer on any device, even offline, whenever you have time, with files too: 📎 beside every field, paste or drop. Agents withdraw a question as soon as it is settled. |
 | 📱 **Made for the phone** | Full-screen questions, big buttons, dictation, read-aloud and push notifications. |
-| 👥 **Several accounts** | Work and private side by side. Chats pick an unused account first, else the one with the most usage left. 🔀 Per account: may Socrates use it on its own (start a chat on it, switch to it at a limit, offer it in "Continue with"); by hand, always. ⚙️ Per agent in Admin: go on when the limit renews, which account to start on. 🛡️ Antigravity's defaults follow Google's terms: a chat stays on its Google account ([📐 policy](docs/design/HARNESS-POLICY.md#accounts)). |
+| 👥 **Several accounts** | Work and private side by side. Chats pick an unused account first, else the one with the most usage left. 🔀 Per account: may Socrates use it on its own (start a chat on it, switch to it at a limit, offer it in "Continue with"); by hand, always. ⏸️ Disable one and no choice offers it, while Admin still shows its limits. ⚙️ Per agent in Admin: go on when the limit renews, which account to start on. 🛡️ Antigravity's defaults follow Google's terms: a chat stays on its Google account ([📐 policy](docs/design/HARNESS-POLICY.md#accounts)). |
 | 🧪 **Tests in every chat** | The agent writes and runs its own tests, step by step with screenshots, and you watch them pass or fail live beside the chat. |
 | 🗂️ **Notes per project** | A Kanban board for every repository (and older project folder), in its **⋮** beside the **+**: your own columns, cards with a title and a subtitle, and colours you name (Bug, Idea …). Saved on the server and backed up. |
 | 🖼️ **Images in the chat** | A screenshot a tool takes (a browser MCP's), an image the agent shows you (in an answer or a question) and the files you attach are drawn small right in the chat; a tap opens them large, one after another: click (or double tap, pinch) to zoom in and drag around; a full-page screenshot opens at its top and scrolls. |
@@ -133,6 +133,7 @@ You can run it again at any time to repair or update the installation.
 - ➕ Add as many accounts as you like: subscriptions or API keys.
 - 🎯 New chats start on an account that is still **unused** (0%), else on the one with the **most usage left**.
 - 🔀 Move a chat to another account at any time, or let it switch on its own when it hits a limit.
+- ⏸️ **Enabled** off (its pencil): the account is in no picker and nothing new starts on it; Admin keeps it, marked *Disabled*, with its limits.
 - 📜 All accounts of an agent share the same chat history.
 
 ---

@@ -357,6 +357,25 @@ new account starts with its agent's default (`store.DefaultAutomatic`: off for A
 the others); the upgrade to schema 14 gave every account of an agent what that agent's old
 `auto_switch` setting said. `continue_with` is gone without a migration of its own.
 
+**Whether an account may be chosen at all is its "Enabled"** (asked for on 2026-12-12), the
+first box of the same Edit dialog (`enabled` in `GET /api/accounts` and `PATCH
+/api/accounts/{id}`, the column `accounts.enabled`, schema 16; every account starts enabled, and
+the upgrade enables every existing one). A disabled account is in no choice of an account:
+
+- none of the above takes it, whatever its "Socrates may use it automatically" says (`Enabled`
+  is checked beside `Automatic` in `recommendAccount`, `accountHub.pick`, `automaticRefusal`,
+  `hasSignedInAccount`; `accounts.js` `automaticOf` and `continuesWith`);
+- no picker offers it by hand either: the new-chat sheet's list (`accounts.js` `choosable`),
+  the account menu over a chat, a limit card's "Continue with". The server refuses a chat named
+  on it (`POST /api/chats` 409) and a switch to it (`POST /api/chats/{id}/account` 409, "… is
+  disabled: enable it in Admin → Accounts").
+  An agent whose accounts are all disabled has nothing to start a chat on: the sheet says
+  "Every … account is disabled" and Start waits.
+
+Admin → Accounts still lists it, marked **Disabled** (a neutral tag before its state), and reads
+its limits as it reads every account's. A chat already on it stays on it until it is moved (its
+menu lists it, marked disabled, as the chat's own), so disabling never cuts a turn off.
+
 A chat's own switch at a limit (the new-chat sheet's box, the chat's ⋮) is on unless the person
 switches it off; the sheet and the ⋮ offer it only when the agent has another account allowed. A
 task's run and a subagent always have it on. `auto_continue` is a new chat's default: the sheet and

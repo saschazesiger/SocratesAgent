@@ -697,7 +697,7 @@ function accountRow(account) {
   const name = el('p', { class: 'so-account__name' }, accounts.iconFor(account, 16), el('span', { text: account.label }),
     el('span', { class: 'ds-meta', text: accounts.KIND_WORDS[account.kind] || account.kind }));
   const state = el('div', { class: 'so-account__state' });
-  morph(state, html`${accounts.stateChip(account)}${account.recommended ? html`<span class="ds-meta" data-tag="recommended">${accounts.pickWords(account)}</span>` : ''}${accounts.renewal(account) ? html`<span class="ds-meta">${accounts.renewal(account)}</span>` : ''}`);
+  morph(state, html`${accounts.enabled(account) ? '' : html`<span class="ds-tag ds-tone-neutral" data-tag="disabled">Disabled</span>`}${accounts.stateChip(account)}${account.recommended ? html`<span class="ds-meta" data-tag="recommended">${accounts.pickWords(account)}</span>` : ''}${accounts.renewal(account) ? html`<span class="ds-meta">${accounts.renewal(account)}</span>` : ''}`);
   const meters = el('div', { class: 'so-account__meters' });
   morph(meters, accounts.meters(account));
   const actions = [];
@@ -784,7 +784,9 @@ async function promptSecret(title, opener) {
 // Socrates may use it by itself - take it for a chat, a recurring task's run
 // or a subagent that names no account, preselect it in the new-chat sheet,
 // switch a chat to it at a limit, offer it in a limit card's Continue with.
-// Off, it is still in every account picker to choose by hand.
+// Off, it is still in every account picker to choose by hand. And whether it
+// is enabled at all: disabled, no picker offers it and nothing starts on it,
+// but this list keeps it, marked Disabled, with its limits.
 async function editAccount(account, opener) {
   const name = el('input', {
     class: 'ds-input', type: 'text', id: 'accountEditName', value: account.label, autocomplete: 'off',
@@ -792,8 +794,17 @@ async function editAccount(account, opener) {
   });
   const auto = el('input', { type: 'checkbox', id: 'accountEditAutomatic', 'aria-describedby': 'accountEditAutomaticHint' });
   auto.checked = !!account.automatic;
+  const on = el('input', { type: 'checkbox', id: 'accountEditEnabled', 'aria-describedby': 'accountEditEnabledHint' });
+  on.checked = accounts.enabled(account);
   const field = el('div', { class: 'ds-form' },
     el('div', { class: 'ds-field' }, el('label', { class: 'ds-field__label', for: 'accountEditName', text: 'Name' }), name),
+    el('div', { class: 'ds-field' },
+      el('label', { class: 'ds-check' }, on, el('span', { text: 'Enabled' })),
+      el('small', {
+        class: 'ds-field__hint', id: 'accountEditEnabledHint',
+        text: 'Off, no account choice offers it and no new chat, task or subagent runs on it. '
+          + 'It stays here, marked Disabled, with its limits.',
+      })),
     el('div', { class: 'ds-field' },
       el('label', { class: 'ds-check' }, auto, el('span', { text: 'Socrates may use it automatically' })),
       el('small', {
@@ -805,7 +816,7 @@ async function editAccount(account, opener) {
   const save = el('button', { class: 'ds-btn ds-btn--filled', type: 'button', text: 'Save' });
   const { dialog, shown } = openDialog({ title: 'Edit ' + account.label, field, actions: [cancel, save], opener });
   const done = () => {
-    dialog.answer({ label: name.value.trim(), automatic: auto.checked });
+    dialog.answer({ label: name.value.trim(), automatic: auto.checked, enabled: on.checked });
     DS.overlay.close(dialog);
   };
   save.addEventListener('click', done);
@@ -820,6 +831,7 @@ async function editAccount(account, opener) {
   const body = {};
   if (answer.label && answer.label !== account.label) body.label = answer.label;
   if (answer.automatic !== !!account.automatic) body.automatic = answer.automatic;
+  if (answer.enabled !== accounts.enabled(account)) body.enabled = answer.enabled;
   if (!Object.keys(body).length) return;
   try {
     await api('/api/accounts/' + encodeURIComponent(account.id), { method: 'PATCH', body });

@@ -6,7 +6,7 @@ package server
 //
 //	GET    /api/accounts                   {"accounts":[<account>…],"recommended":{<agent>:<id>},"agents":[…],"policies":{<agent>:<policy>}}
 //	POST   /api/accounts                   {"agent","kind","label","key"?,"provider"?} → 201 {"account"}
-//	PATCH  /api/accounts/{id}              {"label"?,"key"?,"provider"?} → {"account"}
+//	PATCH  /api/accounts/{id}              {"label"?,"key"?,"provider"?,"automatic"?,"enabled"?} → {"account"}
 //	DELETE /api/accounts/{id}              {"ok":true}; 409 while a chat runs on it, or for
 //	                                       the agent's own sign-in the migration moved in
 //	PUT    /api/accounts/order             {"order":[<id>…]} → {"ok":true}; 409 when the list changed
@@ -125,6 +125,9 @@ type accountView struct {
 	// Automatic is whether Socrates may use it by itself
 	// (store.Account.Automatic): recommendAccount takes no other.
 	Automatic bool `json:"automatic"`
+	// Enabled is whether it may be chosen at all (store.Account.Enabled):
+	// off, no picker offers it and only Admin lists it, with its limits.
+	Enabled bool `json:"enabled"`
 	// Email, Plan and Provider are behind the account's "i".
 	Email    string `json:"email,omitempty"`
 	Plan     string `json:"plan,omitempty"`
@@ -271,7 +274,7 @@ func (h *accountHub) views(ctx context.Context) ([]accountView, map[string]strin
 func viewOf(a store.Account, chats int) accountView {
 	return accountView{
 		ID: a.ID, Agent: a.Agent, Label: a.Label, Kind: a.Kind, State: a.State, StateDetail: a.StateDetail,
-		Order: a.Order, CreatedAt: a.CreatedAt, Automatic: a.Automatic, Email: a.Email, Plan: a.Plan, Provider: a.Provider,
+		Order: a.Order, CreatedAt: a.CreatedAt, Automatic: a.Automatic, Enabled: a.Enabled, Email: a.Email, Plan: a.Plan, Provider: a.Provider,
 		Origin: a.Origin, LimitedUntil: a.LimitedUntil, Chats: chats,
 	}
 }
@@ -430,8 +433,8 @@ func (h *accountHub) antigravityCLI(a *store.Account) (string, []string, error) 
 }
 
 // recommendAccount is the account of an agent a chat should run on: of the
-// signed-in accounts that may be used automatically (Automatic) other than
-// exclude that have not just run into a limit,
+// signed-in accounts that are enabled and may be used automatically
+// (Enabled, Automatic) other than exclude that have not just run into a limit,
 // one that is still unused, else the one with the most allowance left for
 // the time until it renews (headroom), and one with no reading - an API key has no windows - only when
 // every account with a reading is at its limit. "" when there is none.
@@ -447,7 +450,7 @@ func recommendAccount(views []accountView, agentName, pick, exclude string, now 
 		best := ""
 		order := 0
 		for _, v := range views {
-			if v.Agent != agentName || v.ID == exclude || !v.Automatic || v.State != accounts.SignedIn || v.VerifyURL != "" {
+			if v.Agent != agentName || v.ID == exclude || !v.Enabled || !v.Automatic || v.State != accounts.SignedIn || v.VerifyURL != "" {
 				continue
 			}
 			if best == "" || v.Order < order {
@@ -457,7 +460,7 @@ func recommendAccount(views []accountView, agentName, pick, exclude string, now 
 		return best
 	}
 	for _, v := range rankAccounts(views, agentName, now) {
-		if v.ID == exclude || !v.Automatic || v.VerifyURL != "" {
+		if v.ID == exclude || !v.Enabled || !v.Automatic || v.VerifyURL != "" {
 			continue
 		}
 		if tier, _ := standing(v, now); tier <= standUnknown {
@@ -583,7 +586,7 @@ func (h *accountHub) forChat(row *store.Session) (*store.Account, error) {
 }
 
 // pick is the account a new chat of an agent runs on when nobody chose one:
-// the recommended one, else the first that may be used automatically (one
+// the recommended one, else the first enabled one that may be used automatically (one
 // at its limit or signed out, which the chat then says), else for an agent
 // with no account at all a Default one. An agent whose accounts may all be
 // used by hand only has none to take (errNoAutomatic).
@@ -601,7 +604,7 @@ func (h *accountHub) pick(agentName string) (*store.Account, error) {
 		}
 		any = true
 		a := h.refreshed(list[i])
-		if first == nil && a.Automatic {
+		if first == nil && a.Enabled && a.Automatic {
 			first = &a
 		}
 		v := viewOf(a, 0)
@@ -633,7 +636,7 @@ func (e noAutomaticError) Error() string {
 		label = e.agent
 	}
 	return "None of the " + label + " accounts may be used automatically: choose one for the chat, " +
-		"or allow one in Admin → Accounts (its pencil)"
+		"or allow one in Admin → Accounts (its pencil; a disabled account needs Enabled too)"
 }
 
 func (e noAutomaticError) Is(target error) bool { return target == errNoAutomatic }
@@ -652,7 +655,7 @@ func (h *accountHub) automaticRefusal(agentName string) error {
 		if a.Agent != agentName {
 			continue
 		}
-		if a.Automatic {
+		if a.Enabled && a.Automatic {
 			return nil
 		}
 		any = true
@@ -1020,6 +1023,9 @@ type accountBody struct {
 	// Automatic is whether Socrates may use the account by itself (PATCH
 	// only; a new account starts with its agent's default).
 	Automatic *bool `json:"automatic"`
+	// Enabled is whether the account may be chosen at all (PATCH only; a
+	// new account starts enabled).
+	Enabled *bool `json:"enabled"`
 }
 
 func (s *Server) handleCreateAccount(w http.ResponseWriter, r *http.Request) {
@@ -1143,6 +1149,12 @@ func (s *Server) handlePatchAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Automatic != nil {
 		if err := s.store.SetAccountAutomatic(a.ID, *body.Automatic); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.Enabled != nil {
+		if err := s.store.SetAccountEnabled(a.ID, *body.Enabled); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

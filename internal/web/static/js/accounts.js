@@ -70,6 +70,17 @@ export function agents() { return cached.agents && cached.agents.length ? cached
 /** forAgent is an agent's accounts, in order. */
 export function forAgent(agent) { return cached.accounts.filter((a) => a.agent === agent); }
 
+/**
+ * enabled says whether an account may be chosen at all (its `enabled`, the
+ * Edit dialog's box in Admin → Accounts). A disabled one is in no picker,
+ * only in Admin's list; a list from a server without it has every account
+ * enabled.
+ */
+export function enabled(account) { return !!account && account.enabled !== false; }
+
+/** choosable is an agent's accounts a picker offers: its enabled ones, in order. */
+export function choosable(agent) { return forAgent(agent).filter(enabled); }
+
 /** byId is one account, or null. */
 export function byId(id) { return cached.accounts.find((a) => a.id === id) || null; }
 
@@ -230,6 +241,7 @@ export function who(account) { return KIND_WORDS[account.kind] || account.kind; 
  */
 export function entry(account, { recommended: best = false, current = false } = {}) {
   const meta = [html`<span>${who(account)}</span>`];
+  if (!enabled(account)) meta.push(html`<span data-tag="disabled">disabled</span>`);
   if (!usable(account)) {
     meta.push(html`<span data-tag="signin">${account.state === 'error' ? 'sign-in failed' : 'not signed in'}</span>`);
   }
@@ -258,6 +270,7 @@ export function best(agent) {
  */
 export function facts(account) {
   const out = [KIND_WORDS[account.kind] || account.kind];
+  if (!enabled(account)) out.push('Disabled: no account choice offers it, and nothing new starts on it.');
   if (account.email) out.push('Account: ' + account.email);
   if (account.plan) out.push((account.agent === 'opencode' ? 'Providers: ' : 'Plan: ') + account.plan);
   if (account.provider) out.push('Provider: ' + account.provider);
@@ -458,7 +471,7 @@ export function policy(agent) {
  * server refuses the others). The account picker still switches to any by
  * hand.
  */
-export function continuesWith(account) { return !!account && !!account.automatic; }
+export function continuesWith(account) { return enabled(account) && !!account.automatic; }
 
 /**
  * addAccountDialog asks for a new account - its agent, a subscription or an
@@ -577,7 +590,7 @@ export async function switchChat(chatId, accountId, { when = 'now', goOn = false
  * that names none starts on, the sheet preselects, a chat switches to at a
  * limit and Continue with offers.
  */
-export function automaticOf(agent) { return forAgent(agent).filter((a) => a.automatic); }
+export function automaticOf(agent) { return choosable(agent).filter((a) => a.automatic); }
 
 /** setAutoSwitch turns a chat's automatic switch on a limit on or off. */
 export async function setAutoSwitch(chatId, on) {

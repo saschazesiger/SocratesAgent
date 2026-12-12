@@ -236,3 +236,48 @@ func TestAccountAutomaticDefaultsAndMigrates(t *testing.T) {
 		}
 	}
 }
+
+// A new account starts enabled, switching it off stays, and a database of
+// the build before gets every account enabled.
+func TestAccountEnabledDefaultsAndMigrates(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []*Account{
+		{ID: "c", Agent: "claude", Label: "C", Kind: "subscription"},
+		{ID: "g", Agent: "antigravity", Label: "G", Kind: "subscription"},
+	} {
+		if err := st.CreateAccount(a); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := st.GetAccount(a.ID); !a.Enabled || !got.Enabled {
+			t.Fatalf("%s starts disabled", a.ID)
+		}
+	}
+	if err := st.SetAccountEnabled("c", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetAccount("c"); got.Enabled {
+		t.Fatal("the switch off did not stay")
+	}
+
+	// The build before: no column.
+	for _, q := range []string{`ALTER TABLE accounts DROP COLUMN enabled`, `PRAGMA user_version = 15`} {
+		if _, err := st.db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"c", "g"} {
+		if got, err := st.GetAccount(id); err != nil || !got.Enabled {
+			t.Fatalf("%s after the upgrade: %+v %v, want enabled", id, got, err)
+		}
+	}
+}

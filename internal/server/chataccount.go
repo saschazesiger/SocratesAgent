@@ -8,8 +8,8 @@ package server
 //	                                   (a switch_account command); when is "now" (a
 //	                                   running turn is interrupted first) or
 //	                                   "after_turn"; continue tells the new account
-//	                                   to go on. 409 for an account of another agent
-//	                                   or one that is not signed in
+//	                                   to go on. 409 for an account of another agent,
+//	                                   a disabled one or one that is not signed in
 //	PUT  /api/chats/{id}/auto-switch   {"on"} → {"session"}
 
 import (
@@ -80,6 +80,10 @@ func (s *Server) handleChatAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, target.Label+" is an account of another agent")
 		return
 	}
+	if !target.Enabled {
+		writeError(w, http.StatusConflict, disabledRefusal(target.Label))
+		return
+	}
 	refreshed := s.accounts.refreshed(*target)
 	if refreshed.State != accounts.SignedIn {
 		writeError(w, http.StatusConflict, "Sign in to "+target.Label+" first")
@@ -146,8 +150,16 @@ func (s *Server) checkChatAccount(harness, id string) *launchError {
 		return refuse(http.StatusInternalServerError, "%s", err.Error())
 	case a.Agent != harness:
 		return refuse(http.StatusBadRequest, "%s is an account of another agent", a.Label)
+	case !a.Enabled:
+		return refuse(http.StatusConflict, "%s", disabledRefusal(a.Label))
 	}
 	return nil
+}
+
+// disabledRefusal is the answer to choosing an account that is disabled
+// (store.Account.Enabled): no chat may be put on it.
+func disabledRefusal(label string) string {
+	return label + " is disabled: enable it in Admin → Accounts (its pencil) to choose it"
 }
 
 // setChatOption sets or removes one of a chat's options (withOption) in the

@@ -841,9 +841,9 @@ export function settingsForm(options = {}) {
     value: '',
     id: id('AccountInput'),
     label: 'Account',
-    items: () => accounts.forAgent(pick.harness).map((a) => ({ value: a.id, account: a })),
+    items: () => accounts.choosable(pick.harness).map((a) => ({ value: a.id, account: a })),
     renderItem: (item) => accounts.entry(item.account, {
-      recommended: item.value === accounts.recommended(pick.harness) && accounts.forAgent(pick.harness).length > 1,
+      recommended: item.value === accounts.recommended(pick.harness) && accounts.choosable(pick.harness).length > 1,
     }),
     renderValue: (item) => accountFace(item.account.label, accounts.who(item.account)),
     onChange: (value) => {
@@ -1254,7 +1254,7 @@ export function settingsForm(options = {}) {
   // a Default account the server makes for it, not signed in yet: the field
   // says so, and adds one.
   function renderAccount() {
-    const list = isChat(pick.harness) ? accounts.forAgent(pick.harness) : [];
+    const list = isChat(pick.harness) ? accounts.choosable(pick.harness) : [];
     accountField.hidden = !isChat(pick.harness);
     accountRow.hidden = !list.length;
     // Switching needs somewhere to switch to: a second account, and one a
@@ -1267,6 +1267,12 @@ export function settingsForm(options = {}) {
     if (!list.length) {
       pick.account = '';
       pick.accountChosen = false;
+      if (isChat(pick.harness) && accounts.forAgent(pick.harness).length) {
+        // Accounts, but every one disabled: none can be chosen here.
+        accountHint.textContent = 'Every ' + label(pick.harness) + ' account is disabled: enable one in Admin → Accounts (its pencil).';
+        accountSignIn.hidden = true;
+        return;
+      }
       accountHint.textContent = 'No ' + label(pick.harness) + ' account yet. Add one, or the chat starts on a new '
         + 'Default account that has to be signed in first.';
       accountSignIn.hidden = !isChat(pick.harness);
@@ -1292,7 +1298,7 @@ export function settingsForm(options = {}) {
     accountLimits.hidden = !meters;
     let words = '';
     accountSignIn.hidden = true;
-    if (!chosen && accounts.forAgent(pick.harness).length) {
+    if (!chosen && accounts.choosable(pick.harness).length) {
       words = 'None of these accounts may be used automatically: choose one.';
     } else if (chosen && !accounts.usable(chosen)) {
       // A subscription signs in from here; a key that was refused is
@@ -1305,7 +1311,7 @@ export function settingsForm(options = {}) {
     } else if (chosen && accounts.renewal(chosen)) {
       words = chosen.label + ' is at its limit and ' + accounts.renewal(chosen) + '.';
     } else if (!pick.accountChosen && chosen && chosen.id === accounts.recommended(pick.harness)
-      && accounts.forAgent(pick.harness).length > 1) {
+      && accounts.choosable(pick.harness).length > 1) {
       words = accounts.unused(chosen) ? 'Chosen automatically: not used yet.'
         : 'Chosen automatically: the most usage left before it renews.';
     }
@@ -1430,7 +1436,9 @@ export function settingsForm(options = {}) {
       // A chat needs an account it can run on, chosen by hand when none may
       // be taken automatically.
       const chosen = accountField.hidden ? null : accounts.byId(pick.account);
-      if (!accountField.hidden && !chosen && accounts.forAgent(pick.harness).length) return 'Choose an account.';
+      if (!accountField.hidden && !chosen && accounts.forAgent(pick.harness).length) {
+        return accounts.choosable(pick.harness).length ? 'Choose an account.' : 'Enable an account in Admin → Accounts first.';
+      }
       if (chosen && !accounts.usable(chosen)) {
         return 'Sign in to ' + chosen.label + ' first, or pick another account.';
       }

@@ -46,18 +46,24 @@ type Account struct {
 	// A new account starts with DefaultAutomatic of its agent. Its column is
 	// auto_switch, its name when it covered the switch at a limit only.
 	Automatic bool `json:"automatic"`
+	// Enabled is whether the account may be chosen at all. Off, it is in no
+	// choice of an account - neither by hand nor by Socrates - and only in
+	// Admin's list, marked disabled, where its limits are still read. A
+	// chat already on it keeps it until it is moved. A new account starts
+	// enabled.
+	Enabled bool `json:"enabled"`
 	// Secret is the sealed API key. It is never encoded.
 	Secret []byte `json:"-"`
 }
 
 const accountCols = `id, agent, label, kind, created_at, sort_order, state, state_detail, email, plan,
-                     provider, origin, limits, limits_at, limited_until, auto_switch, secret, updated_at`
+                     provider, origin, limits, limits_at, limited_until, auto_switch, enabled, secret, updated_at`
 
 func scanAccount(row interface{ Scan(...any) error }) (*Account, error) {
 	a := &Account{}
 	var limits string
 	err := row.Scan(&a.ID, &a.Agent, &a.Label, &a.Kind, &a.CreatedAt, &a.Order, &a.State, &a.StateDetail,
-		&a.Email, &a.Plan, &a.Provider, &a.Origin, &limits, &a.LimitsAt, &a.LimitedUntil, &a.Automatic, &a.Secret, &a.UpdatedAt)
+		&a.Email, &a.Plan, &a.Provider, &a.Origin, &limits, &a.LimitsAt, &a.LimitedUntil, &a.Automatic, &a.Enabled, &a.Secret, &a.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -103,13 +109,14 @@ func (s *Store) CreateAccount(a *Account) error {
 	}
 	a.Order = int(last.Int64) + 1
 	a.Automatic = DefaultAutomatic(a.Agent)
+	a.Enabled = true
 	limits := ""
 	if len(a.Limits) > 0 {
 		limits = string(a.Limits)
 	}
-	_, err := s.db.Exec(`INSERT INTO accounts(`+accountCols+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.Exec(`INSERT INTO accounts(`+accountCols+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Agent, a.Label, a.Kind, a.CreatedAt, a.Order, a.State, a.StateDetail, a.Email, a.Plan,
-		a.Provider, a.Origin, limits, a.LimitsAt, a.LimitedUntil, a.Automatic, a.Secret, a.UpdatedAt)
+		a.Provider, a.Origin, limits, a.LimitsAt, a.LimitedUntil, a.Automatic, a.Enabled, a.Secret, a.UpdatedAt)
 	return err
 }
 
@@ -160,6 +167,12 @@ func (s *Store) RenameAccount(id, label string) error {
 // itself (Account.Automatic).
 func (s *Store) SetAccountAutomatic(id string, on bool) error {
 	return s.updateAccount(id, `auto_switch = ?`, on)
+}
+
+// SetAccountEnabled records whether the account may be chosen at all
+// (Account.Enabled).
+func (s *Store) SetAccountEnabled(id string, on bool) error {
+	return s.updateAccount(id, `enabled = ?`, on)
 }
 
 // SetAccountState records whether an account can be used, and why not.

@@ -53,7 +53,9 @@ var ErrNotFound = errors.New("not found")
 // subtitle_for): the line under its name on the Background shelf, which
 // Socrates writes and keeps current, or the person sets until the chat's
 // state changes (docs/design/SUBTITLES.md).
-const SchemaVersion = 15
+// Version 16 adds accounts.enabled: a disabled account is in no choice of an
+// account, only in Admin's list with its limits (store.Account.Enabled).
+const SchemaVersion = 16
 
 // accountsVersion is the schema that brought accounts. A database brought up
 // to it from an older one is of a build whose agents ran on their own
@@ -212,6 +214,7 @@ CREATE TABLE IF NOT EXISTS accounts (
   limits_at     INTEGER NOT NULL DEFAULT 0,
   limited_until INTEGER NOT NULL DEFAULT 0,
   auto_switch   INTEGER NOT NULL DEFAULT 1,
+  enabled       INTEGER NOT NULL DEFAULT 1,
   secret        BLOB,
   updated_at    INTEGER NOT NULL
 );
@@ -637,9 +640,19 @@ func statusFromArchive(db *sql.DB) error {
 // account at a limit" (settings.harnesses.<agent>.accounts.auto_switch): each
 // account of an agent starts with what that setting said, and an agent whose
 // setting was never written with what its default was (off for
-// Antigravity, on for the others).
+// Antigravity, on for the others). enabled (Account.Enabled) starts on for
+// every account.
 func addAccountColumns(db *sql.DB) error {
-	has, err := hasColumn(db, "accounts", "auto_switch")
+	has, err := hasColumn(db, "accounts", "enabled")
+	if err != nil {
+		return err
+	}
+	if !has {
+		if _, err := db.Exec(`ALTER TABLE accounts ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1`); err != nil {
+			return fmt.Errorf("add accounts.enabled: %w", err)
+		}
+	}
+	has, err = hasColumn(db, "accounts", "auto_switch")
 	if err != nil || has {
 		return err
 	}

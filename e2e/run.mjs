@@ -17537,6 +17537,32 @@ async function accountsscenario() {
     list = await accountsOf(s);
     ok(list.find((a) => a.id === keyed.id).label === 'Renamed key', 'a rename is saved', list.map((a) => a.label).join(','));
 
+    // Disabled in the pencil's dialog: the list keeps it, marked Disabled,
+    // and no chat may start on it; enabled again, it may.
+    const toggleEnabled = async () => {
+      await page.click(accountRowSel(keyed.id) + ' [data-action="edit"]');
+      await page.waitForSelector('dialog.ds-dialog #accountEditEnabled', { timeout: 5000 });
+      const was = await page.$eval('dialog.ds-dialog #accountEditEnabled', (n) => n.checked);
+      await page.click('dialog.ds-dialog #accountEditEnabled');
+      await page.click('dialog.ds-dialog .ds-btn--filled');
+      await page.waitForSelector('dialog.ds-dialog', { state: 'detached', timeout: 10000 });
+      return was;
+    };
+    const wasOn = await toggleEnabled();
+    ok(wasOn, 'the pencil’s dialog has Enabled, on for a new account', String(wasOn));
+    const marked = await page.waitForSelector(accountRowSel(keyed.id) + ' [data-tag="disabled"]', { timeout: 10000 }).then(() => true, () => false);
+    ok(marked, 'unticked, the account stays in the list, marked Disabled', String(marked));
+    await shot(page, 'accounts-disabled');
+    list = await accountsOf(s);
+    ok(list.find((a) => a.id === keyed.id).enabled === false, 'and it is saved', JSON.stringify(list.find((a) => a.id === keyed.id)).slice(0, 200));
+    const onDisabled = await s.context.request.post(s.url + '/api/chats',
+      { data: { client_id: 'e2e-accounts-disabled', harness: 'fake', account: keyed.id, workdir_mode: 'dynamic' }, headers: { 'X-Z-Dash': '1' } });
+    ok(onDisabled.status() === 409, 'a chat on a disabled account is refused', String(onDisabled.status()));
+    await toggleEnabled();
+    const unmarked = await page.waitForSelector(accountRowSel(keyed.id) + ' [data-tag="disabled"]', { state: 'detached', timeout: 10000 }).then(() => true, () => false);
+    list = await accountsOf(s);
+    ok(unmarked && list.find((a) => a.id === keyed.id).enabled === true, 'ticked again, it is enabled', String(unmarked));
+
     // The order: a second scripted account, moved up by its grip.
     const second = await (await s.context.request.post(s.url + '/api/accounts',
       { data: { agent: 'fake', kind: 'subscription', label: 'Second' } })).json();
@@ -17710,6 +17736,23 @@ async function chataccount() {
     await page.keyboard.press('Escape');
     await allow(alpha, true);
     await allow(beta, true);
+
+    // A disabled account is in no choice: the sheet offers the others only.
+    const enable = (acct, on) => s.context.request.patch(s.url + '/api/accounts/' + acct.id, { data: { enabled: on }, headers: { 'X-Z-Dash': '1' } });
+    await enable(beta, false);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await ensureNav(page);
+    await page.click('#newSession');
+    await page.waitForSelector('#newSessionSheet[open]', { timeout: 15000 });
+    await page.click('#newSessionSheet .so-settings__program[data-value="fake"]');
+    await page.waitForSelector('#nsAccountField:not([hidden]) .so-drop__field', { timeout: 10000 });
+    await page.click('#nsAccount .so-drop__field');
+    await page.waitForSelector('#nsAccount .ds-combo__option[data-value="' + alpha.id + '"]', { timeout: 5000 });
+    const enabledOnly = await page.$$eval('#nsAccount .ds-combo__option .ds-combo__name', (n) => n.map((x) => x.textContent));
+    ok(enabledOnly.join(',') === 'Alpha', 'a disabled account is not offered in the sheet', enabledOnly.join(','));
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await enable(beta, true);
 
     // The sheet: agent, repository, model, account.
     await page.reload({ waitUntil: 'domcontentloaded' });

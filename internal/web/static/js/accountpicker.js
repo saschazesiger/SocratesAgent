@@ -65,7 +65,7 @@ function draw(slot, { session, chat, error }) {
     wire(slot);
     return true;
   }
-  if (accounts.forAgent(session.harness).length < 2) {
+  if (offered(session, currentOf(session, chat)).length < 2) {
     const id = currentOf(session, chat);
     // The id stands in for a name only once the server's list is in: on a
     // first visit the line stays empty while the list is on its way rather
@@ -144,8 +144,16 @@ setInterval(() => {
 // metaOf is an account's quiet line in the menu: who it is, its usage, when
 // its limit renews - in how long, and by the clock - and why it is the one
 // to take or cannot be taken.
+// offered is the accounts the chat's account menu lists: the enabled ones of
+// its agent, and the one the chat is on even when it is disabled (it stays
+// on it until it is moved).
+function offered(session, current) {
+  return accounts.forAgent(session.harness).filter((a) => accounts.enabled(a) || a.id === current);
+}
+
 function metaOf(account, best, { all = false, current = false } = {}) {
   const parts = [accounts.who(account)];
+  if (!accounts.enabled(account)) parts.push('disabled');
   if (!accounts.usable(account)) parts.push(account.state === 'error' ? 'sign-in failed' : 'not signed in');
   if (account.verify_url) parts.push('Google asks to verify it');
   const usage = accounts.usageWords(account, Date.now(), { all });
@@ -227,7 +235,7 @@ function openMenu(slot, button) {
     // It opens on the account the chat is on (autofocus), not on the first;
     // a chat without one opens on the account to take.
     const focus = current || best;
-    morph(menu, html`${accounts.forAgent(session.harness).map((a) => html`<button class="ds-menu__item" role="menuitemradio" type="button" data-account="${a.id}" aria-checked="${a.id === current ? 'true' : 'false'}"${a.id === focus ? html` autofocus` : ''}${pending && pending.id === a.id ? html` data-state="pending"` : ''}>${raw(icon('check', 20, 'ds-menu__check'))}<span class="ds-menu__label"><span class="so-account-menu__text"><span class="so-account-menu__name">${a.label}</span><span class="so-account-menu__meta">${metaOf(a, a.id === best)}</span></span></span></button>`)}<div class="ds-menu__divider" role="separator"></div><button class="ds-menu__item" role="menuitem" type="button" data-action="manage">${raw(icon('settings', 20))}<span class="ds-menu__label">Manage accounts</span></button>`);
+    morph(menu, html`${offered(session, current).map((a) => html`<button class="ds-menu__item" role="menuitemradio" type="button" data-account="${a.id}" aria-checked="${a.id === current ? 'true' : 'false'}"${a.id === focus ? html` autofocus` : ''}${pending && pending.id === a.id ? html` data-state="pending"` : ''}>${raw(icon('check', 20, 'ds-menu__check'))}<span class="ds-menu__label"><span class="so-account-menu__text"><span class="so-account-menu__name">${a.label}</span><span class="so-account-menu__meta">${metaOf(a, a.id === best)}</span></span></span></button>`)}<div class="ds-menu__divider" role="separator"></div><button class="ds-menu__item" role="menuitem" type="button" data-action="manage">${raw(icon('settings', 20))}<span class="ds-menu__label">Manage accounts</span></button>`);
   };
   fill();
   menu.addEventListener('click', (event) => {
