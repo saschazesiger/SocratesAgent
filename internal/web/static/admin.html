@@ -60,6 +60,7 @@
         <a class="ds-drawer__item" href="#accountsCard" data-section="accountsCard" data-icon="users" data-icon-place="start"><span class="ds-drawer__label">Accounts</span></a>
         <a class="ds-drawer__item" href="#harnessCards" data-section="harnessCards" data-icon="apps" data-icon-place="start"><span class="ds-drawer__label">Programs</span></a>
         <a class="ds-drawer__item" href="#mcpCard" data-section="mcpCard" data-icon="server" data-icon-place="start"><span class="ds-drawer__label">MCP servers</span></a>
+        <a class="ds-drawer__item" href="#skillsCard" data-section="skillsCard" data-icon="sparkles" data-icon-place="start"><span class="ds-drawer__label">Skills</span></a>
       </div>
       <div class="ds-drawer__group">
         <p class="ds-drawer__heading">New sessions</p>
@@ -130,6 +131,24 @@
               <button class="ds-btn ds-btn--text" id="mcpImport" type="button" data-icon="clipboard" data-icon-size="16" data-icon-place="start" aria-haspopup="dialog">Paste JSON</button>
             </div>
             <small class="ds-field__hint">Your servers and the switches are saved with the page; accounts and sign-ins count at once. A chat takes a change up with its next message. <code>${VAR}</code> and <code>${VAR:-default}</code> are filled in from the chat's environment, so a token can stay out of this page.</small>
+          </section>
+
+          <!-- Skills (adminskills.js): Admin's skill library, drawn from GET
+               /api/skills/library. Its actions count at once, not with Save. -->
+          <section class="ds-card" id="skillsCard" aria-labelledby="skillsTitle">
+            <h2 class="ds-card__title" id="skillsTitle">Skills</h2>
+            <p class="ds-muted">Instructions and files that teach every chat's agent a kind of work, whatever its program (Claude Code, Codex, OpenCode, Antigravity). A skill that is on in every chat is on in each new chat; one that is off waits for a chat to switch it on (⋮ → Skills). A folder's own <code>.claude/skills</code>, <code>.agents/skills</code> and <code>.opencode/skills</code> add theirs.</p>
+            <div class="so-rows" id="skillRows"></div>
+            <div class="so-admin-actions">
+              <button class="ds-btn ds-btn--text ds-add-row" id="skillAdd" type="button" data-icon="plus" data-icon-size="16" data-icon-place="start" aria-haspopup="dialog">Add from GitHub</button>
+              <button class="ds-btn ds-btn--text" id="skillUpload" type="button">
+                <span class="ds-btn__faces">
+                  <span class="ds-btn__face" data-icon="upload" data-icon-size="16" data-icon-place="start">Upload a ZIP</span>
+                  <span class="ds-btn__face ds-btn__face--busy" aria-hidden="true"><span class="ds-spinner ds-spinner--ink ds-sm"></span>Uploading</span>
+                </span>
+              </button>
+            </div>
+            <small class="ds-field__hint">A skill is a folder with its <code>SKILL.md</code>; a ZIP file holds one such folder. Everything here counts at once, without Save; a chat takes it up with its next message.</small>
           </section>
 
           <!-- ── New sessions ─────────────────────────────────────────── -->

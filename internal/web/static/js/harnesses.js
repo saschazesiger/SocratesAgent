@@ -16,7 +16,7 @@ import { combobox, dropdown } from './combobox.js';
 import { dictated } from './keyboard.js';
 import { agentMark } from './logos.js';
 import { hideOverlay, html, icon, iconEl, morph, raw, showOverlay } from './ui.js';
-import { brief, fromWords, labelOf } from './mcpview.js';
+import { brief, fromWords, labelOf, skillWords } from './mcpview.js';
 import * as repos from './repos.js';
 import { NO_REPO } from './repos.js';
 
@@ -549,9 +549,10 @@ function mcpSource(server) {
 /**
  * settingsForm builds the controls a session is bound by: the program, the
  * repository (its base branch and its own branch), the model, the effort,
- * Ultracode, the account and the MCP servers. A chat (isChat) is asked for
- * its repository, model, effort and account, whether it may switch accounts
- * by itself at a limit, which MCP servers it has, and Claude Code for
+ * Ultracode, the account, the MCP servers and the skills. A chat (isChat) is
+ * asked for its repository, model, effort and account, whether it may switch
+ * accounts by itself at a limit, which MCP servers and skills it has, and
+ * Claude Code for
  * Ultracode too; a Shell gets a fresh folder and is asked nothing else.
  *
  * Every element id is `prefix` and the field's name, which is how the sheet
@@ -560,7 +561,8 @@ function mcpSource(server) {
  *   include(entry)            which programs are offered at all
  *   onChange(kind)            called after a change the person made; kind is
  *                             harness, repo, base, branch, model, effort,
- *                             ultracode, account, auto_switch or mcp - or
+ *                             ultracode, account, auto_switch, mcp or
+ *                             skills - or
  *                             branches and folder, when an answer from the
  *                             server came in.
  *
@@ -670,11 +672,20 @@ export function settingsForm(options = {}) {
   const mcpField = el('fieldset', { class: 'ds-field', id: id('McpField'), hidden: true },
     el('legend', { class: 'ds-field__label', text: 'MCP servers' }), mcpList, mcpHint);
 
+  // The skills a chat in the chosen folder would have - Admin's library's
+  // and the folder's own .claude/skills, .agents/skills and .opencode/skills
+  // - the same way, as the chat's Skills dialog has them later.
+  const skillList = el('div', { class: 'ds-switch-list', id: id('Skills') });
+  const skillHint = el('small', { class: 'ds-field__hint', id: id('SkillsHint') });
+  const skillField = el('fieldset', { class: 'ds-field', id: id('SkillsField'), hidden: true },
+    el('legend', { class: 'ds-field__label', text: 'Skills' }), skillList, skillHint);
+
   // agent, repository (its base and branch), model and effort (and
-  // Ultracode, Claude Code's), then the account (REBUILD.md §7) and the MCP
-  // servers.
+  // Ultracode, Claude Code's), then the account (REBUILD.md §7), the MCP
+  // servers and the skills.
   const node = el('div', { class: 'so-settings' }, harnessField,
-    repoField, baseField, branchField, modelField, effortField, ultracodeField, accountField, autoSwitchField, mcpField);
+    repoField, baseField, branchField, modelField, effortField, ultracodeField, accountField, autoSwitchField, mcpField,
+    skillField);
 
   /* -------------------------------------------------------------- state */
 
@@ -695,15 +706,20 @@ export function settingsForm(options = {}) {
     // The folder whose catalogue the model is picked from (loadFolder), and
     // whether the person picked the model: until then it follows the folder.
     folder: '', modelChosen: false,
-    // The MCP switches the person moved, by name; the rest stay on their
-    // default.
+    // The MCP and skill switches the person moved, by name; the rest stay
+    // on their default.
     mcp: {},
+    skills: {},
   };
   // The MCP servers of the folder as the server last said, and which asking
   // is the newest: a slow answer for a folder no longer chosen is dropped.
   let mcpServers = null;
   let mcpProblems = [];
   let mcpAsked = 0;
+  // The same for the skills.
+  let skillItems = null;
+  let skillProblems = [];
+  let skillsAsked = 0;
   let folderAsked = 0;
   // The repository or Admin folder the folder answered for is ('' for
   // none): another one drops the answer at once, another base of it keeps
@@ -783,6 +799,7 @@ export function settingsForm(options = {}) {
       // Another base can have another configuration.
       if (changed && inRepo()) {
         askMcp();
+        askSkills();
         askFolder();
       }
       onChange('base');
@@ -866,6 +883,12 @@ export function settingsForm(options = {}) {
     if (!name) return;
     pick.mcp[name] = event.target.checked;
     onChange('mcp');
+  });
+  skillList.addEventListener('change', (event) => {
+    const name = event.target.dataset.name;
+    if (!name) return;
+    pick.skills[name] = event.target.checked;
+    onChange('skills');
   });
 
   /* ------------------------------------------------------------ drawing */
@@ -957,6 +980,7 @@ export function settingsForm(options = {}) {
     renderRepo();
     if (changed && pick.harness) {
       askMcp();
+      askSkills();
       askFolder();
     }
   }
@@ -976,6 +1000,7 @@ export function settingsForm(options = {}) {
       // a newer commit than the one looked at.
       if (inRepo()) {
         askMcp();
+        askSkills();
         askFolder();
       }
       onChange('branches');
@@ -1167,6 +1192,44 @@ export function settingsForm(options = {}) {
     mcpHint.hidden = !mcpHint.textContent;
   }
 
+  // askSkills asks which skills a chat in the chosen folder would have.
+  function askSkills() {
+    if (!isChat(pick.harness)) {
+      renderSkills();
+      return;
+    }
+    const asked = ++skillsAsked;
+    api('/api/skills' + folderQuery(), { attempts: 1, timeout: 8000 }).then((data) => {
+      if (asked !== skillsAsked) return;
+      skillItems = (data && data.skills) || [];
+      skillProblems = (data && data.problems) || [];
+      renderSkills();
+    }, () => {
+      // Offline, the list from before stays; with none, the field stays
+      // away and the chat starts on every skill's default.
+      if (asked === skillsAsked) renderSkills();
+    });
+  }
+
+  // skillOn is whether a skill is on for the chat about to be made.
+  const skillOn = (skill) => (Object.hasOwn(pick.skills, skill.name) ? pick.skills[skill.name] : !!skill.default);
+
+  function renderSkills() {
+    skillField.hidden = !isChat(pick.harness) || skillItems === null;
+    if (skillField.hidden) return;
+    morph(skillList, html`${skillItems.map((skill, i) => html`<label class="ds-switch" data-ds-key="${'skill-' + skill.name}"><input type="checkbox" role="switch" data-name="${skill.name}" aria-labelledby="${id('SkillName') + i}" aria-describedby="${id('SkillFrom') + i}"><span class="ds-switch__track" aria-hidden="true"></span><span class="ds-switch__label" id="${id('SkillName') + i}">${skill.name}</span><small class="ds-switch__hint" id="${id('SkillFrom') + i}">${skillWords(skill)}</small><span class="ds-switch__state" aria-hidden="true"><span class="ds-switch__on">On</span><span class="ds-switch__off">Off</span></span></label>`)}`);
+    // The checked state is the property, which a patch of the markup does
+    // not carry: it is said here, after it.
+    for (const input of skillList.querySelectorAll('input[data-name]')) {
+      const skill = skillItems.find((one) => one.name === input.dataset.name);
+      input.checked = !!skill && skillOn(skill);
+    }
+    skillList.hidden = !skillItems.length;
+    const words = skillItems.length ? [] : ['None yet. Add one in Admin for every chat, or put one in the folder\u2019s .claude/skills, .agents/skills or .opencode/skills.'];
+    skillHint.textContent = [...words, ...skillProblems].join(' ');
+    skillHint.hidden = !skillHint.textContent;
+  }
+
   // renderEffort follows the model: whether there is an effort to pick at all
   // is the model's own answer.
   function renderEffort() {
@@ -1269,6 +1332,7 @@ export function settingsForm(options = {}) {
     startModel();
     renderRepo();
     askMcp();
+    askSkills();
     askFolder();
     renderAccount();
   }
@@ -1305,6 +1369,15 @@ export function settingsForm(options = {}) {
     return out;
   }
 
+  // skillChoices is the same for the skills.
+  function skillChoices() {
+    const out = {};
+    for (const skill of skillItems || []) {
+      if (Object.hasOwn(pick.skills, skill.name) && pick.skills[skill.name] !== !!skill.default) out[skill.name] = pick.skills[skill.name];
+    }
+    return out;
+  }
+
   /* ---------------------------------------------------------------- api */
 
   return {
@@ -1332,6 +1405,7 @@ export function settingsForm(options = {}) {
         // Hidden, the server takes the agent's setting.
         auto_switch: autoSwitchField.hidden ? undefined : pick.autoSwitch,
         mcp: mcpField.hidden ? {} : mcpChoices(),
+        skills: skillField.hidden ? {} : skillChoices(),
       };
     },
 
@@ -1462,7 +1536,7 @@ export function settingsForm(options = {}) {
  * opens it on that repository - or on one of Admin's Folders, by its path -
  * instead of the one used last (the sidebar's + on its group). It resolves
  * with {harness, model, effort, ultracode, repo, base, branch, workdir_mode,
- * workdir, account, auto_switch, mcp, chat} or null if the person backed
+ * workdir, account, auto_switch, mcp, skills, chat} or null if the person backed
  * out: `repo` empty and `workdir_mode` dynamic for a fresh folder, preset
  * with `workdir` its path for an Admin folder. `chat` says the agent is a chat: agent,
  * repository, model and account are what it asks; a Shell gets a fresh

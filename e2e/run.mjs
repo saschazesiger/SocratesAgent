@@ -3546,6 +3546,148 @@ async function sheetmcp() {
   } finally { await s.stop(); }
 }
 
+/* ------------------------------------------------------------ skillscard */
+
+// skillscard: Admin's Skills card and a chat's skills. A skill comes in as
+// a ZIP file and is listed with its switch for every chat, View shows its
+// SKILL.md, Add from GitHub refuses an address that is not GitHub's and says
+// the server's error in the dialog; a chat's ⋮ → Skills lists Admin's skill
+// next to the folder's own and switches it for the chat alone, Info names
+// the skills that are on, the new session sheet offers them as switches, and
+// Remove asks first.
+async function skillscard() {
+  const s = await start({ viewport: { width: 1280, height: 900 } });
+  const { page } = s;
+  try {
+    await setup(page, s.url);
+    // A skill's folder in a ZIP file, zipped by Python's zipfile.
+    const src = join(s.data, 'skill-src');
+    mkdirSync(join(src, 'tidy-notes'), { recursive: true });
+    writeFileSync(join(src, 'tidy-notes', 'SKILL.md'),
+      '---\nname: tidy-notes\ndescription: Tidies a folder of notes. Use it when notes pile up.\n---\n\n# Tidy notes\n\nSort them by date.\n');
+    writeFileSync(join(src, 'tidy-notes', 'rules.txt'), 'one note per day\n');
+    const zip = join(s.data, 'tidy-notes.zip');
+    execFileSync('python3', ['-I', '-c', 'import sys, zipfile\nwith zipfile.ZipFile(sys.argv[1], "w") as z:\n  z.write(sys.argv[2] + "/tidy-notes/SKILL.md", "tidy-notes/SKILL.md")\n  z.write(sys.argv[2] + "/tidy-notes/rules.txt", "tidy-notes/rules.txt")', zip, src]);
+
+    await page.goto(s.url + '/admin#skillsCard', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#skillRows [data-ds-key="none"]', { timeout: 20000 });
+    ok(true, 'the card says there is no skill yet', '');
+    await page.setInputFiles('#skillZip', zip);
+    await page.waitForSelector('#skillRows .so-mcp[data-name="tidy-notes"]', { timeout: 15000 });
+    const row = await page.$eval('#skillRows .so-mcp[data-name="tidy-notes"]', (n) => ({
+      tag: n.querySelector('.ds-tag').textContent, desc: n.querySelector('.so-mcp__desc').textContent,
+      what: n.querySelector('.so-mcp__what').textContent, on: n.querySelector('input[role="switch"]').checked,
+      update: !!n.querySelector('[data-action="update"]'),
+    }));
+    ok(row.tag === 'ZIP' && row.desc === 'Tidies a folder of notes.' && /ZIP/.test(row.what) && !row.update,
+      'an uploaded ZIP is listed with its description, and offers no update from GitHub', JSON.stringify(row));
+    const library = async () => ((await (await s.context.request.get(s.url + '/api/skills/library')).json()).skills || []);
+    const before = (await library()).find((one) => one.name === 'tidy-notes') || {};
+    ok(before.default === row.on && before.files === 2, 'its switch is the library’s, and it has its two files', JSON.stringify(before));
+    // In every chat, switched at once (no Save).
+    await page.click('#skillRows .so-mcp[data-name="tidy-notes"] label.ds-switch');
+    await page.waitForFunction(() => /in every chat, from each chat/.test(document.getElementById('toasts').textContent), null, { timeout: 10000 });
+    const after = (await library()).find((one) => one.name === 'tidy-notes') || {};
+    ok(after.default === !before.default, 'the switch counts at once', JSON.stringify(after));
+    if (!after.default) {
+      await page.click('#skillRows .so-mcp[data-name="tidy-notes"] label.ds-switch');
+      await until(async () => ((await library()).find((one) => one.name === 'tidy-notes') || {}).default === true, 10000);
+    }
+
+    // View: its SKILL.md.
+    await page.click('#skillRows .so-mcp[data-name="tidy-notes"] [data-action="view"]');
+    await page.waitForSelector('dialog.ds-dialog pre code', { timeout: 10000 });
+    const shown = await page.$eval('dialog.ds-dialog', (d) => ({ title: d.querySelector('.ds-dialog__title').textContent, md: d.querySelector('pre code').textContent }));
+    ok(shown.title === 'tidy-notes' && /# Tidy notes/.test(shown.md) && /^---\nname: tidy-notes/.test(shown.md), 'View shows its SKILL.md', JSON.stringify(shown));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog.ds-dialog', { state: 'detached', timeout: 5000 });
+
+    // Add from GitHub: an address that is not GitHub's is refused in the
+    // dialog, a suggestion fills the field, and the server's error is said
+    // there (answered in the browser: no request leaves for GitHub).
+    await page.route('**/api/skills/library/import', (route) => route.fulfill({
+      status: 400, contentType: 'application/json',
+      body: JSON.stringify({ error: 'the folder has several skills: a, b' }),
+    }));
+    await page.click('#skillAdd');
+    await page.waitForSelector('#skillUrl', { timeout: 5000 });
+    await page.fill('#skillUrl', 'https://example.com/skill');
+    await page.click('#skillImport');
+    const refused = await page.waitForSelector('dialog [role="alert"]', { timeout: 5000 }).then((n) => n.textContent(), () => '');
+    ok(/github\.com/.test(refused), 'an address that is not GitHub’s is refused in the dialog', refused);
+    await page.click('dialog button[data-url$="/frontend-design"]');
+    const filled = await page.$eval('#skillUrl', (n) => n.value);
+    ok(filled === 'https://github.com/anthropics/skills/tree/main/skills/frontend-design', 'a suggestion fills in its address', filled);
+    await page.click('#skillImport');
+    await page.waitForFunction(() => /several skills: a, b/.test(document.querySelector('dialog [role="alert"]')?.textContent || ''), null, { timeout: 10000 });
+    ok(true, 'the server’s refusal is said in the dialog', 'several skills: a, b');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#skillUrl', { state: 'detached', timeout: 5000 });
+    await page.unroute('**/api/skills/library/import');
+
+    // A chat: Admin's skill next to the folder's own.
+    await open(s);
+    const dir = join(s.data, 'projects', 'skills');
+    mkdirSync(join(dir, '.claude', 'skills', 'deploy-notes'), { recursive: true });
+    writeFileSync(join(dir, '.claude', 'skills', 'deploy-notes', 'SKILL.md'),
+      '---\nname: deploy-notes\ndescription: How this folder is deployed.\n---\nRun make deploy.\n');
+    const id = await makeChat(s, 'claude', { title: 'Skills chat', workdir_mode: 'custom', workdir: dir });
+    await openChat(page, id);
+    await sessionMenu(page);
+    await page.click(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="skills"]');
+    await page.waitForSelector('dialog[aria-labelledby="skillsDialogTitle"] input[data-name="tidy-notes"]', { timeout: 10000 });
+    const listed = await page.$$eval('dialog[aria-labelledby="skillsDialogTitle"] .ds-switch', (rows) => rows.map((r) =>
+      r.querySelector('input').dataset.name + ':' + r.querySelector('input').checked + ':' + r.querySelector('.ds-switch__hint').textContent));
+    ok(listed.length === 2 && listed.some((one) => /^tidy-notes:true:From Admin · on in every chat\. Tidies a folder of notes\.$/.test(one))
+      && listed.some((one) => /^deploy-notes:true:From the folder/.test(one)),
+      'the chat’s Skills lists Admin’s skill and the folder’s, each on, with where it comes from', listed.join(' | '));
+    await page.click('dialog[aria-labelledby="skillsDialogTitle"] label.ds-switch:has(input[data-name="tidy-notes"])');
+    await page.waitForFunction(() => /tidy-notes is off/.test(document.getElementById('toasts').textContent), null, { timeout: 10000 });
+    const chosen = await (await s.context.request.get(s.url + '/api/sessions/' + id + '/skills')).json();
+    const onNow = (chosen.skills || []).filter((one) => one.on).map((one) => one.name);
+    ok(onNow.join(',') === 'deploy-notes', 'a switch counts for the chat alone', JSON.stringify(chosen));
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog[aria-labelledby="skillsDialogTitle"]', { state: 'detached', timeout: 5000 });
+    await sessionMenu(page);
+    await page.click(':is(#sessionMenu:not([hidden]), dialog.so-actions[open]) [data-action="info"]');
+    await page.waitForSelector('dialog.so-info-dialog .so-facts', { timeout: 5000 });
+    await page.waitForFunction(() => /Skills/.test(document.querySelector('dialog.so-info-dialog').textContent), null, { timeout: 5000 }).catch(() => {});
+    const facts = await infoFacts(page);
+    ok(factOf(facts, 'Skills') === 'deploy-notes', 'Info names the skills that are on', factsLine(facts));
+    await page.click('dialog.so-info-dialog .ds-dialog__actions .ds-btn');
+    await page.waitForSelector('dialog.so-info-dialog', { state: 'detached', timeout: 5000 });
+
+    // The new session sheet: Admin's skill on its default. Start wants an
+    // account for the program.
+    await s.context.request.post(s.url + '/api/accounts', { data: { agent: 'claude', kind: 'api_key', label: 'Work', key: 'sk-ant-work-' + 'w'.repeat(16) } });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await ensureNav(page);
+    await page.click('#newSession');
+    await page.waitForSelector('#newSessionSheet[open]', { timeout: 15000 });
+    await page.click('#newSessionSheet .so-settings__program[data-value="claude"]');
+    await page.waitForSelector('#nsSkillsField:not([hidden]) #nsSkills input[data-name="tidy-notes"]', { timeout: 10000 });
+    const sheet = await page.$$eval('#nsSkills .ds-switch', (rows) => rows.map((r) => r.querySelector('input').dataset.name + ':' + r.querySelector('input').checked));
+    ok(sheet.join(' ') === 'tidy-notes:true', 'the sheet offers Admin’s skill on its default', sheet.join(' '));
+    await page.click('#nsSkills label.ds-switch:has(input[data-name="tidy-notes"])');
+    await page.click('#nsStart');
+    await page.waitForSelector('#newSessionSheet[open]', { state: 'detached', timeout: 30000 });
+    await chatUp(page);
+    const made = await page.evaluate(() => location.hash.slice(1));
+    const its = await (await s.context.request.get(s.url + '/api/sessions/' + made + '/skills')).json();
+    const madeOn = (its.skills || []).filter((one) => one.on).map((one) => one.name);
+    ok(made !== id && madeOn.length === 0, 'the chat starts with the skill switched off on the sheet', JSON.stringify(its));
+
+    // Remove asks first.
+    await page.goto(s.url + '/admin#skillsCard', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#skillRows .so-mcp[data-name="tidy-notes"]', { timeout: 20000 });
+    await page.click('#skillRows .so-mcp[data-name="tidy-notes"] [data-action="delete"]');
+    await page.waitForSelector('dialog[role="alertdialog"]', { timeout: 5000 });
+    await page.click('dialog[role="alertdialog"] .ds-btn--filled');
+    await page.waitForSelector('#skillRows .so-mcp[data-name="tidy-notes"]', { state: 'detached', timeout: 10000 });
+    ok((await library()).length === 0, 'Remove takes it out of the library', '');
+  } finally { await s.stop(); }
+}
+
 /* -------------------------------------------------------------- repochat */
 
 // repochat: the new-chat sheet's repository (REPOS.md §4.1). Without GitHub
@@ -17860,6 +18002,7 @@ const ALL = [
   ['foldermcp', 'a folder\u2019s .mcp.json reaches the agent, and Info names its servers', foldermcp],
   ['sharedmcp', 'Admin\u2019s MCP servers reach every chat, and a chat switches them for itself', sharedmcp],
   ['sheetmcp', 'the new session sheet: the shell across the width, the account\u2019s limits, the MCP switches', sheetmcp],
+  ['skillscard', 'Admin\u2019s skills: a ZIP upload, View, Add from GitHub; a chat\u2019s Skills, Info and the new session sheet', skillscard],
   ['repochat', 'the new-chat sheet\u2019s repository: No repository without GitHub, and a repository, its base and branch', repochat],
   ['adminvoice', 'Admin\u2019s dictation settings: the cleanup with Haiku on by default, the switch, the cleanup model and the person\u2019s words saved and shown again', adminvoice],
   ['adminfolders', 'Admin\u2019s Folders: added and saved in Admin, picked in the new-chat sheet, the chat made and grouped in the folder', adminfolders],

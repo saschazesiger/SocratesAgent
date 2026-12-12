@@ -1,5 +1,5 @@
-// mcpview.js: what Admin and a chat say about an MCP server
-// in the same words: where a server comes from, and the outcome of a test of
+// mcpview.js: what Admin and a chat say about an MCP server (and about a
+// skill) in the same words: where one comes from, and the outcome of a test of
 // one (POST /api/mcp/test, POST /api/sessions/{id}/mcp/test): the server's
 // name and version, how long it took, its tools, prompts and resources, and
 // what went wrong when it did not work.
@@ -26,6 +26,19 @@ export function fromWords(server) {
   const transport = server.transport && server.transport !== 'stdio' && server.from !== 'socrates'
     ? ' · ' + String(server.transport).toUpperCase() : '';
   return from + transport;
+}
+
+/**
+ * skillWords is where a chat's skill comes from and what it is for, as its
+ * switch's hint says it (⋮ → Skills, the new session sheet): Admin's library,
+ * on or off in every chat, or the folder's own .claude/skills,
+ * .agents/skills or .opencode/skills.
+ */
+export function skillWords(skill) {
+  const from = skill.from === 'admin'
+    ? 'From Admin · ' + (skill.default ? 'on' : 'off') + ' in every chat'
+    : 'From the folder' + (skill.where ? ' · ' + skill.where : '');
+  return [from, brief(skill.description)].filter(Boolean).join('. ');
 }
 
 /** labelOf is a server's name as a person reads it: its title when it has one. */

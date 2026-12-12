@@ -31,6 +31,7 @@ import { dictated } from './keyboard.js';
 import * as harnesses from './harnesses.js';
 import * as accounts from './accounts.js';
 import * as mcpCard from './adminmcp.js';
+import * as skillsCard from './adminskills.js';
 import * as githubCard from './admingithub.js';
 import { mountCloudflare } from './cloudflare.js';
 
@@ -1525,6 +1526,7 @@ function bind() {
     row.querySelector('input').focus();
   });
   mcpCard.mountMCP({ save, dirty: isDirty });
+  skillsCard.mountSkills();
   githubCard.mountGitHub({ save, dirty: isDirty });
   $('windowSize').addEventListener('change', renderWindowSizeHint);
   $('updatesRun').addEventListener('click', runUpdates);

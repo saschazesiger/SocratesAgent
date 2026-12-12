@@ -2446,12 +2446,13 @@ const NOTICE_WORDS = {
   forked: 'The conversation was forked.',
   agent: 'The agent’s mode changed.',
   mcp_servers: 'Not every MCP server of this folder could be given to the agent.',
+  skills: 'Not every skill of this chat could be given to the agent.',
 };
 
 // The glyph a line between messages leads with, by its notice code.
 const NOTICE_GLYPH = {
   compacted: 'archive', resumed: 'history', rebuilt: 'history', conversation_lost: 'alert', history_unavailable: 'alert',
-  mcp_servers: 'alert', toast: 'alert', chat_message: 'chat', test_results: 'checkCircle', warning: 'alert', deprecation: 'alert', goal: 'flag', hook: 'wrench',
+  mcp_servers: 'alert', skills: 'alert', toast: 'alert', chat_message: 'chat', test_results: 'checkCircle', warning: 'alert', deprecation: 'alert', goal: 'flag', hook: 'wrench',
   self_started: 'sync', api_retry: 'sync', retrying: 'sync', retry: 'sync',
 };
 

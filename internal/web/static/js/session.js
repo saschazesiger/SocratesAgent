@@ -1601,7 +1601,7 @@ const CONVERSATION_WORDS = {
   lost: 'Lost; the next start begins a new one',
 };
 
-function rowFacts(session, running = null, mcp = null) {
+function rowFacts(session, running = null, mcp = null, skills = null) {
   const facts = [
     ['Program', harnesses.label(session.harness)],
     ['State', STATE_WORDS[session.state] || session.state],
@@ -1623,6 +1623,11 @@ function rowFacts(session, running = null, mcp = null) {
     facts.push(['MCP servers', mcpOn.map((s) => s.name + (s.transport === 'stdio' ? '' : ' (' + s.transport + ')')).join(' · ')]);
   }
   if (mcp && Array.isArray(mcp.problems) && mcp.problems.length) facts.push(['MCP left out', mcp.problems.join(' ')]);
+  // Its skills - Admin's library's and its folder's own - the same way
+  // (GET …/skills).
+  const skillsOn = skills && Array.isArray(skills.skills) ? skills.skills.filter((one) => one.on) : [];
+  if (skillsOn.length) facts.push(['Skills', skillsOn.map((one) => one.name).join(' · ')]);
+  if (skills && Array.isArray(skills.problems) && skills.problems.length) facts.push(['Skills left out', skills.problems.join(' ')]);
   // A chat whose account was deleted has none until one is chosen.
   const removed = session.options?.account_removed;
   const account = removed
@@ -2532,11 +2537,12 @@ function infoDialog(session, opener) {
   const list = el('dl', { class: 'ds-facts so-facts' });
   let running = null;
   let mcp = null;
+  let skills = null;
   // A fact is words, or a link ({text, href}) that opens on GitHub.
   const fact = (value) => (value && value.href
     ? el('dd', { class: 'so-fact' }, el('a', { class: 'ds-link', href: value.href, target: '_blank', rel: 'noopener', text: value.text }))
     : el('dd', { class: 'so-fact', text: value }));
-  const draw = () => list.replaceChildren(...rowFacts(session, running, mcp).map(([label, value]) => el('div', {},
+  const draw = () => list.replaceChildren(...rowFacts(session, running, mcp, skills).map(([label, value]) => el('div', {},
     el('dt', { text: label }), fact(value))));
   const dialog = el('dialog', { class: 'ds-dialog so-info-dialog', 'aria-labelledby': 'infoTitle' },
     el('div', { class: 'ds-dialog__backdrop', 'data-ds-close': true }),
@@ -2560,6 +2566,9 @@ function infoDialog(session, opener) {
   if (isChat(session)) {
     api('/api/sessions/' + encodeURIComponent(session.id) + '/mcp')
       .then((data) => { if (data && dialog.isConnected) { mcp = data; draw(); } })
+      .catch(() => {});
+    api('/api/sessions/' + encodeURIComponent(session.id) + '/skills')
+      .then((data) => { if (data && dialog.isConnected) { skills = data; draw(); } })
       .catch(() => {});
   }
   dialog.addEventListener('close', () => {
@@ -2769,6 +2778,79 @@ async function mcpDialog(session, opener, { closed } = {}) {
     // offers; a switch changes nothing the panel's own frames would say.
     if (state.tests && state.current && state.current.id === session.id) state.tests.resync();
     if (closed) closed();
+  }, { once: true });
+  showOverlay(dialog, opener && opener.isConnected ? opener : document.activeElement);
+  try {
+    draw(await api(url));
+  } catch (err) {
+    note.textContent = errorMessage(err);
+  }
+}
+
+// skillsDialog is a chat's skills, each a switch: Admin's library's, on or
+// off by their default until switched here, and the folder's own
+// .claude/skills, .agents/skills and .opencode/skills. As with the MCP
+// servers, a switch applies at once, the agent is put to rest as soon as it
+// is idle and takes the change up with the next message, and a switch put
+// back to the skill's default gives the choice back to Admin.
+async function skillsDialog(session, opener) {
+  const url = '/api/sessions/' + encodeURIComponent(session.id) + '/skills';
+  const list = el('div', { class: 'ds-switch-list' });
+  const note = el('p', { class: 'ds-dialog__text', id: 'skillsDialogText' });
+  const close = el('button', { class: 'ds-btn ds-btn--text', type: 'button', 'data-ds-close': true, autofocus: true, text: 'Close' });
+  const dialog = el('dialog', { class: 'ds-dialog ds-dialog--lg', 'aria-labelledby': 'skillsDialogTitle', 'aria-describedby': 'skillsDialogText' },
+    el('div', { class: 'ds-dialog__backdrop', 'data-ds-close': true }),
+    el('div', { class: 'ds-dialog__box' },
+      el('h2', { class: 'ds-dialog__title', id: 'skillsDialogTitle', text: 'Skills' }),
+      note, el('div', { class: 'ds-dialog__body' }, list),
+      el('div', { class: 'ds-dialog__actions' }, close)));
+  let skills = [];
+  const draw = (data) => {
+    skills = (data && data.skills) || [];
+    note.textContent = skills.length
+      ? 'What this chat\u2019s agent knows how to do. A change counts from the next message.'
+      : 'None yet. Add one in Admin for every chat, or put one in the folder\u2019s .claude/skills, .agents/skills or .opencode/skills.';
+    if (data && data.problems && data.problems.length) note.textContent += ' ' + data.problems.join(' ');
+    list.hidden = !skills.length;
+    morph(list, html`${skills.map((skill, i) => html`<label class="ds-switch" data-ds-key="${'skill-' + skill.name}">
+      <input type="checkbox" role="switch" data-name="${skill.name}" aria-labelledby="${'skillSwitch' + i}" aria-describedby="${'skillSwitchHint' + i}">
+      <span class="ds-switch__track" aria-hidden="true"></span>
+      <span class="ds-switch__label" id="${'skillSwitch' + i}">${skill.name}</span>
+      <small class="ds-switch__hint" id="${'skillSwitchHint' + i}">${mcpView.skillWords(skill)}</small>
+      <span class="ds-switch__state" aria-hidden="true"><span class="ds-switch__on">On</span><span class="ds-switch__off">Off</span></span>
+    </label>`)}`);
+    // morph keeps a switch as the page left it; the server says.
+    for (const input of list.querySelectorAll('input[data-name]')) {
+      const skill = skills.find((one) => one.name === input.dataset.name);
+      input.checked = !!skill && !!skill.on;
+    }
+  };
+  list.addEventListener('change', (event) => {
+    const input = event.target.closest('input[data-name]');
+    const skill = input && skills.find((one) => one.name === input.dataset.name);
+    if (skill) choose(skill, input);
+  });
+  const choose = async (skill, input) => {
+    const on = input.checked;
+    input.setAttribute('aria-busy', 'true');
+    try {
+      const data = await api('/api/chats/' + encodeURIComponent(session.id) + '/skills', {
+        method: 'POST', attempts: 2, body: { name: skill.name, on: on === skill.default ? null : on },
+      });
+      if (dialog.isConnected) draw(data);
+      list.querySelector('input[data-name="' + CSS.escape(skill.name) + '"]')?.focus();
+      toast(skill.name + (on ? ' is on' : ' is off') + ' from the next message.');
+    } catch (err) {
+      input.checked = !on;
+      toast(errorMessage(err), 'error');
+    } finally {
+      input.removeAttribute('aria-busy');
+    }
+  };
+  note.textContent = 'Asking which skills this chat has\u2026';
+  list.hidden = true;
+  dialog.addEventListener('close', () => {
+    hideOverlay(dialog, { remove: true }).then(() => paneAfter(document.activeElement));
   }, { once: true });
   showOverlay(dialog, opener && opener.isConnected ? opener : document.activeElement);
   try {
@@ -3019,6 +3101,7 @@ async function openSessionMenu(anchor, id) {
       add('ultracode', 'Ultracode', '', () => setUltracode(session, !on), on, 'menuitemcheckbox');
     }
     add('mcp', 'MCP servers\u2026', 'server', () => mcpDialog(session, anchor));
+    add('skills', 'Skills\u2026', 'sparkles', () => skillsDialog(session, anchor));
     add('compact', 'Compact the conversation', 'archive', () => compactChat(session));
     add('export', 'Download the conversation', 'download', () => exportChat(session));
     // Per chat, on unless switched off: at a limit the chat goes on with
@@ -4412,6 +4495,7 @@ async function startChat(pick) {
         // Absent, the server takes the agent's setting.
         auto_switch: typeof pick.auto_switch === 'boolean' ? pick.auto_switch : undefined,
         mcp: pick.mcp && Object.keys(pick.mcp).length ? pick.mcp : undefined,
+        skills: pick.skills && Object.keys(pick.skills).length ? pick.skills : undefined,
         // A repository's worktree on its own branch (REPOS.md §4.2), one of
         // Admin's Folders (§4.6), or a fresh folder of its own.
         ...(pick.repo ? { repo: pick.repo, base: pick.base, branch: pick.branch }
